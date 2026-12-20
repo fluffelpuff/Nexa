@@ -90,7 +90,7 @@ source file, write the fingerprint again, or the build stops with
 | `./test-wasm.sh` | WebAssembly tests in a real browser (Chrome or Chromium, `NEXA_BROWSER` overrides the search). |
 | `./test-sdk.sh` | Tests of the packaged Web SDK. |
 | `./test.sh` | The three above. |
-| `./test-angular.sh` | Builds the Angular package and clicks through its example in a browser. Downloads Angular from npm; `test.sh` does not run it. |
+| `./test-angular.sh` | Builds the Angular package and clicks through its example in a browser, as a production and as a development build. Downloads Angular from npm; `test.sh` does not run it. |
 | `./fuzz.sh` | Fuzzing. `NEXA_FUZZ_CASES` sets the number of cases. |
 | `./release.sh` | Full release, see [RELEASE.md](RELEASE.md). |
 

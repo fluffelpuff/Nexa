@@ -31,3 +31,6 @@ cp target/angular/assets/* "$example/public/nexa/"
 "$cli" compile --out "$example/public/app.nxb" "$example/Counter.nxsh"
 (cd "$example" && npm run build)
 node sdk/angular/tests/run-example.mjs "$example/dist/browser"
+# Angular checks more in development mode, which `ng serve` uses, than in a production build.
+(cd "$example" && npm run build -- --optimization=false --output-path=dist-dev)
+node sdk/angular/tests/run-example.mjs "$example/dist-dev/browser"

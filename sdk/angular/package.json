@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Runs Nexa programs in Angular applications and draws their views with Angular components",
   "peerDependencies": {
-    "@angular/core": "^19.0.0",
+    "@angular/core": "^19.0.0 || ^22.0.0",
     "@nexa/web": "1.0.0"
   },
   "dependencies": {

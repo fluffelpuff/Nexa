@@ -1,6 +1,6 @@
 import {
     ChangeDetectionStrategy, Component, ComponentRef, DestroyRef, Injector, OnInit, ViewContainerRef,
-    effect, inject, input, reflectComponentType, viewChild,
+    effect, inject, input, reflectComponentType, untracked, viewChild,
 } from '@angular/core';
 import { NEXA_CONFIG } from './config';
 import { NEXA_NODE, type NexaNode } from './tree';
@@ -28,7 +28,8 @@ export class NexaNodeComponent implements OnInit {
         const created = effect(() => {
             const anchor = this.anchor();
             if (this.ref) return;
-            this.create(anchor);
+            /** The component and its children create effects, which Angular forbids inside one. **/
+            untracked(() => this.create(anchor));
         }, { injector: this.injector, manualCleanup: true });
         this.destroy.onDestroy(() => created.destroy());
     }

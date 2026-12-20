@@ -4,7 +4,7 @@ Runs Nexa programs in an Angular application and draws their views with your
 Angular components. It builds on [@nexa/web](../web/README.md), so each program
 runs as WebAssembly in its own Web Worker.
 
-Built for Angular 19. The package has no components of its own that appear on
+Works with Angular 19 and 22 and is built with Angular 19. The package has no components of its own that appear on
 screen: every tag a program uses is a component your application registers.
 
 ## Build
