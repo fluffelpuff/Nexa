@@ -1,0 +1,15 @@
+/** Fixture: Standard-library conversion of a linked function result. **/
+
+@use numbers "numbers"
+@use std::convert
+/** Returns string: the decimal representation of an absolute value computed by the **/
+/** linked numbers library. **/
+export fn Evaluate() string {
+	return convert::IntToString(numbers::Magnitude(-42));
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

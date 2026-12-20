@@ -1,0 +1,35 @@
+name: Native and WASM qualification
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+      - name: Verify the reviewed lockfile
+        run: cargo fetch --locked
+      - name: Set up SDK dependencies
+        run: npm ci --prefix sdk/web
+      - name: Verify source pairing and build tools
+        run: |
+          ./sync-abi.sh --check
+          python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Run native and real WASM suites
+        run: ./test.sh
+      - name: Build and run the Angular example
+        run: ./test-angular.sh
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked --offline -- -D warnings

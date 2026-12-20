@@ -1,0 +1,8 @@
+/** Fixture: Standard-library math exposed through a linked library. **/
+
+@use std::math
+/** Calculates the absolute value of n (int), the input. Returns int: its magnitude; the **/
+/** minimum integer can cause an overflow fault. **/
+export fn Magnitude(int n) int {
+	return math::Abs(n);
+}

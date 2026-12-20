@@ -1,0 +1,14 @@
+#registry
+	component bundleRoot() {}
+#end
+@use fixture::pure
+/** Returns 42 through the test-only embedded library. **/
+export fn Evaluate() int {
+	return pure::Increment(41);
+}
+
+component Main() {
+	viewnml {
+		<bundleRoot/>
+	}
+}

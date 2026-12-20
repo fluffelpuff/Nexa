@@ -1,0 +1,23 @@
+[package]
+name = "nexa-capi"
+version = "1.0.0"
+edition = "2021"
+description = "C interface to the NexaVM"
+license = "BSD-3-Clause"
+authors = ["fluffelpuff"]
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+nexa = { package = "nexa-core", path = "../..", default-features = false, features = ["runtime"] }
+
+[lib]
+name = "nexa_c"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = ["stdlib-backends"]
+stdlib-backends = ["nexa/stdlib-backends"]
+
+[dev-dependencies]
+nexa-compiler = { path = "../nexa-compiler", default-features = false }

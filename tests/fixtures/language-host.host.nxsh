@@ -1,0 +1,5 @@
+/** What the program requires from its host. **/
+#registry
+	component testRoot() {}
+	function demo::Roundtrip(byte, float64, byte[]) -> float64
+#end

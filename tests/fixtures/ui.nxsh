@@ -1,0 +1,32 @@
+/** Fixture: Reactive bindings, event arguments, disabled controls and Unicode text. **/
+
+component Main() {
+	state int count = 0;
+	state string message = "Nexa";
+	computed doubled = count * 2;
+	computed full = count >= 5;
+
+	/** Increments count only below five. Returns no value; changes state and its derived **/
+	/** bindings while respecting the UI limit. **/
+	fn increment() {
+		if count < 5 {
+			count++;
+		}
+	}
+
+	/** Assigns value (string), the incoming change-event text, to message. Returns no **/
+	/** value; updates the bound component state. **/
+	fn changeMessage(string value) {
+		message = value;
+	}
+
+	viewnml {
+		<column>
+			<text>{count}</text>
+			<text>{doubled}</text>
+			<button disabled={full} on:click={increment}>Increase ↑</button>
+			<input value={message} on:change={changeMessage} />
+			<text>{message}</text>
+		</column>
+	}
+}

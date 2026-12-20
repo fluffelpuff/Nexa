@@ -1,0 +1,15 @@
+/** Fixture: Stateful library functions and call-count observability. **/
+
+state int calls = 0;
+
+/** Doubles value (int): the input operand. Returns int: the product; increments the **/
+/** library call counter and faults on overflow. **/
+export fn Double(int value) int {
+	calls++;
+	return value * 2;
+}
+
+/** Returns int: the number of recorded calls to Double. **/
+export fn Calls() int {
+	return calls;
+}

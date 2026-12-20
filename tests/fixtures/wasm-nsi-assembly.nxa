@@ -1,0 +1,3 @@
+registry { 0x0001:0x0002 Echo@1.0 (int) -> int = NSI_ECHO }
+fn Main() -> void { Return; }
+export fn Evaluate() -> int { Const 42; CallNSI NSI_ECHO; Return; }

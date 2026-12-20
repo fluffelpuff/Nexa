@@ -1,0 +1,30 @@
+{
+  "name": "@nexa/web",
+  "version": "1.0.0",
+  "description": "Nexa SDK for browser hosts using NexaVM and NXBC",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  },
+  "sideEffects": false,
+  "license": "BSD-3-Clause",
+  "author": {
+    "name": "fluffelpuff",
+    "url": "https://github.com/fluffelpuff"
+  }
+}

@@ -1,0 +1,174 @@
+/** Fixture: Language semantics for generics, interfaces, control flow and scalar types. **/
+
+@use enc "std/encoding"
+
+const int Target = 6 * 7;
+const float64 Ratio = 1.5;
+state int counter = 0;
+
+/** Increments module counter state. Returns int: the updated counter; integer overflow **/
+/** faults. **/
+export fn Bump() int {
+	counter++;
+	return counter;
+}
+
+interface Reading {
+	/** Returns the reading provided by the concrete implementation. **/
+	Read() int;
+}
+
+struct Meter {
+	int count;
+}
+struct Gauge {
+	int count;
+}
+
+/** Implements Reading for receiver m (Meter). Returns int: its stored count. **/
+fn Meter::Read(self) int {
+	return self.count;
+}
+
+/** Implements Reading for receiver g (Gauge). Returns int: twice its stored count; **/
+/** integer overflow faults. **/
+fn Gauge::Read(self) int {
+	return self.count * 2;
+}
+
+/** Adds a and b (T): operands of the same numeric type T. Returns T: their sum; overflow **/
+/** or a non-finite result faults. **/
+fn Add[T numeric](T a, T b) T {
+	return a + b;
+}
+
+/** Returns T: value (T) unchanged, exercising specialization for an arbitrary type T **/
+/** (any). **/
+fn Identity[T any](T value) T {
+	return value;
+}
+
+/** Invokes Read on value (T), where T implements Reading. Returns int: the method **/
+/** result; method failures propagate. **/
+fn ReadValue[T Reading](T value) int {
+	return value.Read();
+}
+
+/** Invokes Read through value (Reading), an interface value. Returns int: the **/
+/** dynamically dispatched result; method failures propagate. **/
+fn ReadInterface(Reading value) int {
+	return value.Read();
+}
+
+/** Returns byte[]: a fixed sequence covering zero, an intermediate byte and the maximum **/
+/** byte value. **/
+export fn Bytes() byte[] {
+	return byte[]{0, 42, 255};
+}
+
+/** Returns float64: the result of specialized floating-point addition using the Ratio **/
+/** constant. **/
+export fn Float() float64 {
+	return Add[float64](Ratio, 2.5);
+}
+
+/** Returns int: the result of nested explicit integer generic specializations. **/
+export fn Generic() int {
+	return Add[int](20, Identity[int](22));
+}
+
+/** Exercises dispatch through two distinct Reading implementations. Returns int: the sum **/
+/** of their results. **/
+export fn Interface() int {
+	Reading a = Reading(Meter(20));
+	Reading b = Reading(Gauge(11));
+	return ReadInterface(a) + ReadInterface(b);
+}
+
+/** Iterates over a map and accumulates its values. Returns int: the sum, independent of **/
+/** traversal order. **/
+export fn MapRange() int {
+	int total = 0;
+	for string _, int value = range map[string, int]{"b": 22, "a": 20} {
+		total = total + value;
+	}
+	return total;
+}
+
+/** Exercises constants, byte conversion, range iteration and switch matching. Returns **/
+/** int: Generic() on a matching case, otherwise -1. **/
+export fn Evaluate() int {
+	const int offset = 2;
+	int sum = 0;
+	for int _, byte value = range byte[]{10, 20, 10} {
+		sum = sum + int(value);
+	}
+	int n = ReadValue[Meter](Meter(offset));
+	switch sum + n {
+		case Target, 43:
+		return Generic();
+		default:
+		return -1;
+	}
+}
+
+/** Encodes the byte fixture as hexadecimal. Returns string: the encoded value or the **/
+/** encoding error message. **/
+export fn Encoding() string {
+	string value, error err = enc::HexEncode(Bytes());
+	if err != nil {
+		return errorMessage(err);
+	}
+	return value;
+}
+
+/** compact nested range and switch/loop control. **/
+/** Exercises nested range loops and switch-local break versus loop continue. Returns **/
+/** int: the accumulated products plus twelve. **/
+export fn RangeControl() int {
+	int sum = 0;
+	for int _, int outer = range int[]{1, 2, 3} {
+		for int _, int inner = range int[]{1, 2, 3, 4} {
+			switch inner {
+				case 1:
+				continue;
+				case 2:
+				break;
+				default:
+				sum = sum + 0;
+			}
+			if inner == 4 {
+				break;
+			}
+			sum = sum + outer * inner;
+		}
+	}
+	/** 6 * (2+3) = 30 **/
+	return sum + 12;
+}
+
+/** Returns T: the first item of items ([]T), a slice of arbitrary type T. An empty slice **/
+/** causes an indexing fault. **/
+fn First[T any](T[] items) T {
+	return items[0];
+}
+
+/** Invokes the Reading method on value (T), a type satisfying Reading. Returns int: the **/
+/** method result; method failures propagate. **/
+fn ReadInferred[T Reading](T value) int {
+	return value.Read();
+}
+
+/** Exercises explicit specialization for generic slice, identity, constrained method and addition **/
+/** calls. Returns int: their combined result. **/
+export fn Inferred() int {
+	int[] values = int[]{20, 99};
+	int first = First[int](values);
+	return Add[int](first, Identity[int](ReadInferred[Meter](Meter(22))));
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

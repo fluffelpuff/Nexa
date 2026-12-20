@@ -1,0 +1,7 @@
+/** Fixture: Local functions shared across application source files. **/
+
+/** Adds two to value (int): the input operand. Returns int: the sum; arithmetic overflow **/
+/** faults. **/
+fn AddTwo(int value) int {
+	return value + 2;
+}

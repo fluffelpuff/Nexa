@@ -1,0 +1,10 @@
+/** Fixture: Pure executable entry point using a linked standard-library wrapper. **/
+
+@use numbers
+
+fn Main() {}
+
+/** Returns int: the absolute value of -42 obtained through a linked library. **/
+export fn PureValue() int {
+	return numbers::Magnitude(-42);
+}

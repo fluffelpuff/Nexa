@@ -1,0 +1,16 @@
+/** Fixture: Host grant propagation through linked libraries. **/
+
+#registry
+	component testRoot() {}
+#end
+@use demo::bridge
+/** Exercises a host call forwarded through a linked library. Returns int: the result of **/
+/** echoing 42; may suspend for the host and propagate its failure. **/
+export async fn Evaluate() int {
+	return await bridge::Echo(42);
+}
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

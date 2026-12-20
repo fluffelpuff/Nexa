@@ -1,0 +1,175 @@
+[package]
+name = "nexa-core"
+version = "1.0.0"
+edition = "2021"
+description = "Shared NXBC core for the Nexa language family"
+license = "BSD-3-Clause"
+authors = ["fluffelpuff"]
+rust-version = "1.88"
+publish = false
+autobins = false
+
+[workspace]
+resolver = "2"
+members = ["crates/nexa-capi", "crates/nexa-compiler", "crates/nexa-vm", "crates/nexa-wasm"]
+default-members = ["crates/nexa-compiler", "crates/nexa-vm"]
+
+[lib]
+name = "nexa"
+crate-type = ["rlib"]
+
+[features]
+default = ["runtime", "stdlib-backends"]
+runtime = []
+# Not part of Nexa 1.0.0 Beta 1. The sources stay in the tree but are only
+# compiled when one of these features is requested explicitly.
+vmscript = []
+native-execution = []
+stdlib-backends = ["backend-bigint", "backend-regex", "backend-compression", "backend-hash", "backend-blake2", "backend-ripemd", "backend-blake3", "backend-subtle", "backend-bitcoin", "backend-wallet", "backend-ed25519", "backend-pqc", "backend-symmetric", "backend-kdf", "backend-ecc", "backend-rsa", "backend-jose", "backend-x25519", "backend-documents", "backend-xml", "backend-markdown", "backend-url", "backend-uuid", "backend-unicode"]
+backend-bigint = []
+backend-regex = ["dep:regex"]
+backend-compression = ["dep:miniz_oxide", "dep:ruzstd"]
+backend-hash = ["dep:sha3"]
+backend-blake2 = ["dep:blake2"]
+backend-ripemd = ["dep:ripemd"]
+backend-blake3 = ["dep:blake3"]
+backend-subtle = ["dep:subtle"]
+backend-bitcoin = ["dep:k256"]
+backend-wallet = ["dep:bip32", "dep:bip39", "backend-bitcoin", "backend-ripemd"]
+backend-ed25519 = ["dep:ed25519-dalek", "dep:p256"]
+backend-pqc = ["dep:fips203", "dep:fips204", "dep:fips205", "dep:x25519-dalek", "backend-subtle"]
+backend-symmetric = ["dep:aes-gcm", "dep:chacha20poly1305"]
+backend-kdf = ["dep:hkdf", "dep:pbkdf2", "dep:argon2"]
+backend-ecc = ["dep:k256", "dep:p256", "dep:p384"]
+backend-rsa = ["dep:rsa"]
+backend-jose = ["backend-ecc", "backend-ed25519", "backend-kdf", "backend-rsa", "backend-symmetric"]
+backend-x25519 = ["backend-pqc", "dep:p256"]
+backend-documents = ["dep:yaml-rust2", "dep:toml", "dep:serde_json"]
+backend-xml = ["dep:roxmltree", "backend-documents"]
+backend-markdown = ["dep:pulldown-cmark", "backend-documents"]
+backend-url = ["dep:url", "backend-documents"]
+backend-uuid = ["dep:sha1", "backend-documents"]
+backend-unicode = ["dep:unicode-normalization", "dep:unicode-segmentation", "dep:icu_casemap"]
+without-info = []
+without-fs = []
+without-network = []
+without-fetch = []
+without-dns = []
+without-tcp = []
+without-udp = []
+without-tls = []
+without-webrtc = []
+without-ssh = []
+without-websocket = []
+without-assembly = []
+without-resources = []
+without-viewnml = []
+without-viewnxdart = []
+without-loop-for = []
+without-loop-conditional = []
+without-loop-unlimited = []
+without-loop-range = []
+without-nsi = []
+without-int = []
+without-byte = []
+without-float64 = []
+without-float8 = []
+without-float16 = []
+without-float32 = []
+without-float128 = []
+without-float256 = []
+without-float512 = []
+without-bool = []
+without-string = []
+without-error = []
+without-array = []
+without-slice = []
+without-map = []
+without-tuple = []
+without-optional = []
+without-struct = []
+without-enum = []
+without-reference = []
+without-generics = []
+without-interfaces = []
+without-methods = []
+without-events = []
+without-events-struct = []
+without-components = []
+without-nxsharp = []
+without-await = []
+without-async = []
+without-ndi = []
+without-dynlibs = []
+[dependencies]
+num-bigint = { version = "0.4.6" }
+num-traits = { version = "0.2.19" }
+regex = { version = "1.11.1", optional = true }
+miniz_oxide = { version = "0.8.9", optional = true }
+sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
+sha3 = { version = "0.10.9", default-features = false, optional = true }
+blake2 = { version = "0.10.6", default-features = false, optional = true }
+ripemd = { version = "0.1.3", default-features = false, optional = true }
+subtle = { version = "2.6.1", default-features = false, optional = true }
+
+# Pure Rust cryptographic backends. Disable implicit OS/JS RNG features.
+bip32 = { version = "0.5.3", default-features = false, features = ["alloc", "secp256k1"], optional = true }
+bip39 = { version = "2.2.0", default-features = false, features = ["alloc", "zeroize", "all-languages"], optional = true }
+k256 = { version = "0.13.4", default-features = false, features = ["ecdsa", "schnorr", "arithmetic", "ecdh", "pem"], optional = true }
+rand_core = { version = "0.6.4", default-features = false }
+rand_chacha = { version = "0.3.1", default-features = false }
+zeroize = { version = "1.8.1", default-features = false, features = ["alloc"] }
+fips203 = { version = "0.5.0", default-features = false, features = ["ml-kem-768"], optional = true }
+fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-65"], optional = true }
+fips205 = { version = "0.5.0", default-features = false, features = ["slh-dsa-sha2-128f"], optional = true }
+hmac = { version = "0.12.1", default-features = false }
+ed25519-dalek = { version = "2.1.1", default-features = false, features = ["zeroize", "pem"], optional = true }
+x25519-dalek = { version = "2.0.1", default-features = false, features = ["zeroize"], optional = true }
+
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"], optional = true }
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"], optional = true }
+hkdf = { version = "0.12.4", default-features = false, optional = true }
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"], optional = true }
+argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"], optional = true }
+blake3 = { version = "1.5.5", default-features = false, features = ["pure"], optional = true }
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa", "ecdh", "pem", "alloc"], optional = true }
+p384 = { version = "0.13.1", default-features = false, features = ["ecdsa", "ecdh", "pem", "alloc"], optional = true }
+
+# RSA 0.10 fixes RUSTSEC-2023-0071; use explicit trusted entropy, no getrandom feature.
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding"], optional = true }
+
+# In-memory codecs shared by both runtime targets.
+roxmltree = { version = "0.20.0", optional = true }
+yaml-rust2 = { version = "0.10.4", default-features = false, optional = true }
+toml = { version = "0.8.23", optional = true }
+serde_json = { version = "1.0.140", optional = true }
+pulldown-cmark = { version = "0.13.1", default-features = false, features = ["html"], optional = true }
+url = { version = "2.5.4", optional = true }
+sha1 = { version = "0.10.6", default-features = false, optional = true }
+
+# Shared in-memory codecs. Cargo.lock fixes the versions this tree was built and tested
+# with; target qualification is mandatory after updating it.
+unicode-normalization = { version = "0.1.24", optional = true }
+unicode-segmentation = { version = "1.12.0", optional = true }
+icu_casemap = { version = "2.0.1", optional = true }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = "0.2.16"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2.190"
+
+[dev-dependencies]
+nexa-compiler = { path = "crates/nexa-compiler", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# The C library unwinds, so that an internal panic becomes an error code.
+[profile.capi]
+inherits = "release"
+panic = "unwind"

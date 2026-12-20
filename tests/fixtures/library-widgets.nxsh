@@ -1,0 +1,25 @@
+/** Fixture: Cross-library type use, shared state and forwarded component slots. **/
+
+@use demo::models
+/** Builds an imported pair and integer box to exercise cross-library type exports. **/
+/** Returns int: the boxed sum. **/
+export fn Answer() int {
+	models::Pair p = models::Pair(20, 22);
+	models::Box[int] box = models::Box[int](models::Sum(p));
+	return models::BoxValue(box);
+}
+
+/** Forwards the increment to the models library. Returns no value; changes the shared **/
+/** library counter. **/
+export fn BumpGlobal() {
+	models::BumpGlobal();
+}
+
+export component Counter(int initial) {
+	slot content;
+	viewnml {
+		<models::Counter initial={initial}>
+			<slot name="content"/>
+		</models::Counter>
+	}
+}

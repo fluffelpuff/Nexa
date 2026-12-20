@@ -1,0 +1,352 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:Name}(${2}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Nexa function"
+  },
+  "Async function": {
+    "prefix": "asyncfn",
+    "body": [
+      "async fn ${1:Name}(${2}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Asynchronous Nexa function"
+  },
+  "Import": {
+    "prefix": "@use",
+    "body": [
+      "@use ${1:text}",
+      "$0"
+    ],
+    "description": "Single import"
+  },
+  "Import block": {
+    "prefix": "uses",
+    "body": [
+      "@use(",
+      "\t${1:text},",
+      "\t${2:convert} \"${3:std/convert}\",",
+      ")",
+      "$0"
+    ],
+    "description": "Grouped imports"
+  },
+  "Aliased import": {
+    "prefix": "usealias",
+    "body": [
+      "@use ${1:enc} \"${2:std/encoding}\"",
+      "$0"
+    ],
+    "description": "Import alias"
+  },
+  "NX# Main": {
+    "prefix": "main",
+    "body": [
+      "component Main() {",
+      "\tviewnml {",
+      "\t\t<text>${1:Hallo Welt!}</text>",
+      "\t}",
+      "}",
+      "$0"
+    ],
+    "description": "NX# application entry"
+  },
+  "Component": {
+    "prefix": "component",
+    "body": [
+      "component ${1:Name}() {",
+      "\tviewnml {",
+      "\t\t<text>${2:Text}</text>",
+      "\t}",
+      "}",
+      "$0"
+    ],
+    "description": "NX# component with a single view root"
+  },
+  "State": {
+    "prefix": "state",
+    "body": [
+      "state ${1:int} ${2:count} = ${3:0};",
+      "$0"
+    ],
+    "description": "Component state"
+  },
+  "NSI function contract": {
+    "prefix": "nsiregistry",
+    "body": [
+      "#registry",
+      "\t${1:0x0001}:${2:0x0002} ${3:Echo}@${4:1.0} (${5:int}) -> ${6:int} = ${7:NSI_ECHO}",
+      "#end",
+      "$0"
+    ],
+    "description": "Symbolic NSI function contract (requires host grant)"
+  },
+  "NSI event contract": {
+    "prefix": "nsievent",
+    "body": [
+      "#registry",
+      "\t${1:0x0001}:${2:0x0002} event ${3:Ready}@${4:1.0} (${5:int}) = ${6:NSI_READY}",
+      "#end",
+      "$0"
+    ],
+    "description": "Symbolic NSI event contract"
+  },
+  "Optional feature": {
+    "prefix": "featureif",
+    "body": [
+      "if featureAvailable(${1:256}) {",
+      "\tfeature($1, \"${2:}\");",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Optional stack-neutral feature with fallback"
+  },
+  "Opcode restriction": {
+    "prefix": "restrictOpcode",
+    "body": [
+      "restrictOpcode(${1:79}, ${2|TRAP,SKIP|});$0"
+    ],
+    "description": "Irreversible opcode restriction"
+  },
+  "Typed variable": {
+    "prefix": "local",
+    "body": [
+      "${1:int} ${2:value} = ${3:0};",
+      "$0"
+    ],
+    "description": "Explicitly typed local"
+  },
+  "Constant": {
+    "prefix": "const",
+    "body": [
+      "const ${1:int} ${2:MAX} = ${3:100};",
+      "$0"
+    ],
+    "description": "Typed constant"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:int} ${3:value};",
+      "}",
+      "$0"
+    ],
+    "description": "Struct declaration"
+  },
+  "Method": {
+    "prefix": "method",
+    "body": [
+      "fn ${1:Type}::${2:Name}(self) ${3:int} {",
+      "\treturn self.${4:value};",
+      "}",
+      "$0"
+    ],
+    "description": "Instance method"
+  },
+  "Generic function": {
+    "prefix": "generic",
+    "body": [
+      "fn ${1:Identity}[T](T value) T {",
+      "\treturn value;",
+      "}",
+      "$0"
+    ],
+    "description": "Explicit generic function"
+  },
+  "For loop": {
+    "prefix": "for",
+    "body": [
+      "for int ${1:i} = 0; $1 < ${2:10}; $1++ {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Counter loop"
+  },
+  "Conditional loop": {
+    "prefix": "forif",
+    "body": [
+      "for ${1:true} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Conditional loop"
+  },
+  "Unlimited loop": {
+    "prefix": "forever",
+    "body": [
+      "for {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Unbounded loop (VM budgets still apply)"
+  },
+  "Comment": {
+    "prefix": "comment",
+    "body": [
+      "/** ${1:Comment} **/",
+      "$0"
+    ],
+    "description": "Nexa block comment"
+  },
+  "Conditional compilation": {
+    "prefix": "#if",
+    "body": [
+      "#if defined(${1:DEBUG})",
+      "\t$0",
+      "#end"
+    ],
+    "description": "Compile-time conditional"
+  },
+  "Definition": {
+    "prefix": "#define",
+    "body": [
+      "#define ${1:VERSION} ${2:100}",
+      "$0"
+    ],
+    "description": "Compiler definition"
+  },
+  "Compile-time switch": {
+    "prefix": "#switch",
+    "body": [
+      "#switch ${1:VERSION}",
+      "#case ${2:100}",
+      "\t$0",
+      "#default",
+      "\t#error \"Unsupported version\"",
+      "#end"
+    ],
+    "description": "Compile-time switch"
+  },
+  "Inline Assembly": {
+    "prefix": "#opcode",
+    "body": [
+      "#opcode",
+      "\t${1:Const int 42}",
+      "\tPop",
+      "#end",
+      "$0"
+    ],
+    "description": "Inline NexaAssembly"
+  },
+  "Single instruction": {
+    "prefix": "#opcodel",
+    "body": [
+      "#opcodel ${1:Const int 42}",
+      "$0"
+    ],
+    "description": "Inline Assembly instruction"
+  },
+  "Embed resource": {
+    "prefix": "#embedl",
+    "body": [
+      "#embedl ${1:string} ${2:DATA} = \"${3:data.txt}\"",
+      "$0"
+    ],
+    "description": "Embed a typed resource"
+  },
+  "Embed block": {
+    "prefix": "#embed",
+    "body": [
+      "#embed",
+      "\t${1:string} ${2:DATA} = \"${3:data.txt}\"",
+      "#end",
+      "$0"
+    ],
+    "description": "Embed resources"
+  },
+  "Registry contract": {
+    "prefix": "#registryl",
+    "body": [
+      "#registryl ${1:0x0001}:${2:0x0002} ${3:Echo}@${4:1.0} (${5:int}) -> ${6:int} = ${7:NSI_ECHO}",
+      "$0"
+    ],
+    "description": "Single NSI contract"
+  },
+  "NML view": {
+    "prefix": "viewnml",
+    "body": [
+      "viewnml {",
+      "\t<Text text=\"${1:Hello}\" />",
+      "}",
+      "$0"
+    ],
+    "description": "NML view"
+  },
+  "NXDart view": {
+    "prefix": "viewnxdart",
+    "body": [
+      "viewnxdart {",
+      "\tText(text: \"${1:Hello}\");",
+      "}",
+      "$0"
+    ],
+    "description": "NXDart view"
+  },
+  "Component handler": {
+    "prefix": "onevent",
+    "body": [
+      "onevent ${1:Handle}(${2}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Component event handler"
+  },
+  "Module event declaration": {
+    "prefix": "event",
+    "body": [
+      "event ${1:Changed}(${2:int value});",
+      "$0"
+    ],
+    "description": "Module-local event contract"
+  },
+  "Emit module event": {
+    "prefix": "emit",
+    "body": [
+      "emit ${1:Changed}(${2:value});",
+      "$0"
+    ],
+    "description": "Queue a typed event"
+  },
+  "Async module event handler": {
+    "prefix": "async onevent",
+    "body": [
+      "async onevent ${1:Changed}(${2:int value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Asynchronous module-local event handler"
+  },
+  "Export event": {
+    "prefix": "export event",
+    "body": [
+      "export event ${1:Changed}(${2:int value});",
+      "$0"
+    ],
+    "description": "Public module event contract"
+  },
+  "Export event handler": {
+    "prefix": "export onevent",
+    "body": [
+      "export onevent ${1:Changed}(${2:int value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Public event with a local handler"
+  },
+  "Imported event handler": {
+    "prefix": "onevent import",
+    "body": [
+      "onevent ${1:module}::${2:Changed}(${3:int value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Handler for an exported event in an imported Nexa library"
+  }
+}

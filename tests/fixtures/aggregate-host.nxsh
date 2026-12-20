@@ -1,0 +1,24 @@
+/** Fixture: Aggregate values crossing the asynchronous host boundary. **/
+
+#registry
+	component testRoot() {}
+	function demo::Echo(Payload) -> Payload
+#end
+@use demo "demo"
+struct Payload {
+	int[] items;
+	map[string, int] meta;
+}
+
+/** Tests aggregate transport by sending a Payload to the host echo function. Returns **/
+/** int: the sum of the first two returned items; host or indexing failures propagate. **/
+export async fn Evaluate() int {
+	Payload data = Payload(int[]{20, 22}, map[string, int]{"a": 1});
+	Payload result = await demo::Echo(data);
+	return result.items[0] + result.items[1];
+}
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

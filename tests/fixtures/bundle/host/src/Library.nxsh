@@ -1,0 +1,11 @@
+#registry
+	function demo::Double(int) -> int
+#end
+@use demo "demo"
+@use fixture::pure
+/** Doubles the input through the test host, then increments the result. **/
+/** May suspend or propagate a host fault or integer overflow. **/
+export async fn Evaluate(int value) int {
+	int result = await demo::Double(value);
+	return pure::Increment(result);
+}

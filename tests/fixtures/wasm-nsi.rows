@@ -1,0 +1,4 @@
+nsi-function 0x0001 0x0002 Echo 1.0 sync int int
+nsi-function 0x0001 0x0002 Later 1.0 async int int
+nsi-event 0x0001 0x0002 Ready 1.0 int
+host-event - demo Ready int

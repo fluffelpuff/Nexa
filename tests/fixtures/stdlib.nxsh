@@ -1,0 +1,54 @@
+/** Fixture: Standard-library collection, conversion, math, encoding and date functions. **/
+
+@use std::strings
+@use std::math
+@use std::convert
+@use std::collections
+@use std::encoding
+@use std::time
+/** Exercises sorting, summing, uppercase conversion and string joining. Returns string: **/
+/** the formatted aggregate result. **/
+export fn Evaluate() string {
+	int[] values = collections::SortInts(int[]{21, 2, 19});
+	return strings::Join(string[]{strings::ToUpper("Nexa"), convert::IntToString(collections::Sum(values))}, " | ");
+}
+
+/** Converts value (string), the input text, to uppercase. Returns string: the converted **/
+/** text; resource-limit faults may propagate. **/
+export fn Upper(string value) string {
+	return strings::ToUpper(value);
+}
+
+/** Parses value (string), the integer text. Returns (int, error): parsed integer and **/
+/** nil, or the conversion error. **/
+export fn Parse(string value) (int, error) {
+	return convert::ParseInt(value);
+}
+
+/** Raises base (int), the operand, to exponent (int), the power. Returns (int, error): **/
+/** computed power and nil, or the math error. **/
+export fn Power(int base, int exponent) (int, error) {
+	return math::Pow(base, exponent);
+}
+
+/** Encodes value (string), the input text, as UTF-8 bytes and then hexadecimal. Returns **/
+/** (string, error): encoded text and nil, or the first encoding error. **/
+export fn Hex(string value) (string, error) {
+	byte[] data, error err = encoding::Utf8Encode(value);
+	if err != nil {
+		return "", err;
+	}
+	return encoding::HexEncode(data);
+}
+
+/** Calculates the month length for year (int) and month (int). Returns (int, error): day **/
+/** count and nil, or a calendar validation error. **/
+export fn Days(int year, int month) (int, error) {
+	return time::DaysInMonth(year, month);
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

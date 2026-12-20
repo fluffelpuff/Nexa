@@ -1,0 +1,7 @@
+[library]
+module = "fixture/pure"
+version = "0.1.0"
+
+[build]
+sources = ["src/**/*.nxsh"]
+dependencies = []

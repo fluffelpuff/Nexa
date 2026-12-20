@@ -1,0 +1,30 @@
+/** The program of the Rust embedding example, see embed.rs. **/
+#registry
+	function app::Double(int) -> int
+	event app::Add(int)
+#end
+
+@use app "app"
+
+state int total = 0;
+
+export fn Listen() {
+	HostSubscription sub = subscribeHost(app::Add, add);
+}
+
+export async fn Twice(int n) int {
+	int result = await app::Double(n);
+	total = result;
+	return result;
+}
+
+export fn Total() int {
+	return total;
+}
+
+fn add(int amount) {
+	total = total + amount;
+}
+
+fn Main() {
+}

@@ -1,0 +1,14 @@
+/** What the program requires from its host. **/
+#registry
+	component column() {
+		slot content;
+	}
+	component text(string text) {}
+	component button(string text, bool disabled) {
+		event click();
+	}
+	component input(string value) {
+		event change(string value);
+	}
+	component testRoot() {}
+#end

@@ -1,0 +1,11 @@
+/** What the program requires from its host. **/
+#registry
+	component button(bool disabled) {
+		event click();
+		slot content;
+	}
+	component testRoot() {}
+	function demo::Double(int) -> int
+	function demo::Notify(int) -> void
+	function demo::TryDouble(int) -> (int,error)
+#end

@@ -1,0 +1,26 @@
+@use text
+
+export fn Echo() string {
+	text::Print("Name: ");
+	string name = text::ReadLine();
+	text::PrintLine(name);
+	return name;
+}
+
+export fn Read() string {
+	return text::ReadLine();
+}
+export fn ReadChar() string {
+	return text::ReadChar();
+}
+export fn ReadKey() string {
+	return text::ReadKey();
+}
+export fn Write() {
+	text::PrintLine("hello");
+}
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

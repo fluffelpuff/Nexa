@@ -1,0 +1,36 @@
+/** Fixture: Instance-local, shared and host-persisted state. **/
+
+/** A store is shared by all components of the app, while persist additionally **/
+/** participates in a host-managed typed snapshot. Neither accesses OS storage. **/
+store int visits = 0;
+persist int saved = 10;
+
+component Counter(string title) {
+	state int local = 0;
+
+	/** Increments local, shared and persistent counters together. Returns no value; **/
+	/** changes instance, store and persisted state, without direct storage I/O. **/
+	fn increment() {
+		local++;
+		visits++;
+		saved++;
+	}
+	viewnml {
+		<column>
+			<text>{title}</text>
+			<text>Local: {local}</text>
+			<text>Shared: {visits}</text>
+			<text>Saved: {saved}</text>
+			<button on:click={increment}>Increment</button>
+		</column>
+	}
+}
+component Main() {
+	viewnml {
+		<column>
+			<text>Total: {visits}</text>
+			<Counter title="First"/>
+			<Counter title="Second"/>
+		</column>
+	}
+}

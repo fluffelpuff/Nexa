@@ -1,0 +1,23 @@
+/** Fixture: Typed JSON round trips across library boundaries. **/
+
+@use demo::people
+@use std::json
+/** Checks typed JSON across a linked library boundary. Returns bool: whether parsing, **/
+/** encoding, decoding and structural equality all succeed. **/
+export fn JsonTypedLibrary() bool {
+	people::Person p, error e1 = people::Parse("{\"name\":\"Ada\",\"age\":42}");
+	string raw, error e2 = json::Encode[people::Person](p);
+	people::Person q, error e3 = json::Decode[people::Person](raw);
+	return e1 == nil && e2 == nil && e3 == nil && q == p && q.age == 42;
+}
+
+/** Returns bool: the result of the linked typed JSON round-trip test. **/
+export fn Evaluate() bool {
+	return JsonTypedLibrary();
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

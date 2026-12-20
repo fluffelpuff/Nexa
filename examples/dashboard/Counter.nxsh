@@ -1,0 +1,20 @@
+component Counter(string title, int initial) {
+	state int count = initial;
+	computed doubled = count * 2;
+
+	/** Increments the instance counter and shared dashboard click count. **/
+	/** No parameters or return value; updates local count and shared store state. **/
+	fn increment() {
+		count++;
+		clicks++;
+	}
+
+	viewnml {
+		<column>
+			<text>{title}</text>
+			<text>Count: {count}</text>
+			<text>Doubled: {doubled}</text>
+			<button on:click={increment}>Increment</button>
+		</column>
+	}
+}

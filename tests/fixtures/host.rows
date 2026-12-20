@@ -1,0 +1,15 @@
+# Synthetic host, not a production host API. Explicit decimal IDs are stable.
+# function ID alias name argument-types result-type
+function - demo Double int int
+function - demo Notify int -
+# component ID name
+component - button
+# property COMPONENT-ID PROPERTY-ID name type
+property button - disabled bool
+# event COMPONENT-ID EVENT-ID name argument-types
+event button - click -
+# slot COMPONENT-ID SLOT-ID name
+slot button - content
+function - demo TryDouble int (int,error)
+
+component - testRoot

@@ -1,0 +1,38 @@
+component Main() {
+	state int count = 0;
+	state int step = 2;
+	state int[] rows = int[]{10, 20};
+
+	/** Adds the event argument to the running count. **/
+	/** amount (int): increment supplied by the listener. No return value; updates count. **/
+	fn add(int amount) {
+		count = count + amount;
+	}
+
+	/** Increases the amount used by the dynamic step listener. **/
+	/** No parameters or return value; updates step. **/
+	fn increaseStep() {
+		step++;
+	}
+
+	/** Reverses the two demonstration rows while retaining their keys. **/
+	/** No parameters or return value; replaces the rows slice. **/
+	fn reorder() {
+		rows = int[]{20, 10};
+	}
+
+	viewnml {
+		<column>
+			<text>Count: {count}</text>
+			<text>Step: {step}</text>
+			<button on:click={add(1)}>+1</button>
+			<button on:click={add(5)}>+5</button>
+			<button on:click={add(step)}>Add step</button>
+			<button on:click={increaseStep()}>Increase step</button>
+			<button on:click={reorder}>Reverse</button>
+			<for each={rows} as="row" key={row}>
+				<button on:click={add(row)}>Add row {row}</button>
+			</for>
+		</column>
+	}
+}

@@ -1,0 +1,52 @@
+component Main() {
+	state bool loggedIn = false;
+	state bool allowed = false;
+	state int count = 0;
+
+	/** Marks the session as logged in so the conditional button selects logout. **/
+	/** No parameters or return value; updates the local logged-in state. **/
+	fn login() {
+		loggedIn = true;
+	}
+
+	/** Marks the session as logged out so the conditional button selects login. **/
+	/** No parameters or return value; updates the local logged-in state. **/
+	fn logout() {
+		loggedIn = false;
+	}
+
+	/** Toggles whether the increment event listener is available. **/
+	/** No parameters or return value; changes local permission-demo state, not host authorization. **/
+	fn toggle() {
+		allowed = !allowed;
+	}
+
+	/** Adds the supplied amount to the current count. **/
+	/** amount (int): value to add. No return value; updates count. **/
+	fn increment(int amount) {
+		count = count + amount;
+	}
+
+	viewnml {
+		<column>
+			<button>
+				<if when={loggedIn}>
+					<on:click={logout}/>
+					Log out
+					<else>
+						<on:click={login}/>
+						Log in
+					</else>
+				</if>
+			</button>
+			<button on:click={toggle}>Toggle permission</button>
+			<button>
+				<if when={allowed}>
+					<on:click={increment(5)}/>
+				</if>
+				+5
+			</button>
+			<text>Count: {count}</text>
+		</column>
+	}
+}

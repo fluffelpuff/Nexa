@@ -1,0 +1,8 @@
+/** Adds two values of the same supported numeric type. **/
+/** T (numeric): specialized numeric type; a and b (T): operands. Returns T: their sum. **/
+/** Fails on integer overflow or a non-finite floating-point result. **/
+export fn Add[T numeric](T a, T b) T {
+	return a + b;
+}
+export specialize Add[int];
+export specialize Add[float64];

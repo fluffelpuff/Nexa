@@ -1,0 +1,4 @@
+function - demo Echo struct(Payload,items:[]int,meta:map[string]int) struct(Payload,items:[]int,meta:map[string]int)
+function - demo EchoInt int int
+library-host demo/bridge demo::EchoInt
+component - testRoot

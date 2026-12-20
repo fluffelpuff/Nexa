@@ -1,0 +1,4 @@
+/** What the program requires from its host. **/
+#registry
+	component testRoot() {}
+#end

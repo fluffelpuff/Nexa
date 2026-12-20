@@ -1,0 +1,2 @@
+# Stable text line endings keep the source fingerprint reproducible across Git checkouts.
+* text=auto eol=lf

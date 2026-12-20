@@ -1,0 +1,45 @@
+#registry
+	component panel(string title) {
+		slot content;
+	}
+	component text(string text) {}
+	component button(string text) {
+		event click();
+	}
+	function app::Double(int) -> int
+	event app::Add(int)
+#end
+
+@use app "app"
+
+component Main() {
+	state int count = 1;
+
+	/** Subscriptions are not allowed in lifecycle hooks, so a timer starts this one. **/
+	timer after 1 {
+		HostSubscription sub = subscribeHost(app::Add, add);
+	}
+
+	fn add(int amount) {
+		count = count + amount;
+	}
+
+	fn increment() {
+		count++;
+	}
+
+	async fn double() {
+		count = await app::Double(count);
+	}
+
+	viewnml {
+		<panel title="Counter">
+			<text>Count: {count}</text>
+			<button on:click={increment}>Add one</button>
+			<button on:click={double}>Double in Angular</button>
+			<if when={count > 10}>
+				<text>More than ten</text>
+			</if>
+		</panel>
+	}
+}

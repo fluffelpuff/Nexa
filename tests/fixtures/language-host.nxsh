@@ -1,0 +1,14 @@
+/** Fixture: Scalar and byte-slice transport to asynchronous host calls. **/
+
+@use demo "demo"
+/** Exercises host transport of a byte, float and byte slice. Returns float64: the host **/
+/** round-trip result; may suspend or propagate a host failure. **/
+export async fn Evaluate() float64 {
+	return await demo::Roundtrip(byte(7), 3.5, byte[]{1, 2});
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

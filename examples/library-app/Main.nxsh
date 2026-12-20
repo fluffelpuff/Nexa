@@ -1,0 +1,28 @@
+@use demo::widgets
+component Main() {
+	state int selected = 0;
+	state int total = 0;
+
+	/** Receives the value emitted by a linked stepper component. **/
+	/** value (int): emitted count. No return value; updates selected. **/
+	fn receive(int value) {
+		selected = value;
+	}
+
+	/** Constructs a library pair and invokes the exported sum function. **/
+	/** No parameters or return value; stores the computed total. **/
+	fn calculate() {
+		total = widgets::Sum(widgets::Pair(20, 22));
+	}
+
+	viewnml {
+		<column>
+			<text>NX# Library application</text>
+			<widgets::Stepper initial={10} on:changed={receive}/>
+			<widgets::Stepper initial={20} on:changed={receive}/>
+			<text>Last event: {selected}</text>
+			<button on:click={calculate}>Calculate</button>
+			<text>Total: {total}</text>
+		</column>
+	}
+}

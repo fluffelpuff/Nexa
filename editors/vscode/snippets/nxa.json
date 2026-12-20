@@ -1,0 +1,63 @@
+{
+  "Assembly function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:Name}(${2}) -> ${3:void} {",
+      "\t$0",
+      "\tReturn;",
+      "}"
+    ],
+    "description": "NexaAssembly function"
+  },
+  "Assembly Main": {
+    "prefix": "main",
+    "body": [
+      "fn Main() -> void {",
+      "\t$0",
+      "\tReturn;",
+      "}"
+    ],
+    "description": "NexaAssembly entry"
+  },
+  "NSI registry": {
+    "prefix": "nsiregistry",
+    "body": [
+      "registry {",
+      "\t${1:0x0001}:${2:0x0002} ${3:Echo}@${4:1.0} (${5:int}) -> ${6:int} = ${7:NSI_ECHO}",
+      "}",
+      "$0"
+    ],
+    "description": "Symbolic NSI function contract (requires host grant)"
+  },
+  "Data context": {
+    "prefix": "context",
+    "body": [
+      "context ${1:Counter}@${2:1.0} {",
+      "\tslot ${3:value} ${4:int} ${5|private,public|} ${6|private,public|};",
+      "\t$0",
+      "}"
+    ],
+    "description": "Versioned data context"
+  },
+  "V-Stack": {
+    "prefix": "vstack",
+    "body": [
+      "vstack ${1:Worker}@${2:1.0} {",
+      "\tentry ${3:Work};",
+      "}",
+      "",
+      "async fn $3() -> void {",
+      "\t$0",
+      "\tReturn;",
+      "}"
+    ],
+    "description": "Versioned V-Stack with entry function"
+  },
+  "Opcode restriction": {
+    "prefix": "RestrictOpcode",
+    "body": [
+      "RestrictOpcode ${1:CallNSI}, ${2|TRAP,SKIP|};$0"
+    ],
+    "description": "Irreversible opcode restriction"
+  }
+}

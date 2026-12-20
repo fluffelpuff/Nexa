@@ -1,0 +1,49 @@
+/** Fixture: Sensitive subtree visibility and privacy lifecycle notifications. **/
+
+@use std::privacy
+component SecretCard(string title) {
+	slot content;
+	viewnml {
+		<column>
+			<text>{title}</text>
+			<slot name="content"/>
+		</column>
+	}
+}
+
+component Main() {
+	state string secret = "Private data";
+	state bool visible = true;
+	state int notifications = 0;
+	/** Count host privacy notifications separately from view visibility. **/
+	on privacy {
+		notifications++;
+	}
+
+	/** Toggles visibility of the sensitive card. Returns no value; changes component **/
+	/** state and conditional rendering. **/
+	fn toggle() {
+		visible = !visible;
+	}
+
+	/** Replaces the secret with a known test value. Returns no value; changes the **/
+	/** sensitive state without calling the host. **/
+	fn change() {
+		secret = "Updated private data";
+	}
+	viewnml {
+		<column>
+			<text>Public content</text>
+			<text>Focus: {privacy::Focused()}</text>
+			<text>Privacy notifications: {notifications}</text>
+			<button on:click={toggle}>Toggle</button>
+			<button on:click={change}>Change</button>
+			<if when={visible}>
+				<SecretCard sensitive title="Private card">
+					<text>{secret}</text>
+					<input bind:value={secret}/>
+				</SecretCard>
+			</if>
+		</column>
+	}
+}

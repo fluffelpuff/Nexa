@@ -1,0 +1,17 @@
+@use demo::math
+component Main() {
+	state int result = 0;
+
+	/** Invokes the linked integer specialization of the generic addition function. **/
+	/** No parameters or return value; stores the result in local state. **/
+	fn calculate() {
+		result = math::Add[int](20, 22);
+	}
+
+	viewnml {
+		<column>
+			<text>Generic result: {result}</text>
+			<button on:click={calculate}>Calculate</button>
+		</column>
+	}
+}

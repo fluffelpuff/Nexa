@@ -1,0 +1,82 @@
+/** Fixture: Exported aggregates, generic types, interfaces and shared library state. **/
+
+export struct Pair {
+	int a;
+	int b;
+}
+
+export struct Box[T any] {
+	T value;
+}
+
+export interface Reader {
+	/** Returns the reading provided by the concrete implementation. **/
+	Read() int;
+}
+
+export struct Meter {
+	int count;
+}
+
+/** Implements Reader for receiver m (Meter). Returns int: its stored count. **/
+export fn Meter::Read(self) int {
+	return self.count;
+}
+
+/** Adds the fields of p (Pair), the imported aggregate test value. Returns int: their **/
+/** sum; integer overflow faults. **/
+export fn Sum(Pair p) int {
+	return p.a + p.b;
+}
+
+/** Returns int: the stored value of b (Box[int]), a specialized generic box. **/
+export fn BoxValue(Box[int] b) int {
+	return b.value;
+}
+
+/** Invokes Read on r (Reader), a dynamically dispatched interface. Returns int: its **/
+/** method result; method failures propagate. **/
+export fn ReadValue(Reader r) int {
+	return r.Read();
+}
+
+state int global = 0;
+
+/** Increments the library-wide global counter. Returns no value; mutates library state **/
+/** and faults on overflow. **/
+export fn BumpGlobal() {
+	global++;
+}
+
+export component Counter(int initial) {
+	slot content;
+	state int count = initial;
+
+	on mount {
+		count++;
+	}
+	timer every 1000 {
+		count++;
+	}
+
+	/** Increments this counter instance in response to a button event. Returns no value; **/
+	/** changes instance state. **/
+	fn increment() {
+		count++;
+	}
+
+	viewnml {
+		<column>
+			<text>{count}</text>
+			<text>Global: {global}</text>
+			<button on:click={increment}>Increment</button>
+			<slot name="content"/>
+		</column>
+	}
+}
+
+component Private() {
+	viewnml {
+		<text>Private</text>
+	}
+}

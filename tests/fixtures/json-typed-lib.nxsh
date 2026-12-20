@@ -1,0 +1,13 @@
+/** Fixture: Exported model types and typed JSON decoding. **/
+
+@use std::json
+export struct Person {
+	string name;
+	int age;
+}
+
+/** Decodes raw (string): a JSON document into the exported Person type. Returns (Person, **/
+/** error): decoded value and decoding error, or nil on success. **/
+export fn Parse(string raw) (Person, error) {
+	return json::Decode[Person](raw);
+}

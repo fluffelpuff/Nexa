@@ -1,0 +1,11 @@
+/** Fixture: Library-side forwarding of granted host calls. **/
+
+#registry
+	function demo::EchoInt(int) -> int
+#end
+@use demo "demo"
+/** Forwards n (int): the input to the host integer echo service. Returns int: the echoed **/
+/** result; may suspend or propagate a host failure. **/
+export async fn Echo(int n) int {
+	return await demo::EchoInt(n);
+}

@@ -1,0 +1,30 @@
+export struct Pair {
+	int left;
+	int right;
+}
+
+/** Adds the two fields of a library-defined pair. **/
+/** pair (Pair): operands in left and right. Returns int: their sum. **/
+/** Fails if the sum exceeds the integer range. **/
+export fn Sum(Pair pair) int {
+	return pair.left + pair.right;
+}
+
+export component Stepper(int initial) {
+	state int count = initial;
+	event changed(int value);
+
+	/** Advances the stepper count and notifies the parent listener. **/
+	/** No parameters or return value; updates local count and emits changed(int). **/
+	fn increment() {
+		count++;
+		emit changed(count);
+	}
+
+	viewnml {
+		<column>
+			<text>Library count: {count}</text>
+			<button on:click={increment}>Increment library component</button>
+		</column>
+	}
+}

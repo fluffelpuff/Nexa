@@ -1,0 +1,759 @@
+/** Fixture: Base64, string-map JSON, floating-point math and formatting. **/
+
+@use std::encoding
+@use std::math
+@use std::format
+@use std::json
+@use std::strings
+@use std::validation
+@use std::uuid
+@use std::csv
+@use std::decimal
+@use std::binary
+@use std::checksum
+@use std::semver
+@use std::statistics
+@use std::url
+@use std::color
+@use std::geometry
+@use std::random
+@use std::bigint
+@use std::regex
+@use std::crypto::hash
+@use std::crypto::aes
+@use std::crypto::chacha
+@use std::crypto::hmac
+@use std::crypto::kdf
+@use std::crypto::ecc
+@use std::crypto::keys
+@use std::crypto::jwt
+@use std::crypto::utils
+@use std::crypto::ed25519
+@use std::crypto::x25519
+@use std::compression
+@use std::cbor
+@use std::msgpack
+@use std::ini
+@use std::html
+@use std::bitcoin
+@use std::archive
+@use std::sort
+@use std::search
+@use std::unicode
+@use std::time
+@use std::xml
+@use std::yaml
+@use std::toml
+@use std::markdown
+@use std::crypto::pqc::mlkem
+@use std::crypto::pqc::mldsa
+@use std::crypto::pqc::slhdsa
+@use std::crypto::hybrid
+/** Encodes a fixed byte sequence using Base64. Returns string: encoded text or the **/
+/** encoder's error message. **/
+export fn Base64() string {
+	string out, error err = encoding::Base64Encode(byte[]{0, 42, 255});
+	if err != nil {
+		return errorMessage(err);
+	}
+	return out;
+}
+
+/** Decodes the fixed Base64 fixture. Returns []byte: decoded bytes, or an empty slice on **/
+/** error. **/
+export fn Decode64() byte[] {
+	byte[] out, error err = encoding::Base64Decode("ACr/");
+	if err != nil {
+		return byte[]{};
+	}
+	return out;
+}
+
+/** Encodes a string map as JSON. Returns string: encoded JSON or the encoder's error **/
+/** message. **/
+export fn Json() string {
+	map[string, string] fields = map[string, string]{"nexa": "sharp", "value": "42"};
+	string out, error err = json::EncodeStringMap(fields);
+	if err != nil {
+		return errorMessage(err);
+	}
+	return out;
+}
+
+/** Checks string-map JSON decoding and validation. Returns bool: whether decoding **/
+/** succeeds, JSON is valid and the value field equals 42. **/
+export fn JsonRoundtrip() bool {
+	map[string, string] fields, error err = json::DecodeStringMap(Json());
+	if err != nil {
+		return false;
+	}
+	return json::Valid(Json()) && unwrapOr(fields["value"], "") == "42";
+}
+
+/** Combines square root, float formatting, Base64 and string joining. Returns string: **/
+/** the combined output or the first math or formatting error message. **/
+export fn Evaluate() string {
+	float64 value, error err = math::Sqrt(1764.0);
+	if err != nil {
+		return errorMessage(err);
+	}
+	string formatted, error formatErr = format::Float(value, 2);
+	if formatErr != nil {
+		return errorMessage(formatErr);
+	}
+	return strings::Join(string[]{formatted, Base64()}, " | ");
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}
+
+export fn StdExpansion() bool {
+	string base, error baseErr = encoding::Base64UrlEncode(byte[]{255});
+	if baseErr != nil || base != "_w" {
+		return false;
+	}
+	string plain, error plainErr = encoding::Base58Encode(byte[]{0, 0, 1});
+	if plainErr != nil || plain != "112" {
+		return false;
+	}
+	string check, error checkErr = encoding::Bech32mEncode("a", byte[]{});
+	if checkErr != nil || check != "a1lqfn3a" {
+		return false;
+	}
+	if !validation::Email("a@example.org") || !validation::IPv6("2001:db8::1") {
+		return false;
+	}
+	if validation::URL("http://127.1/") {
+		return false;
+	}
+	byte[] raw, error rawErr = uuid::Parse("00000000-0000-0000-0000-000000000000");
+	if rawErr != nil {
+		return false;
+	}
+	string formatted, error formatErr = uuid::Format(raw);
+	if formatErr != nil || !validation::UUID(formatted) {
+		return false;
+	}
+	string[][] rows, error rowsErr = csv::Decode("a,b");
+	if rowsErr != nil {
+		return false;
+	}
+	string csvText, error csvErr = csv::Encode(rows);
+	if csvErr != nil || csvText != "\"a\",\"b\"" {
+		return false;
+	}
+	string total, error decimalErr = decimal::Add("0.1", "0.2");
+	return decimalErr == nil && total == "0.3";
+}
+
+export fn BinaryChecksum() bool {
+	byte[] raw, error err = binary::WriteU32BE(4275878552);
+	if err != nil {
+		return false;
+	}
+	int value, error readErr = binary::ReadU32BE(raw);
+	if readErr != nil || value != 4275878552 {
+		return false;
+	}
+	byte[] signed, error signedErr = binary::WriteI64LE(-42);
+	if signedErr != nil {
+		return false;
+	}
+	int decoded, error decodeErr = binary::ReadI64LE(signed);
+	if decodeErr != nil || decoded != -42 {
+		return false;
+	}
+	int _, error invalidErr = binary::ReadU16LE(byte[]{1});
+	if invalidErr == nil {
+		return false;
+	}
+	byte[] input, error inputErr = encoding::Utf8Encode("123456789");
+	if inputErr != nil {
+		return false;
+	}
+	return checksum::CRC32(input) == 3421780262 && checksum::CRC32C(input) == 3808858755 && checksum::Adler32(input) == 152961502;
+}
+
+export fn StdHelpers() bool {
+	if !semver::Valid("1.2.3-rc.1+build") || semver::Valid("01.2.3") {
+		return false;
+	}
+	int order, error orderErr = semver::Compare("1.0.0-rc.2", "1.0.0-rc.10");
+	if orderErr != nil || order != -1 {
+		return false;
+	}
+	float64 mean, error meanErr = statistics::Mean(int[]{1, 2, 3});
+	if meanErr != nil || mean != 2.0 {
+		return false;
+	}
+	float64 variance, error varianceErr = statistics::Variance(int[]{1, 3});
+	if varianceErr != nil || variance != 1.0 {
+		return false;
+	}
+	string encoded, error encErr = url::EncodeComponent("a+b /ö");
+	if encErr != nil || encoded != "a%2Bb%20%2F%C3%B6" {
+		return false;
+	}
+	string decoded, error decErr = url::DecodeComponent(encoded);
+	if decErr != nil || decoded != "a+b /ö" {
+		return false;
+	}
+	string _, error repeatErr = strings::Repeat("x", 4294967296);
+	return repeatErr != nil && errorMessage(repeatErr) == "string size limit";
+}
+
+export fn StdMathExtras() bool {
+	float64[] rgba, error parseErr = color::ParseHex("#F00");
+	if parseErr != nil {
+		return false;
+	}
+	string hex, error hexErr = color::ToHex(rgba);
+	if hexErr != nil || hex != "#FF0000FF" {
+		return false;
+	}
+	float64 distance, error distanceErr = geometry::Distance(float64[]{0.0, 0.0}, float64[]{3.0, 4.0});
+	if distanceErr != nil || distance != 5.0 {
+		return false;
+	}
+	int number, error randomErr = random::Next(0, 0);
+	if randomErr != nil || number != -2152535657050944081 {
+		return false;
+	}
+	string product, error productErr = bigint::Mul("12345678901234567890", "9");
+	return productErr == nil && product == "111111110111111111010";
+}
+
+export fn StdRegexExtras() bool {
+	if !regex::Validate("[a-z]+") || regex::Validate("(") {
+		return false;
+	}
+	bool matched, error matchErr = regex::Match("^a+$", "aaa");
+	if matchErr != nil || !matched {
+		return false;
+	}
+	string replaced, error replaceErr = regex::ReplaceAll("[0-9]+", "a12b3", "_");
+	return replaceErr == nil && replaced == "a_b_";
+}
+
+export fn StdHash() bool {
+	byte[] digest = hash::Sha256(byte[]{97, 98, 99});
+	string hex, error err = encoding::HexEncode(digest);
+	return err == nil && hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && utils::ConstantTimeEqual(digest, hash::Sha256(byte[]{97, 98, 99}));
+}
+
+export fn StdCompression() bool {
+	byte[] raw = byte[]{97, 98, 99};
+	byte[] compressed, error err = compression::GzipCompress(raw);
+	if err != nil {
+		return false;
+	}
+	byte[] decoded, error decodeErr = compression::GzipDecompress(compressed, 3);
+	return decodeErr == nil && utils::ConstantTimeEqual(raw, decoded);
+}
+
+export fn StdFormats() bool {
+	string text = "[1,true,null]";
+	byte[] encoded, error err = cbor::Encode(text);
+	if err != nil {
+		return false;
+	}
+	string decoded, error decodeErr = cbor::Decode(encoded);
+	if decodeErr != nil || decoded != text {
+		return false;
+	}
+	byte[] packed, error packErr = msgpack::Encode(text);
+	if packErr != nil {
+		return false;
+	}
+	string result, error unpackErr = msgpack::Decode(packed);
+	return unpackErr == nil && result == text;
+}
+
+export fn StdTextFormats() bool {
+	string[][] rows, error err = ini::Decode("[app]\nname=Nexa\n");
+	if err != nil {
+		return false;
+	}
+	string text, error encodeErr = ini::Encode(rows);
+	if encodeErr != nil || text != "[app]\nname=Nexa\n" {
+		return false;
+	}
+	string escaped, error escapeErr = html::Escape("<&");
+	return escapeErr == nil && escaped == "&lt;&amp;";
+}
+
+export fn StdBitcoin() bool {
+	return bitcoin::ValidateAddress("mainnet", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa") && !bitcoin::ValidateAddress("regtest", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+}
+
+export fn StdArchiveZip() bool {
+	map[string, byte[]] files = map[string, byte[]]{"a.txt": byte[]{97, 98, 99}};
+	byte[] packed, error err = archive::ZipEncode(files);
+	if err != nil {
+		return false;
+	}
+	map[string, byte[]] decoded, error decodeErr = archive::ZipDecode(packed, 3);
+	if decodeErr != nil {
+		return false;
+	}
+	return utils::ConstantTimeEqual(unwrapOr(decoded["a.txt"], byte[]{}), byte[]{97, 98, 99});
+}
+
+export fn StdArchiveTar() bool {
+	map[string, byte[]] files = map[string, byte[]]{"a.txt": byte[]{97, 98, 99}};
+	byte[] packed, error err = archive::TarEncode(files);
+	if err != nil {
+		return false;
+	}
+	map[string, byte[]] decoded, error decodeErr = archive::TarDecode(packed, 3);
+	if decodeErr != nil {
+		return false;
+	}
+	return utils::ConstantTimeEqual(unwrapOr(decoded["a.txt"], byte[]{}), byte[]{97, 98, 99});
+}
+
+
+export fn StdBitcoinWalletEncoding() bool {
+	/** Public test key only. **/
+	byte[] key, error err = encoding::HexDecode("0000000000000000000000000000000000000000000000000000000000000001");
+	if err != nil {
+		return false;
+	}
+	string wif, error encodeErr = bitcoin::WifEncode("mainnet", key, true);
+	if encodeErr != nil || wif != "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn" {
+		return false;
+	}
+	byte[] decoded, error decodeErr = bitcoin::WifDecode("mainnet", wif, true);
+	if decodeErr != nil || !utils::ConstantTimeEqual(decoded, key) {
+		return false;
+	}
+	string path, error pathErr = bitcoin::WalletPath("regtest", 86, 0, 0, 0);
+	if pathErr != nil || path != "m/86'/1'/0'/0/0" {
+		return false;
+	}
+	int[] indices, error parseErr = bitcoin::ParseDerivationPath(path);
+	return parseErr == nil && indices[0] == 2147483734 && indices[1] == 2147483649;
+}
+
+export fn StdBitcoinWalletCrypto() bool {
+	byte[] entropy = byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+	string phrase, error err = bitcoin::MnemonicFromEntropy("en", entropy);
+	if err != nil || phrase != "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" {
+		return false;
+	}
+	byte[] seed, error seedErr = bitcoin::MnemonicSeed("en", phrase, "TREZOR");
+	byte[] expected, error hexErr = encoding::HexDecode("c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04");
+	if seedErr != nil || hexErr != nil || !utils::ConstantTimeEqual(seed, expected) {
+		return false;
+	}
+	string key, error keyErr = bitcoin::DerivePrivate("mainnet", seed, "m/0/1");
+	if keyErr != nil {
+		return false;
+	}
+	byte[] scalar, error scalarErr = bitcoin::ExtendedPrivateScalar("mainnet", key);
+	if scalarErr != nil {
+		return false;
+	}
+	byte[] digest = hash::Sha256(byte[]{1, 2, 3});
+	byte[] pubkey, error pubErr = bitcoin::PublicKey(scalar);
+	byte[] sig, error sigErr = bitcoin::EcdsaSign(scalar, digest);
+	if pubErr != nil || sigErr != nil || !bitcoin::EcdsaVerify(pubkey, digest, sig) {
+		return false;
+	}
+	byte[] schnorrKey, error schnorrKeyErr = bitcoin::SchnorrPublicKey(scalar);
+	byte[] schnorrSig, error schnorrErr = bitcoin::SchnorrSign(scalar, digest);
+	return schnorrKeyErr == nil && schnorrErr == nil && bitcoin::SchnorrVerify(schnorrKey, digest, schnorrSig);
+}
+
+export fn StdMlKem() bool {
+	byte[][] keys, error err = mlkem::KeyGen();
+	if err != nil {
+		return false;
+	}
+	byte[][] sealed, error sealErr = mlkem::Encapsulate(keys[0]);
+	if sealErr != nil {
+		return false;
+	}
+	byte[] secret, error openErr = mlkem::Decapsulate(keys[1], sealed[0]);
+	return openErr == nil && utils::ConstantTimeEqual(secret, sealed[1]);
+}
+
+export fn StdMlDsa() bool {
+	byte[][] keys, error err = mldsa::KeyGen();
+	if err != nil {
+		return false;
+	}
+	byte[] sig, error signErr = mldsa::Sign(keys[1], byte[]{1, 2}, byte[]{});
+	return signErr == nil && mldsa::Verify(keys[0], byte[]{1, 2}, byte[]{}, sig) && !mldsa::Verify(keys[0], byte[]{2, 1}, byte[]{}, sig);
+}
+
+export fn StdSlhDsa() bool {
+	byte[][] keys, error err = slhdsa::KeyGen();
+	if err != nil {
+		return false;
+	}
+	byte[] sig, error signErr = slhdsa::Sign(keys[1], byte[]{1, 2}, byte[]{});
+	return signErr == nil && slhdsa::Verify(keys[0], byte[]{1, 2}, byte[]{}, sig) && !slhdsa::Verify(keys[0], byte[]{2, 1}, byte[]{}, sig);
+}
+
+export fn StdHybrid() bool {
+	byte[][] client, error err = hybrid::X25519MlKem768Client();
+	if err != nil {
+		return false;
+	}
+	byte[][] server, error serverErr = hybrid::X25519MlKem768Server(client[0]);
+	if serverErr != nil {
+		return false;
+	}
+	byte[] secret, error finishErr = hybrid::X25519MlKem768Finish(client[1], server[0]);
+	return finishErr == nil && utils::ConstantTimeEqual(secret, server[1]);
+}
+
+export fn StdEd25519() bool {
+	byte[] seed, error seedErr = encoding::HexDecode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+	byte[] pk, error pkErr = ed25519::PublicKey(seed);
+	byte[] expected, error expectedErr = encoding::HexDecode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+	if seedErr != nil || pkErr != nil || expectedErr != nil || !utils::ConstantTimeEqual(pk, expected) {
+		return false;
+	}
+	byte[] sig, error sigErr = ed25519::Sign(seed, byte[]{});
+	byte[] expectedSig, error expectedSigErr = encoding::HexDecode("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
+	if sigErr != nil || expectedSigErr != nil || !utils::ConstantTimeEqual(sig, expectedSig) {
+		return false;
+	}
+	if !ed25519::Verify(pk, byte[]{}, sig) || ed25519::Verify(pk, byte[]{1}, sig) {
+		return false;
+	}
+	byte[] key, error keyErr = ed25519::GeneratePrivate();
+	byte[] generatedPk, error generatedPkErr = ed25519::PublicKey(key);
+	byte[] generatedSig, error generatedSigErr = ed25519::Sign(key, byte[]{42});
+	return keyErr == nil && generatedPkErr == nil && generatedSigErr == nil && ed25519::Verify(generatedPk, byte[]{42}, generatedSig);
+}
+
+export fn StdTaproot() bool {
+	byte[] internal, error err = encoding::HexDecode("cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115");
+	byte[] expected, error expectedErr = encoding::HexDecode("a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c");
+	byte[] output, error outputErr = bitcoin::TaprootOutputKey(internal, byte[]{});
+	if err != nil || expectedErr != nil || outputErr != nil || !utils::ConstantTimeEqual(output, expected) {
+		return false;
+	}
+	byte[] scalar, error scalarErr = encoding::HexDecode("0000000000000000000000000000000000000000000000000000000000000001");
+	byte[] tweaked, error tweakErr = bitcoin::TaprootPrivateKey(scalar, byte[]{});
+	byte[] tweakedPub, error pubErr = bitcoin::SchnorrPublicKey(tweaked);
+	byte[] internalPub, error internalErr = bitcoin::SchnorrPublicKey(scalar);
+	byte[] outputPub, error outputPubErr = bitcoin::TaprootOutputKey(internalPub, byte[]{});
+	return scalarErr == nil && tweakErr == nil && pubErr == nil && internalErr == nil && outputPubErr == nil && utils::ConstantTimeEqual(tweakedPub, outputPub);
+}
+
+export fn StdCryptoUtils() bool {
+	byte[] secret = byte[]{1, 2, 3};
+	bool erased = utils::SecureZeroize(secret);
+	byte[] shared = byte[]{1, 2, 3};
+	byte[] copy = shared;
+	bool held = !utils::SecureZeroize(shared);
+	return erased && len(secret) == 0 && held && len(shared) == 0 && utils::ConstantTimeEqual(copy, byte[]{1, 2, 3}) && !utils::ConstantTimeEqual(copy, byte[]{1, 2});
+}
+
+export fn StdWalletFormats() bool {
+	byte[] seed = byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+	string master, error err = bitcoin::DerivePrivate("mainnet", seed, "m");
+	string child, error childErr = bitcoin::DeriveChildPrivate("mainnet", master, "0'/1");
+	string direct, error directErr = bitcoin::DerivePrivate("mainnet", seed, "m/0'/1");
+	if err != nil || childErr != nil || directErr != nil || child != direct {
+		return false;
+	}
+	string xpub, error pubErr = bitcoin::Neuter("mainnet", child);
+	string converted, error convertErr = bitcoin::ConvertExtendedKey("mainnet", xpub, 84);
+	string restored, error restoreErr = bitcoin::ConvertExtendedKey("mainnet", converted, 44);
+	if pubErr != nil || convertErr != nil || restoreErr != nil || xpub != restored {
+		return false;
+	}
+	byte[] raw, error rawErr = bitcoin::ExtendedPublicKey("mainnet", restored);
+	string address, error addressErr = bitcoin::AddressFromPublicKey("mainnet", 84, raw);
+	string kind, error kindErr = bitcoin::AddressKind("mainnet", address);
+	string scriptAddress, error scriptErr = bitcoin::AddressFromScript("mainnet", byte[]{81}, true);
+	string scriptKind, error scriptKindErr = bitcoin::AddressKind("mainnet", scriptAddress);
+	return rawErr == nil && addressErr == nil && kindErr == nil && kind == "P2WPKH" && scriptErr == nil && scriptKindErr == nil && scriptKind == "P2WSH";
+}
+
+export fn StdAead() bool {
+	byte[] key, error err = encoding::HexDecode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+	byte[] smallKey, error smallErr = encoding::HexDecode("000102030405060708090a0b0c0d0e0f");
+	if err != nil || smallErr != nil {
+		return false;
+	}
+	byte[] msg = byte[]{1, 2, 3};
+	byte[] aad = byte[]{4, 5};
+	byte[] a, error ae = aes::Aes128GcmSeal(smallKey, msg, aad);
+	byte[] ao, error aeo = aes::Aes128GcmOpen(smallKey, a, aad);
+	byte[] b, error be = aes::Aes256GcmSeal(key, msg, aad);
+	byte[] bo, error beo = aes::Aes256GcmOpen(key, b, aad);
+	byte[] c, error ce = chacha::ChaCha20Poly1305Seal(key, msg, aad);
+	byte[] co, error ceo = chacha::ChaCha20Poly1305Open(key, c, aad);
+	byte[] bad, error badErr = chacha::ChaCha20Poly1305Open(key, c, byte[]{9});
+	return ae == nil && aeo == nil && be == nil && beo == nil && ce == nil && ceo == nil && badErr != nil && utils::ConstantTimeEqual(bad, byte[]{}) && utils::ConstantTimeEqual(ao, msg) && utils::ConstantTimeEqual(bo, msg) && utils::ConstantTimeEqual(co, msg);
+}
+
+export fn StdMacKdf() bool {
+	byte[] key, error err = encoding::HexDecode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+	byte[] msg, error me = encoding::Utf8Encode("Hi There");
+	byte[] tag, error te = hmac::Sha256(key, msg);
+	byte[] expected, error ee = encoding::HexDecode("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+	bool valid, error ve = hmac::VerifySha256(key, msg, tag);
+	byte[] ikm, error ie = encoding::HexDecode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+	byte[] salt, error se = encoding::HexDecode("000102030405060708090a0b0c");
+	byte[] info, error ne = encoding::HexDecode("f0f1f2f3f4f5f6f7f8f9");
+	byte[] derived, error de = kdf::HkdfSha256(ikm, salt, info, 42);
+	byte[] target, error tre = encoding::HexDecode("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+	byte[] blake, error ble = encoding::HexDecode("af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+	return err == nil && me == nil && te == nil && ee == nil && ve == nil && valid && ie == nil && se == nil && ne == nil && de == nil && tre == nil && ble == nil && utils::ConstantTimeEqual(tag, expected) && utils::ConstantTimeEqual(derived, target) && utils::ConstantTimeEqual(hash::Blake3(byte[]{}), blake);
+}
+
+export fn StdNistCurves() bool {
+	byte[] a, error ae = ecc::P256GeneratePrivate();
+	byte[] b, error be = ecc::P256GeneratePrivate();
+	byte[] ap, error ape = ecc::P256PublicKey(a);
+	byte[] bp, error bpe = ecc::P256PublicKey(b);
+	byte[] x, error xe = ecc::P256Ecdh(a, bp);
+	byte[] y, error ye = ecc::P256Ecdh(b, ap);
+	if ae != nil || be != nil || ape != nil || bpe != nil || xe != nil || ye != nil || !utils::ConstantTimeEqual(x, y) {
+		return false;
+	}
+	byte[] digest = hash::Sha256(byte[]{1, 2});
+	byte[] sig, error se = ecc::P256EcdsaSign(a, digest);
+	if se != nil || !ecc::P256EcdsaVerify(ap, digest, sig) {
+		return false;
+	}
+	string pem, error pe = keys::P256ExportPkcs8Pem(a);
+	byte[] decoded, error de = keys::P256ImportPkcs8Pem(pem);
+	if pe != nil || de != nil || !utils::ConstantTimeEqual(a, decoded) {
+		return false;
+	}
+	byte[] c, error ce = ecc::P384GeneratePrivate();
+	byte[] cp, error cpe = ecc::P384PublicKey(c);
+	byte[] digest384 = hash::Sha384(byte[]{1, 2});
+	byte[] cs, error cse = ecc::P384EcdsaSign(c, digest384);
+	return ce == nil && cpe == nil && cse == nil && ecc::P384EcdsaVerify(cp, digest384, cs);
+}
+
+export fn StdJose() bool {
+	byte[] key, error ke = encoding::HexDecode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+	string claims = "{\"sub\":\"test\"}";
+	string token, error te = jwt::SignHs256(key, claims);
+	string verified, error ve = jwt::VerifyHs256(key, token);
+	byte[] message = byte[]{1, 2, 3};
+	string sealed, error se = jwt::EncryptDirA256Gcm(key, message);
+	byte[] opened, error oe = jwt::DecryptDirA256Gcm(key, sealed);
+	return ke == nil && te == nil && ve == nil && se == nil && oe == nil && claims == verified && utils::ConstantTimeEqual(message, opened);
+}
+
+export fn StdPbkdf2() bool {
+	byte[] password, error pe = encoding::Utf8Encode("password");
+	byte[] salt, error se = encoding::Utf8Encode("0123456789abcdef");
+	byte[] out, error oe = kdf::Pbkdf2Sha256(password, salt);
+	byte[] target, error te = encoding::HexDecode("996d7c90f74a4a169cf7adef42b06848f7d1bac3e568d1cc94d4f79be1ee0263");
+	return pe == nil && se == nil && oe == nil && te == nil && utils::ConstantTimeEqual(out, target);
+}
+
+export fn StdArgon2() bool {
+	byte[] password, error pe = encoding::Utf8Encode("password");
+	byte[] salt, error se = encoding::Utf8Encode("0123456789abcdef");
+	byte[] out, error oe = kdf::Argon2id(password, salt);
+	byte[] target, error te = encoding::HexDecode("d2ab07b39ef7f8b806227cd86fbb11aa5393066a98e17eacacd126eb26e9276d");
+	return pe == nil && se == nil && oe == nil && te == nil && utils::ConstantTimeEqual(out, target);
+}
+
+
+export fn StdKeyCodecs() bool {
+	byte[] raw, error re = encoding::HexDecode("0000000000000000000000000000000000000000000000000000000000000001");
+	byte[] p, error pe = ecc::P256PublicKey(raw);
+	string spki, error se = keys::P256ExportSpkiPem(p);
+	byte[] restored, error rr = keys::P256ImportSpkiPem(spki);
+	byte[] ed, error ee = ed25519::PublicKey(raw);
+	byte[] edDer, error de = keys::Ed25519ExportSpkiDer(ed);
+	byte[] edRestored, error er = keys::Ed25519ImportSpkiDer(edDer);
+	string secpPem, error ke = keys::Secp256k1ExportPkcs8Pem(raw);
+	byte[] secpRaw, error sre = keys::Secp256k1ImportPkcs8Pem(secpPem);
+	return re == nil && pe == nil && se == nil && rr == nil && ee == nil && de == nil && er == nil && ke == nil && sre == nil && utils::ConstantTimeEqual(p, restored) && utils::ConstantTimeEqual(ed, edRestored) && utils::ConstantTimeEqual(raw, secpRaw);
+}
+
+export fn StdJwtPolicy() bool {
+	byte[] key, error ke = encoding::HexDecode("07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707");
+	string claims = "{\"iss\":\"nexa-test\",\"aud\":[\"app\"],\"exp\":100,\"nbf\":10}";
+	string token, error te = jwt::SignHs512(key, claims);
+	string result, error ve = jwt::VerifyHs512Claims(key, token, "nexa-test", "app", 10);
+	string expired, error xe = jwt::VerifyHs512Claims(key, token, "nexa-test", "app", 100);
+	return ke == nil && te == nil && ve == nil && xe != nil && claims == result && expired == "";
+}
+
+export fn StdAsymmetricJwt() bool {
+	byte[] raw, error re = encoding::HexDecode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+	string claims = "{\"iss\":\"nexa-test\",\"aud\":\"app\",\"exp\":100}";
+	byte[] publicKey, error pe = ecc::P256PublicKey(raw);
+	string token, error te = jwt::SignEs256(raw, claims);
+	string verified, error ve = jwt::VerifyEs256Claims(publicKey, token, "nexa-test", "app", 10);
+	string expired, error xe = jwt::VerifyEs256Claims(publicKey, token, "nexa-test", "app", 100);
+	byte[] ed, error ee = ed25519::PublicKey(raw);
+	string edToken, error et = jwt::SignEd25519(raw, claims);
+	string edClaims, error ec = jwt::VerifyEd25519Claims(ed, edToken, "nexa-test", "app", 10);
+	return re == nil && pe == nil && te == nil && ve == nil && xe != nil && expired == "" && verified == claims && ee == nil && et == nil && ec == nil && edClaims == claims;
+}
+
+export fn StdX25519KeyCodecs() bool {
+	byte[] raw, error re = encoding::HexDecode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+	byte[] publicKey, error pe = x25519::PublicKey(raw);
+	string pem, error me = keys::X25519ExportPkcs8Pem(raw);
+	byte[] decoded, error de = keys::X25519ImportPkcs8Pem(pem);
+	byte[] der, error se = keys::X25519ExportSpkiDer(publicKey);
+	byte[] restored, error rr = keys::X25519ImportSpkiDer(der);
+	return re == nil && pe == nil && me == nil && de == nil && se == nil && rr == nil && utils::ConstantTimeEqual(raw, decoded) && utils::ConstantTimeEqual(publicKey, restored);
+}
+
+
+export fn StdRsaJose(byte[] private, byte[] public) bool {
+	string claims = "{\"iss\":\"nexa-test\",\"aud\":\"app\",\"exp\":100}";
+	string token, error te = jwt::SignPs256(private, claims);
+	string verified, error ve = jwt::VerifyPs256Claims(public, token, "nexa-test", "app", 10);
+	string sealed, error se = jwt::EncryptRsaOaep256A256Gcm(public, byte[]{1, 2, 3});
+	byte[] opened, error oe = jwt::DecryptRsaOaep256A256Gcm(private, sealed);
+	return te == nil && ve == nil && se == nil && oe == nil && claims == verified && utils::ConstantTimeEqual(opened, byte[]{1, 2, 3});
+}
+
+export fn StdXml44() bool {
+	string tree, error te = xml::Parse("<a>x&amp;y</a>");
+	string value, error ve = xml::Encode(tree);
+	return te == nil && ve == nil && value == "<a>x&amp;y</a>" && !xml::Validate("<!DOCTYPE a><a/>");
+}
+
+export fn StdYaml44() bool {
+	string value, error err = yaml::ToJson("a: [1, true]");
+	return err == nil && value == "{\"a\":[1,true]}" && !yaml::Validate("a: &x 1\nb: *x");
+}
+
+export fn StdToml44() bool {
+	string value, error err = toml::ToJson("a = 1");
+	return err == nil && value == "{\"a\":1}" && !toml::Validate("a = 1\na = 2");
+}
+
+export fn StdMarkdown44() bool {
+	string value, error err = markdown::ToHtml("# Nexa");
+	return err == nil && value == "<h1>Nexa</h1>\n";
+}
+
+export fn StdUrl44() bool {
+	string value, error err = url::Resolve("https://example.com/a/b", "../c");
+	string query, error qe = url::ParseQuery("a=1&a=2");
+	return err == nil && qe == nil && value == "https://example.com/c" && query == "[[\"a\",\"1\"],[\"a\",\"2\"]]";
+}
+
+export fn StdFormat44() bool {
+	string value, error err = format::Decimal("-1.235", 2, "de-DE");
+	string date, error de = format::Date(2024, 2, 29, "de-DE");
+	return err == nil && de == nil && value == "-1,24" && date == "29.02.2024";
+}
+
+export fn StdUuid44() bool {
+	string id, error err = uuid::V5("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "www.example.com");
+	string fresh, error fe = uuid::V7(1645557742000);
+	int timestamp, error te = uuid::Timestamp(fresh);
+	int version, error ve = uuid::Version(fresh);
+	return err == nil && fe == nil && te == nil && ve == nil && id == "2ed6657d-e927-568b-95e1-2665a8aea6a2" && timestamp == 1645557742000 && version == 7;
+}
+
+export fn StdBinary45() bool {
+	byte[] raw, error e = binary::WriteU64BE("18446744073709551615");
+	string value, error ve = binary::ReadU64BE(raw);
+	byte[] f, error fe = binary::WriteF32LE(1.5);
+	float64 decoded, error de = binary::ReadF32LE(f);
+	int invalid, error ie = binary::ShiftLeft(1, 64);
+	return e == nil && ve == nil && fe == nil && de == nil && ie != nil && invalid == 0 && value == "18446744073709551615" && decoded == 1.5;
+}
+
+export fn StdData45() bool {
+	byte[] raw, error ce = cbor::EncodeBytes(byte[]{0, 255});
+	byte[] restored, error re = cbor::DecodeBytes(raw);
+	byte[] packed, error pe = msgpack::EncodeTimestamp(-1, 123);
+	int[] stamp, error se = msgpack::DecodeTimestamp(packed);
+	return ce == nil && re == nil && pe == nil && se == nil && utils::ConstantTimeEqual(restored, byte[]{0, 255}) && stamp[0] == -1 && stamp[1] == 123;
+}
+
+export fn StdIni45() bool {
+	string value, error ve = ini::Get("[app]\nkey = value", "app", "key");
+	return ve == nil && value == "value" && !ini::Validate("x=1\nx=2");
+}
+
+export fn StdCompression45() bool {
+	byte[] original = byte[]{1, 2, 3, 4, 5};
+	byte[] packed, error pe = compression::ZstdCompress(original);
+	byte[] decoded, error de = compression::ZstdDecompress(packed, 5);
+	byte[] invalid, error ie = compression::ZstdDecompress(packed, 4);
+	return pe == nil && de == nil && ie != nil && utils::ConstantTimeEqual(decoded, original) && utils::ConstantTimeEqual(invalid, byte[]{});
+}
+
+export fn StdArchive45() bool {
+	map[string, byte[]] files = map[string, byte[]]{"nested/a.txt": byte[]{97, 98, 99}};
+	byte[] packed, error pe = archive::ZipEncodeTree(files);
+	map[string, byte[]] decoded, error de = archive::ZipDecodeTree(packed, 3);
+	byte[] tar, error te = archive::TarEncodeTree(files);
+	map[string, byte[]] unpacked, error ue = archive::TarDecodeTree(tar, 3);
+	byte[] invalid, error ie = archive::ZipEncodeTree(map[string, byte[]]{"../a.txt": byte[]{1}});
+	return pe == nil && de == nil && te == nil && ue == nil && ie != nil && utils::ConstantTimeEqual(unwrapOr(decoded["nested/a.txt"], byte[]{}), byte[]{97, 98, 99}) && utils::ConstantTimeEqual(unwrapOr(unpacked["nested/a.txt"], byte[]{}), byte[]{97, 98, 99}) && utils::ConstantTimeEqual(invalid, byte[]{});
+}
+
+export fn StdSearch45() bool {
+	int[] values = sort::Ints(int[]{3, 1, 1, 2});
+	int index, error e = search::BinarySearchInt(values, 1);
+	int invalid, error ie = search::BinarySearchInt(int[]{3, 1}, 1);
+	return e == nil && ie != nil && invalid == 0 && index == 0 && search::ContainsInt(values, 3) && search::ContainsText("nexa", "ex");
+}
+
+export fn StdUnicode45() bool {
+	string normalized, error ne = unicode::NFC("é");
+	string folded, error fe = unicode::CaseFold("Straße");
+	int count, error ce = unicode::GraphemeCount("é");
+	return ne == nil && fe == nil && ce == nil && normalized == "é" && folded == "strasse" && count == 1 && unicode::IsAlphabetic("é");
+}
+
+export fn StdTime45() bool {
+	int stamp, error e = time::ParseIso8601("1970-01-01T01:00:00+01:00");
+	int before, error be = time::AddSeconds(stamp, -1);
+	string iso, error ie = time::FormatIso8601(before);
+	int day, error de = time::Weekday(stamp);
+	return e == nil && be == nil && ie == nil && de == nil && stamp == 0 && before == -1 && iso == "1969-12-31T23:59:59Z" && day == 4;
+}
+
+export fn StdCbor46() bool {
+	string tree = "[\"array\",[[\"bytes\",\"AP8=\"],[\"tag\",\"100\",[\"null\"]]]]";
+	byte[] raw, error e = cbor::EncodeTyped(tree);
+	string decoded, error d = cbor::DecodeTyped(raw);
+	string bad, error b = cbor::DecodeTyped(byte[]{159, 1});
+	return e == nil && d == nil && b != nil && bad == "" && decoded == tree && utils::ConstantTimeEqual(raw, byte[]{130, 66, 0, 255, 216, 100, 246});
+}
+
+export fn StdMsgpack46() bool {
+	string tree = "[\"array\",[[\"bytes\",\"AP8=\"],[\"ext\",3,\"AQI=\"],[\"timestamp\",\"1\",0]]]";
+	byte[] raw, error e = msgpack::EncodeTyped(tree);
+	string decoded, error d = msgpack::DecodeTyped(raw);
+	string bad, error b = msgpack::DecodeTyped(byte[]{212, 255, 0});
+	return e == nil && d == nil && b != nil && bad == "" && decoded == tree && utils::ConstantTimeEqual(raw, byte[]{147, 196, 2, 0, 255, 213, 3, 1, 2, 214, 255, 0, 0, 0, 1});
+}
+
+/** A small stream with a larger caller-selected output budget exercises admission, **/
+/** without relying on a large guest-side collection construction. **/
+export fn StdCompressionBudget47() bool {
+	byte[] out, error err = compression::DeflateDecompress(byte[]{75, 76, 74, 6, 0}, 32768);
+	return err == nil && utils::ConstantTimeEqual(out, byte[]{97, 98, 99});
+}
+
+/** A valid encoded input beyond the old 350-byte ceiling exercises both codecs. **/
+export fn StdBase58Budget50() bool {
+	string text, error te = strings::Repeat("z", 512);
+	byte[] raw, error de = encoding::Base58Decode(text);
+	string encoded, error ee = encoding::Base58Encode(raw);
+	string checked, error ce = encoding::Base58CheckEncode(raw);
+	byte[] restored, error re = encoding::Base58CheckDecode(checked);
+	return te == nil && de == nil && ee == nil && ce == nil && re == nil && encoded == text && utils::ConstantTimeEqual(raw, restored);
+}

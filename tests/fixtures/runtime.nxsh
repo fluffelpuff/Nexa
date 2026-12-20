@@ -1,0 +1,86 @@
+/** Fixture: Component lifecycle, timers, binding and concurrent host requests. **/
+
+@use demo "demo"
+struct Profile {
+	string name;
+}
+
+component Clock(string label) {
+	state int ticks = 0;
+	/** Initialize ticks on the first mount. **/
+	on mount {
+		ticks = 1;
+	}
+	/** Count resume independently of periodic timer execution. **/
+	on resume {
+		ticks++;
+	}
+	timer every 1000 {
+		ticks++;
+	}
+	viewnml {
+		<column>
+			<text>{label}: {ticks}</text>
+		</column>
+	}
+}
+
+component Main() {
+	state Profile profile = Profile("Nexa");
+	state bool visible = true;
+	state string phase = "initial";
+	state int result = 0;
+	state int requests = 0;
+
+	on mount {
+		phase = "mounted";
+	}
+	on suspend {
+		phase = "suspended";
+	}
+	on resume {
+		phase = "resumed";
+	}
+	on unmount {
+		phase = "closed";
+	}
+
+	/** The one-shot timer exposes its execution through the phase binding. **/
+	timer after 1500 {
+		phase = "once";
+	}
+
+	/** Forwards n (int): the input to the host double service. Returns int: the host **/
+	/** result; may suspend or propagate a host failure. **/
+	async fn twice(int n) int {
+		return await demo::Double(n);
+	}
+
+	/** Starts a host request using the incremented request counter. Returns no value; **/
+	/** updates request and result state and may suspend or propagate a host failure. **/
+	async fn load() {
+		requests++;
+		result = await twice(requests);
+	}
+
+	/** Toggles the conditional clock component. Returns no value; updates visibility and **/
+	/** exercises the child lifecycle. **/
+	fn toggle() {
+		visible = !visible;
+	}
+
+	viewnml {
+		<column>
+			<text>Status: {phase}</text>
+			<input bind:value={profile.name}/>
+			<text>Name: {profile.name}</text>
+			<button on:click={load}>Request</button>
+			<text>Requests: {requests}</text>
+			<text>Result: {result}</text>
+			<button on:click={toggle}>Toggle clock</button>
+			<if when={visible}>
+				<Clock label="Ticks"/>
+			</if>
+		</column>
+	}
+}

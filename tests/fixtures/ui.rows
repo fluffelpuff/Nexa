@@ -1,0 +1,14 @@
+# Synthetic demonstration only, not production component IDs.
+component - column
+slot column - content
+component - text
+property text - text string
+component - button
+property button - text string
+property button - disabled bool
+event button - click -
+component - input
+property input - value string
+event input - change string
+
+component - testRoot

@@ -1,0 +1,43 @@
+component Main() {
+	state Profile profile = Profile("Ada", 42, true);
+	state string raw = "";
+	state string status = "Ready";
+
+	/** Serializes the current profile into the editable JSON string. **/
+	/** No parameters or return value; updates raw and status on success. On error, updates status and preserves raw. **/
+	fn encode() {
+		string data, error err = EncodeProfile(profile);
+		/** Preserve the last successful value when JSON processing fails. **/
+		if err != nil {
+			status = errorMessage(err);
+			return;
+		}
+		raw = data;
+		status = "Encoded";
+	}
+
+	/** Parses the editable JSON string into a typed profile. **/
+	/** No parameters or return value; updates profile and status on success. On error, updates status and preserves profile. **/
+	fn decode() {
+		Profile data, error err = DecodeProfile(raw);
+		/** Preserve the last successful value when JSON processing fails. **/
+		if err != nil {
+			status = errorMessage(err);
+			return;
+		}
+		profile = data;
+		status = "Decoded";
+	}
+
+	viewnml {
+		<column>
+			<text>NX# JSON editor</text>
+			<input bind:value={profile.name}/>
+			<text>Name: {profile.name}</text>
+			<button on:click={encode}>Encode JSON</button>
+			<input sensitive bind:value={raw}/>
+			<button on:click={decode}>Decode JSON</button>
+			<text>{status}</text>
+		</column>
+	}
+}

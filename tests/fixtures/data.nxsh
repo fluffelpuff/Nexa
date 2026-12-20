@@ -1,0 +1,43 @@
+/** Fixture: Aggregate assignment, collection operations and optional values. **/
+
+struct Person {
+	string name;
+	int age;
+}
+state Person[] people = Person[]{Person("Ada", 10)};
+state int[2] numbers = int[2]{1, 2};
+state map[string, int] scores = map[string, int]{"x": 4};
+state ?int selected = none(int);
+
+/** Exercises nested assignment, array and map updates, optional values and slice append. **/
+/** Returns int: the aggregate of the resulting values; mutates all four module states. **/
+export fn Evaluate() int {
+	people[0].age = 20;
+	numbers[1] = 3;
+	scores["x"] = 5;
+	scores["y"] = 7;
+	selected = some(2);
+	people = append(people, Person{name: "Lin", age: 3});
+	return people[0].age + numbers[1] + unwrapOr(scores["x"], 0) + unwrap(selected) + len(people) + len(slice(numbers, 0, 1)) + len(remove(scores, "x"));
+}
+
+/** Returns []Person: the current people collection after aggregate updates. **/
+export fn Inspect() Person[] {
+	return people;
+}
+
+/** Returns ?int: the lookup result for an absent map key, expected to be none. **/
+export fn Lookup() ?int {
+	return scores["unknown"];
+}
+
+/** Returns ?int: the current optional selection state. **/
+export fn Selected() ?int {
+	return selected;
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

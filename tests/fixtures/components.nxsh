@@ -1,0 +1,102 @@
+/** Fixture: Component instances, keyed reconciliation, slots and conditional rendering. **/
+
+/** A native-console example: component definitions are compiled once, instances **/
+/** carry their own props and state. No dependency on a rendering framework. **/
+struct Row {
+	int id;
+	string title;
+}
+
+component Counter(string title, int initial) {
+	state int count = initial;
+	computed doubled = count * 2;
+
+	/** Increments the instance-local count and refreshes the derived doubled value. **/
+	/** Returns no value; changes component state. **/
+	fn increment() {
+		count++;
+	}
+	viewnml {
+		<column>
+			<text>{title}</text>
+			<text>Count: {count}</text>
+			<text>Doubled: {doubled}</text>
+			<button on:click={increment}>Increase ↑</button>
+		</column>
+	}
+}
+
+component Panel(string title) {
+	slot content;
+	slot footer;
+	viewnml {
+		<column>
+			<text>{title}</text>
+			<slot name="content"/>
+			<slot name="footer"/>
+		</column>
+	}
+}
+
+component Main() {
+	state Row[] rows = Row[]{Row{id: 1, title: "Counter A"}, Row{id: 2, title: "Counter B"}};
+	state int next = 3;
+	state bool visible = true;
+
+	/** Appends a row with the next stable identifier and advances that identifier. **/
+	/** Returns no value; updates the row collection and identifier state. **/
+	fn add() {
+		rows = append(rows, Row(next, "New counter"));
+		next++;
+	}
+
+	/** Removes the first row only when one exists. Returns no value; updates the row **/
+	/** collection without accessing an empty slice. **/
+	fn removeFirst() {
+		if len(rows) > 0 {
+			rows = slice(rows, 1, len(rows));
+		}
+	}
+
+	/** Swaps the two rows only when exactly two are present. Returns no value; keeps the **/
+	/** original row identities for keyed reconciliation. **/
+	fn reorder() {
+		if len(rows) == 2 {
+			rows = Row[]{rows[1], rows[0]};
+		}
+	}
+
+	/** Toggles the visibility of the conditional details view. Returns no value; updates **/
+	/** component state. **/
+	fn toggle() {
+		visible = !visible;
+	}
+
+	/** Renames the first row when available. Returns no value; changes the title without **/
+	/** replacing the row identifier. **/
+	fn rename() {
+		if len(rows) > 0 {
+			rows[0].title = "Renamed";
+		}
+	}
+	viewnml {
+		<column>
+			<button on:click={add}>Add</button>
+			<button on:click={removeFirst}>Remove first</button>
+			<button on:click={reorder}>Reorder</button>
+			<button on:click={toggle}>Toggle details</button>
+			<button on:click={rename}>Rename first</button>
+			<Panel title="Nexa components">
+				<text>Total: {len(rows)}</text>
+				<text slot="footer">Content from Main</text>
+			</Panel>
+			<if when={visible}>
+				<text>Details visible</text>
+				<else><text>Details hidden</text></else>
+			</if>
+			<for each={rows} as="row" key={row.id}>
+				<Counter title={row.title} initial={row.id * 10}/>
+			</for>
+		</column>
+	}
+}

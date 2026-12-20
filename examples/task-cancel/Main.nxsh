@@ -1,0 +1,32 @@
+@use demo "demo"
+component Main() {
+	state int result = 0;
+
+	/** Requests the host Double operation and awaits its result. **/
+	/** No parameters or return value; may suspend for a host reply and updates result on success. Host failure can reject the task. **/
+	async fn load() {
+		result = await demo::Double(21);
+	}
+
+	/** Requests cancellation of the load task. **/
+	/** No parameters or return value; affects the task lifecycle. External host work may already have occurred. **/
+	fn cancel() {
+		cancelTask(load);
+	}
+
+	/** Requests cancellation and then divides by the current result to exercise rollback on failure. **/
+	/** No parameters or return value; changes task and result state if committed. A zero result causes a division error. **/
+	fn fail() {
+		cancelTask(load);
+		result = 1 / result;
+	}
+
+	viewnml {
+		<column>
+			<button on:click={load}>Load</button>
+			<button on:click={cancel}>Cancel</button>
+			<button on:click={fail}>Failing cancel</button>
+			<text>Result: {result}</text>
+		</column>
+	}
+}

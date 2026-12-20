@@ -1,0 +1,32 @@
+@use(
+	system_test,
+	demo,
+)
+#registryl 0x0001:0x0002 event Ready@1.0 (int) = NSI_READY
+#registry
+	event demo::Ready(int)
+#end
+state int count = 0;
+fn Main() {}
+export fn Sync(int n) int {
+	return system_test::Echo(n);
+}
+export async fn Async(int n) int {
+	return await system_test::Later(n);
+}
+export fn ListenNSI() {
+	NsiSubscription sub = subscribeNSI(NSI_READY, Handle);
+}
+export fn ListenHost() {
+	HostSubscription sub = subscribeHost(demo::Ready, Handle);
+}
+export fn Ephemeral() {
+	NsiSubscription sub = subscribeNSI(NSI_READY, Handle);
+	unsubscribeNSI(sub);
+}
+fn Handle(int n) {
+	count = count + n;
+}
+export fn Current() int {
+	return count;
+}

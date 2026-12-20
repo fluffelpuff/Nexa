@@ -1,0 +1,83 @@
+/** Fixture: Deferred calls, simultaneous assignment and asynchronous result propagation. **/
+
+@use math "math"
+@use demo "demo"
+state int cleanupOrder = 0;
+
+/** Records n (int): a deferred cleanup marker in decimal order. Returns no value; **/
+/** mutates cleanupOrder, with overflow faults possible. **/
+fn record(int n) {
+	cleanupOrder = cleanupOrder * 10 + n;
+}
+
+/** Divides 42 by b (int), the divisor, while registering local and library deferred **/
+/** cleanup calls. Returns (int, error): quotient and error; modifies cleanup state **/
+/** during deferred execution. **/
+fn calculate(int b) (int, error) {
+	int n = 1;
+	/** Capture the first argument before changing n. **/
+	defer record(n);
+	n = 2;
+	defer record(n);
+	defer math::Cleanup(3);
+	return math::Divide(42, b);
+}
+
+/** Runs the successful division and deferred cleanup path. Returns (int, error): **/
+/** quotient and error from calculate; changes cleanup state. **/
+export fn Evaluate() (int, error) {
+	return calculate(2);
+}
+
+/** Runs the division-by-zero and deferred cleanup path. Returns (int, error): zero and **/
+/** the returned error; changes cleanup state. **/
+export fn Failure() (int, error) {
+	return calculate(0);
+}
+
+/** Returns int: the recorded order of local deferred cleanup calls. **/
+export fn CleanupOrder() int {
+	return cleanupOrder;
+}
+
+/** Returns int: the cleanup markers recorded by the linked math library. **/
+export fn LibraryCleanups() int {
+	return math::Cleanups();
+}
+
+/** Exercises simultaneous assignment by swapping two local integers. Returns int: their **/
+/** combined decimal representation. **/
+export fn Swap() int {
+	int a, int b = 1, 2;
+	a, b = b, a;
+	return a * 10 + b;
+}
+
+/** Triggers a library division error. Returns string: the returned error message. **/
+export fn Message() string {
+	int _, error err = math::Divide(42, 0);
+	return errorMessage(err);
+}
+
+/** Forwards n (int): the input to the asynchronous library double function. Returns **/
+/** (int, error): the library result and error. **/
+export async fn LibraryAsync(int n) (int, error) {
+	return await math::Twice(n);
+}
+
+/** Passes n (int): the input to the asynchronous host double service. Returns (int, **/
+/** error): the host value and nil, or zero and the returned error; may suspend or **/
+/** propagate a host fault. **/
+export async fn HostAsync(int n) (int, error) {
+	int value, error err = await demo::TryDouble(n);
+	if err != nil {
+		return 0, err;
+	}
+	return value, nil;
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

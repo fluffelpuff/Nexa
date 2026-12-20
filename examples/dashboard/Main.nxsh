@@ -1,0 +1,42 @@
+@use std::privacy
+store int clicks = 0;
+persist int saved = 10;
+
+component Main() {
+	state int ticks = 0;
+	state bool showDetails = true;
+
+	timer every 1000 {
+		ticks++;
+	}
+
+	/** Switches the visibility of the private detail view. **/
+	/** No parameters or return value; updates showDetails. Rendering privacy remains a host responsibility. **/
+	fn toggle() {
+		showDetails = !showDetails;
+	}
+
+	/** Increments the persistent counter shown by the dashboard. **/
+	/** No parameters or return value; updates saved. Durable storage is managed by the host. **/
+	fn save() {
+		saved++;
+	}
+
+	viewnml {
+		<column>
+			<text>NX# Dashboard</text>
+			<text>Ticks: {ticks}</text>
+			<button on:click={toggle}>Toggle details</button>
+			<button on:click={save}>Save</button>
+			<text>Saved: {saved}</text>
+			<Counter title="Left" initial={10}/>
+			<Counter title="Right" initial={20}/>
+			<text>Shared clicks: {clicks}</text>
+			<if when={showDetails}>
+				<text sensitive>Private dashboard details</text>
+				<else><text>Details hidden</text></else>
+			</if>
+			<text>Focus: {privacy::Focused()}</text>
+		</column>
+	}
+}

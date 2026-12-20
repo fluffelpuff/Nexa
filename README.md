@@ -1,0 +1,96 @@
+# Nexa
+
+Nexa is a small language family with its own bytecode and virtual machine, written
+in Rust. This is version 1.0.0 Beta 1.
+
+* **NX++** (`.nxpp`): programs without a user interface.
+* **NX#** (`.nxsh`): components and reactive views.
+* **NexaAssembly** (`.nxa`): bytecode written by hand.
+
+Programs are compiled to a verified binary format and run by `nxvm` or, in a
+browser, by `nexavm.wasm`. What a program can reach is decided by the host.
+
+## Quick start
+
+Requires Rust 1.88.0, Python 3.11 or newer and a C compiler. On Linux and macOS
+the VM also needs `perl` and `make`, because it builds OpenSSL.
+
+```bash
+./build-native.sh
+```
+
+Save this as `hello.nxpp`:
+
+```nexa
+@use text
+
+fn Main() {
+	text::PrintLine("Hello from Nexa");
+}
+```
+
+```bash
+target/release/nexac compile --out hello.nxb hello.nxpp
+```
+
+```bash
+target/release/nxvm run hello.nxb
+```
+
+> `nxvm run` gives a program full access to your files. Run programs you do not
+> trust with `--fs-mode disabled` or `--fs-mode restricted`.
+
+## What you can build
+
+| Goal | Result | How |
+|---|---|---|
+| Command line program | `.nxb`, run with `nxvm` | [Application](docs/COMPILING.md#application-nxb) |
+| Reusable library | `.nxdynlb` | [Library](docs/COMPILING.md#library-nxdynlb) |
+| Single executable for Linux, macOS or Windows | one file with the VM inside | [Standalone](docs/COMPILING.md#standalone-executable) |
+| Program or UI in a browser | `.nxb` with `nexavm.wasm` and the Web SDK | [WebAssembly](docs/COMPILING.md#webassembly) |
+| Graphical application | NX# views, drawn by a renderer you provide, or by your Angular components | [UI.md](docs/UI.md) |
+| Nexa inside your own application | The VM in Angular, Rust, C or Go | [EMBEDDING.md](docs/EMBEDDING.md) |
+
+The language has structs, enums, generics, interfaces, methods, events, `async`
+and `await`, timers, maps, slices and optionals. The standard library covers text,
+numbers, dates, JSON, XML, YAML, TOML, CSV, Markdown, compression, archives,
+cryptography, Bitcoin keys, files and networking.
+
+Not included in this version: native code generation (JIT and AOT) and foreign
+language integration. Native applications get no ready-made renderer apart from a
+one-button sample for Linux.
+
+## Documentation
+
+| Document | Read it for |
+|---|---|
+| [docs/COMPILING.md](docs/COMPILING.md) | Building the tools and compiling programs, every option |
+| [docs/LANGUAGE.md](docs/LANGUAGE.md) | The language |
+| [docs/STDLIB.md](docs/STDLIB.md) | Every standard function |
+| [docs/UI.md](docs/UI.md) | Components and views |
+| [docs/TOOLS.md](docs/TOOLS.md) | `nexac`, `nxvm`, `nxldd` and the console |
+| [docs/EMBEDDING.md](docs/EMBEDDING.md) | Using the VM from Angular, Rust, C and Go |
+| [docs/HOSTING.md](docs/HOSTING.md) | Host declarations, permissions, limits |
+| [docs/ASSEMBLY.md](docs/ASSEMBLY.md) | NexaAssembly |
+| [sdk/web/README.md](sdk/web/README.md) | Web SDK |
+| [sdk/angular/README.md](sdk/angular/README.md) | Angular package |
+| [sdk/go/README.md](sdk/go/README.md) | Go package |
+| [docs/ABI.md](docs/ABI.md) | WebAssembly interface |
+| [docs/RELEASE.md](docs/RELEASE.md) | Builds and releases |
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/` | Shared core: binary format, verifier, linker, VM, standard packages, command line |
+| `crates/` | `nexa-compiler`, `nexa-vm`, `nexa-wasm`, `nexa-capi` |
+| `sdk/web/`, `sdk/angular/`, `sdk/go/` | TypeScript SDK, Angular package, Go package |
+| `editors/vscode/` | VS Code extension |
+| `include/nexa/` | C headers: the VM, native service and display modules |
+| `stdlib/` | Built-in libraries |
+| `examples/`, `tests/` | Examples and tests |
+| `tools/` | Build and check scripts |
+
+## License
+
+BSD-3-Clause, see [LICENSE](LICENSE).

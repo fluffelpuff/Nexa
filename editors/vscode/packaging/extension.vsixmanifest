@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="nexa-languages" Version="1.0.2" Publisher="nexa-local" />
+    <DisplayName>Nexa Languages (NX++ / NX# / NexaAssembly)</DisplayName>
+    <Description xml:space="preserve">Language support for Nexa 1.0.0: NX++, NX# and NexaAssembly syntax highlighting, snippets, code completion and NX formatting.</Description>
+    <Tags>nxpp,nxsh,nxa,nexa</Tags>
+    <Categories>Programming Languages,Snippets</Categories>
+    <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.75.0" /><Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" /><Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" /><Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="" /></Properties>
+    <License>extension/LICENSE.txt</License>
+  </Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code" /></Installation>
+  <Dependencies />
+  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" /><Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true" /></Assets>
+</PackageManifest>

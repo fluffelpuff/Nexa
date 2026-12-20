@@ -1,0 +1,136 @@
+{
+  "name": "nexa-languages",
+  "displayName": "Nexa Languages (NX++ / NX# / NexaAssembly)",
+  "description": "Language support for Nexa 1.0.0: NX++, NX# and NexaAssembly syntax highlighting, snippets, code completion and NX formatting.",
+  "version": "1.0.2",
+  "publisher": "nexa-local",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "nxpp",
+        "aliases": [
+          "NX++",
+          "NX Plus Plus"
+        ],
+        "extensions": [
+          ".nxpp"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "nxsh",
+        "aliases": [
+          "NX#",
+          "NX Sharp"
+        ],
+        "extensions": [
+          ".nxsh"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "nxa",
+        "aliases": [
+          "NexaAssembly"
+        ],
+        "extensions": [
+          ".nxa"
+        ],
+        "configuration": "./assembly-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nxpp",
+        "scopeName": "source.nxpp",
+        "path": "./syntaxes/nxpp.tmLanguage.json"
+      },
+      {
+        "language": "nxsh",
+        "scopeName": "source.nxsh",
+        "path": "./syntaxes/nxsh.tmLanguage.json"
+      },
+      {
+        "language": "nxa",
+        "scopeName": "source.nxa",
+        "path": "./syntaxes/nxa.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "nxpp",
+        "path": "./snippets/nxpp.json"
+      },
+      {
+        "language": "nxsh",
+        "path": "./snippets/nxsh.json"
+      },
+      {
+        "language": "nxa",
+        "path": "./snippets/nxa.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[nxpp]": {
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        },
+        "editor.insertSpaces": false,
+        "editor.detectIndentation": false,
+        "editor.defaultFormatter": "nexa-local.nexa-languages"
+      },
+      "[nxsh]": {
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        },
+        "editor.insertSpaces": false,
+        "editor.detectIndentation": false,
+        "editor.defaultFormatter": "nexa-local.nexa-languages"
+      },
+      "[nxa]": {
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        }
+      }
+    },
+    "configuration": {
+      "title": "Nexa",
+      "properties": {
+        "nexa.compilerPath": {
+          "type": "string",
+          "default": "nexac",
+          "description": "Path to the Nexa compiler (nexac) for Format Document. Relative paths are resolved from the workspace.",
+          "scope": "machine-overridable"
+        }
+      }
+    }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:nxpp",
+    "onLanguage:nxsh",
+    "onLanguage:nxa"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Formatting runs the local Nexa compiler and requires a trusted workspace.",
+      "restrictedConfigurations": [
+        "nexa.compilerPath"
+      ]
+    }
+  }
+}

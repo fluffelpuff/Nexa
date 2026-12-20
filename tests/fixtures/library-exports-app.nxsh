@@ -1,0 +1,65 @@
+/** Fixture: Imported types, generic constraints, transitive calls and components. **/
+
+@use entities "demo/models"
+@use widgets2 "demo/widgets"
+/** Constructs imported Pair, Box and Reader values and calls their public API. Returns **/
+/** int: the boxed sum plus the interface method result. **/
+export fn CheckExports() int {
+	entities::Pair p = entities::Pair(10, 12);
+	entities::Box[int] box = entities::Box[int](entities::Sum(p));
+	entities::Reader r = entities::Reader(entities::Meter(20));
+	return entities::BoxValue(box) + r.Read();
+}
+
+/** Returns int: the answer produced by a transitively linked library. **/
+export fn CheckTransitively() int {
+	return widgets2::Answer();
+}
+
+/** Returns int: the result of passing an imported interface value to the library reader **/
+/** function. **/
+export fn CheckInterface() int {
+	return entities::ReadValue(entities::Reader(entities::Meter(42)));
+}
+
+struct LocalMeter {
+	int value;
+}
+
+/** Implements the imported reader contract for receiver m (LocalMeter). Returns int: its **/
+/** stored value. **/
+fn LocalMeter::Read(self) int {
+	return self.value;
+}
+
+/** Invokes Read on m (T), where T satisfies the imported Reader constraint. Returns int: **/
+/** the method result; method failures propagate. **/
+fn ReadGeneric[T entities::Reader](T m) int {
+	return m.Read();
+}
+
+/** Exercises the same imported constraint with local and imported implementations. **/
+/** Returns int: the sum of both read results. **/
+export fn CheckConstraint() int {
+	return ReadGeneric[LocalMeter](LocalMeter(20)) + ReadGeneric[entities::Meter](entities::Meter(22));
+}
+
+component Main() {
+
+	/** Forwards the button event to the linked library's global increment function. **/
+	/** Returns no value; mutates linked library state. **/
+	fn bump() {
+		widgets2::BumpGlobal();
+	}
+	viewnml {
+		<column>
+			<button on:click={bump}>Global</button>
+			<widgets2::Counter initial={10}>
+				<text>First slot</text>
+			</widgets2::Counter>
+			<widgets2::Counter initial={20}>
+				<text>Second slot</text>
+			</widgets2::Counter>
+		</column>
+	}
+}

@@ -1,0 +1,4 @@
+/** Returns the input integer plus one. Fails on integer overflow. **/
+export fn Increment(int value) int {
+	return value + 1;
+}

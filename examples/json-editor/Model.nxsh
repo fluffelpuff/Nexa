@@ -1,0 +1,18 @@
+@use std::json
+struct Profile {
+	string name;
+	int age;
+	bool active;
+}
+
+/** Serializes a typed profile using the standard JSON library. **/
+/** profile (Profile): value to encode. Returns (string, error): JSON text and encoding error, if any. **/
+fn EncodeProfile(Profile profile) (string, error) {
+	return json::Encode[Profile](profile);
+}
+
+/** Decodes JSON into the expected Profile structure. **/
+/** raw (string): JSON input. Returns (Profile, error): decoded value and validation or decoding error, if any. **/
+fn DecodeProfile(string raw) (Profile, error) {
+	return json::Decode[Profile](raw);
+}

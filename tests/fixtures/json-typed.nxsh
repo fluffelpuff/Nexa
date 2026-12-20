@@ -1,0 +1,94 @@
+/** Fixture: Typed JSON encoding, decoding and generic specialization. **/
+
+@use codec "std/json"
+struct Address {
+	string city;
+	int zip;
+}
+
+struct Profile {
+	string name;
+	Address address;
+	string[] roles;
+	int[2] points;
+	map[string, int] tags;
+	bool enabled;
+	float64 score;
+	byte[] payload;
+	?string comment;
+}
+
+/** Constructs a representative nested profile with arrays, maps, bytes and an absent **/
+/** optional field. Returns Profile: the test value. **/
+fn example() Profile {
+	return Profile("Ada", Address("Berlin", 10115), string[]{"admin", "user"}, int[2]{20, 22}, map[string, int]{"a": 1, "b": 2}, true, 42.5, byte[]{0, 42, 255}, none(string));
+}
+
+/** Encodes the representative profile. Returns string: JSON output or the encoder's **/
+/** error message. **/
+export fn JsonTypedEncode() string {
+	string raw, error err = codec::Encode[Profile](example());
+	if err != nil {
+		return errorMessage(err);
+	}
+	return raw;
+}
+
+/** Tests explicit generic encoding and decoding of a profile. Returns bool: true only if **/
+/** both operations succeed and the restored value equals the original. **/
+export fn JsonTypedRoundtrip() bool {
+	string raw, error encodeErr = codec::Encode[Profile](example());
+	if encodeErr != nil {
+		return false;
+	}
+	Profile restored, error decodeErr = codec::Decode[Profile](raw);
+	if decodeErr != nil {
+		return false;
+	}
+	return restored == example();
+}
+
+/** Checks rejection of a JSON object with missing required profile fields. Returns bool: **/
+/** whether decoding reports an error. **/
+export fn JsonTypedInvalid() bool {
+	Profile _, error err = codec::Decode[Profile]("{\"name\":\"Ada\"}");
+	return err != nil;
+}
+
+/** Decodes raw (string): JSON using T (any), the requested value type. Returns (T, **/
+/** error): decoded value and error, or nil on success. **/
+fn decodeValue[T any](string raw) (T, error) {
+	return codec::Decode[T](raw);
+}
+
+/** Exercises generic decoding of an integer. Returns int: the decoded value, or zero on **/
+/** error. **/
+export fn JsonTypedGeneric() int {
+	int value, error err = decodeValue[int]("42");
+	if err != nil {
+		return 0;
+	}
+	return value;
+}
+
+/** Tests decoding both null and a present integer into optional values. Returns bool: **/
+/** whether both decodes and presence checks succeed. **/
+export fn JsonTypedOptional() bool {
+	?int absent, error e1 = codec::Decode[?int]("null");
+	?int present, error e2 = codec::Decode[?int]("42");
+	return e1 == nil && e2 == nil && !isSome(absent) && unwrapOr(present, 0) == 42;
+}
+
+/** Combines the typed JSON fixture checks. Returns string: a success or failure message. **/
+export fn Evaluate() string {
+	if JsonTypedRoundtrip() && JsonTypedInvalid() && JsonTypedOptional() && JsonTypedGeneric() == 42 {
+		return "Typed JSON OK";
+	}
+	return "Typed JSON failed";
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

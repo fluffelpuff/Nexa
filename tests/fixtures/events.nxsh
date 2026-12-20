@@ -1,0 +1,19 @@
+/** Fixture: Parent-side event binding to imported components. **/
+
+@use demo::events
+component Main() {
+	state int last = 0;
+
+	/** Records the confirmed event payload. Parameter value (int): delivered event **/
+	/** argument. Returns no value; updates the last state. **/
+	fn receive(int value) {
+		last = value;
+	}
+	viewnml {
+		<column>
+			<text>Last: {last}</text>
+			<events::Dialog label="Confirm" on:confirmed={receive}/>
+			<events::Dialog label="Silent"/>
+		</column>
+	}
+}

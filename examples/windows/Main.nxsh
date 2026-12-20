@@ -1,0 +1,53 @@
+store int shared = 0;
+component Main() {
+	state int ticks = 0;
+
+	/** Advances the local timer counter when the scheduled task runs. **/
+	/** No parameters or return value; increments ticks. **/
+	async fn tick() {
+		ticks++;
+	}
+
+	/** Schedules the tick task at a repeating one-second interval. **/
+	/** No parameters or return value; registers or replaces a dynamic timer subject to scheduler limits. **/
+	fn start() {
+		scheduleTimer(tick, 1000, true);
+	}
+
+	/** Cancels the dynamic timer associated with tick. **/
+	/** No parameters or return value; removes the scheduled timer. **/
+	fn stop() {
+		cancelTimer(tick);
+	}
+
+	viewnml {
+		<column>
+			<text>Ticks: {ticks}</text>
+			<button on:click={start}>Start</button>
+			<button on:click={stop}>Stop</button>
+			<text>Shared: {shared}</text>
+		</column>
+	}
+}
+export component Inspector() {
+	state int local = 0;
+	on mount {
+		local++;
+	}
+	on suspend {
+		local = local + 100;
+	}
+	on resume {
+		local = local - 100;
+	}
+	/** Increments inspector-local state and the shared store. **/
+	/** No parameters or return value; updates both counters. **/
+	fn bump() {
+		local++;
+		shared++;
+	}
+
+	viewnml {
+		<column><text>Local: {local}</text><button on:click={bump}>Increase</button></column>
+	}
+}

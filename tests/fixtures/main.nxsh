@@ -1,0 +1,28 @@
+/** Fixture: Application entry points using local helpers and linked library state. **/
+
+@use math "math"
+state int count = 0;
+
+/** Calls the linked math library and local helper. Returns int: the doubled count plus **/
+/** two; updates module count and the library call counter. **/
+export fn Evaluate() int {
+	count = math::Double(20);
+	return AddTwo(count);
+}
+
+/** Increments module count. Returns int: the updated value; integer overflow faults. **/
+export fn Increment() int {
+	count++;
+	return count;
+}
+
+/** Returns int: the number of calls recorded by the linked math library. **/
+export fn LibraryCalls() int {
+	return math::Calls();
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

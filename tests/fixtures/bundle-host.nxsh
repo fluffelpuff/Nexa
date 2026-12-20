@@ -1,0 +1,14 @@
+#registry
+	component bundleRoot() {}
+#end
+@use fixture::host
+/** Returns 43 via the test-only host and transitive library; may suspend or fail. **/
+export async fn Evaluate() int {
+	return await host::Evaluate(21);
+}
+
+component Main() {
+	viewnml {
+		<bundleRoot/>
+	}
+}

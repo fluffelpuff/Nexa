@@ -1,0 +1,34 @@
+/** Fixture: Asynchronous task cancellation and transactional rollback. **/
+
+@use demo "demo"
+component Main() {
+	state int result = 0;
+
+	/** Requests the double of 21 from the host. Returns no value; may suspend or fail **/
+	/** and updates result on completion. **/
+	async fn load() {
+		result = await demo::Double(21);
+	}
+
+	/** Requests cancellation of the load task. Returns no value; changes task scheduling **/
+	/** state if a task is active. **/
+	fn cancel() {
+		cancelTask(load);
+	}
+
+	/** Requests load cancellation before dividing by the current result. Returns no **/
+	/** value; may fault on division by zero, exercising cancellation rollback. **/
+	fn fail() {
+		cancelTask(load);
+		/** Force a fault when result is zero to test cancellation rollback. **/
+		result = 1 / result;
+	}
+	viewnml {
+		<column>
+			<button on:click={load}>Load</button>
+			<button on:click={cancel}>Cancel</button>
+			<button on:click={fail}>Failing cancel</button>
+			<text>Result: {result}</text>
+		</column>
+	}
+}

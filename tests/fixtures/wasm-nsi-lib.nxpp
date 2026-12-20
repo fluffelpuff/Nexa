@@ -1,0 +1,10 @@
+#registry
+	0x0001:0x0002 Echo@1.0 (int) -> int = NSI_ECHO
+	0x0001:0x0002 async Later@1.0 (int) -> int = NSI_LATER
+#end
+export fn Echo(int n) int {
+	return NSI_ECHO(n);
+}
+export async fn Later(int n) int {
+	return await NSI_LATER(n);
+}

@@ -1,0 +1,13 @@
+/** Fixture: Reactive standard-library calls in computed UI bindings. **/
+
+@use std::strings
+component Main() {
+	state string name = "Nexa";
+	computed upper = strings::ToUpper(name);
+	viewnml {
+		<column>
+			<input bind:value={name}/>
+			<text>{upper}</text>
+		</column>
+	}
+}

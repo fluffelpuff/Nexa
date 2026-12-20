@@ -1,0 +1,24 @@
+/** Fixture: Synchronous host calls, notifications and committed state. **/
+
+@use demo "demo"
+state int count = 0;
+
+/** Exercises synchronous host calls and notification. Returns int: the doubled count **/
+/** plus two; updates count and invokes host services, whose failures propagate. **/
+export fn Evaluate() int {
+	count = 20;
+	count = demo::Double(count);
+	demo::Notify(count);
+	return count + 2;
+}
+
+/** Returns int: the current module count after host processing. **/
+export fn Read() int {
+	return count;
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

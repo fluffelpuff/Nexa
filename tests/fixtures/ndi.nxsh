@@ -1,0 +1,9 @@
+component Main() {
+	state string message = "before";
+	fn clicked() {
+		message = "after";
+	}
+	viewnml {
+		<button on:click={clicked}>{message}</button>
+	}
+}

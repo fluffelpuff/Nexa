@@ -1,0 +1,14 @@
+/** Fixture: Transitive library resolution from an application entry point. **/
+
+@use demo::widgets
+/** Returns int: the answer obtained from the linked widgets library, exercising **/
+/** transitive dependencies. **/
+export fn Evaluate() int {
+	return widgets::Answer();
+}
+
+component Main() {
+	viewnml {
+		<testRoot/>
+	}
+}

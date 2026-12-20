@@ -1,0 +1,8 @@
+/** Fixture: Minimal executable entry point without a UI component. **/
+
+fn Main() {}
+
+/** Returns int: the constant result of an explicitly invoked export. **/
+export fn PureValue() int {
+	return 42;
+}

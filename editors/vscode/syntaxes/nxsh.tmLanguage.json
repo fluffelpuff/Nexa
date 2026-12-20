@@ -1,0 +1,539 @@
+{
+  "name": "NX#",
+  "scopeName": "source.nxsh",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#dart-view"
+    },
+    {
+      "include": "#handler"
+    },
+    {
+      "include": "#view"
+    },
+    {
+      "include": "#component"
+    },
+    {
+      "include": "#timer"
+    },
+    {
+      "include": "#lifecycle"
+    },
+    {
+      "include": "#ui-keywords"
+    },
+    {
+      "include": "#opcode-block"
+    },
+    {
+      "include": "#opcode-line"
+    },
+    {
+      "include": "#compiler-directive"
+    },
+    {
+      "include": "#unsupported-directive"
+    },
+    {
+      "include": "#old-syntax"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#literal"
+    },
+    {
+      "include": "#method"
+    },
+    {
+      "include": "#function"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#import"
+    },
+    {
+      "include": "#type"
+    },
+    {
+      "include": "#constraint"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#storage"
+    },
+    {
+      "include": "#modifier"
+    },
+    {
+      "include": "#option"
+    },
+    {
+      "include": "#call"
+    },
+    {
+      "include": "#operator"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.block.nexa",
+      "begin": "/\\*\\*",
+      "end": "\\*\\*/"
+    },
+    "string": {
+      "name": "string.quoted.double.nexa",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "match": "\\\\[nrt\\\\\"]",
+          "name": "constant.character.escape.nexa"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.nexa"
+        }
+      ]
+    },
+    "number": {
+      "match": "(?<![A-Za-z0-9_])(?:0x[0-9A-Fa-f]+|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?![A-Za-z0-9_])",
+      "name": "constant.numeric.nexa"
+    },
+    "literal": {
+      "match": "\\b(?:true|false|nil|TRAP|SKIP)\\b",
+      "name": "constant.language.nexa"
+    },
+    "type": {
+      "match": "\\b(?:int|byte|float64|bool|string|error|map|callable|HostSubscription|NsiSubscription|void)\\b",
+      "name": "storage.type.nexa"
+    },
+    "constraint": {
+      "match": "\\b(?:any|numeric|comparable)\\b",
+      "name": "storage.type.constraint.nexa"
+    },
+    "function": {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.function.nexa"
+        },
+        "2": {
+          "name": "entity.name.function.nexa"
+        }
+      }
+    },
+    "method": {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*::\\s*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.function.nexa"
+        },
+        "3": {
+          "name": "entity.name.function.nexa"
+        },
+        "2": {
+          "name": "entity.name.type.nexa"
+        }
+      }
+    },
+    "declaration": {
+      "match": "\\b(type|struct|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.nexa"
+        },
+        "2": {
+          "name": "entity.name.type.nexa"
+        }
+      }
+    },
+    "keywords": {
+      "match": "\\b(?:if|else|for|range|switch|case|default|break|continue|return|defer|await|event)\\b",
+      "name": "keyword.control.nexa"
+    },
+    "storage": {
+      "match": "\\b(?:fn|const|state|store|persist|struct|interface|type)\\b",
+      "name": "storage.type.nexa"
+    },
+    "modifier": {
+      "match": "\\b(?:export|async|specialize)\\b",
+      "name": "storage.modifier.nexa"
+    },
+    "import": {
+      "match": "@use\\b",
+      "name": "keyword.control.import.nexa"
+    },
+    "option": {
+      "match": "\\b(?:some|none|featureAvailable|feature|restrictOpcode|restrictFeature|subscribeNSI|unsubscribeNSI|subscribeHost|unsubscribeHost)\\b",
+      "name": "support.function.nexa"
+    },
+    "operator": {
+      "match": "\\.\\.\\.|::|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|[=+*/%<>!?\\-]",
+      "name": "keyword.operator.nexa"
+    },
+    "punctuation": {
+      "match": "[(){}\\[\\],;.:]",
+      "name": "punctuation.separator.nexa"
+    },
+    "call": {
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*(?:\\[[^\\]\\n]+\\]\\s*)?\\()",
+      "name": "entity.name.function.call.nexa"
+    },
+    "component": {
+      "match": "\\b(component)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.component.nexa"
+        },
+        "2": {
+          "name": "entity.name.type.component.nexa"
+        }
+      }
+    },
+    "ui-keywords": {
+      "match": "\\b(?:component|viewnml|viewnxdart|computed|event|emit|slot|timer|on|onevent)\\b",
+      "name": "keyword.other.ui.nexa"
+    },
+    "timer": {
+      "match": "\\b(timer)\\s+(after|every)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.other.ui.nexa"
+        },
+        "2": {
+          "name": "keyword.control.nexa"
+        }
+      }
+    },
+    "lifecycle": {
+      "match": "\\b(on)\\s+(mount|unmount|suspend|resume|privacy)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.other.ui.nexa"
+        },
+        "2": {
+          "name": "entity.name.function.nexa"
+        }
+      }
+    },
+    "view": {
+      "name": "meta.view.nexa",
+      "begin": "\\b(viewnml)\\b",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.ui.nexa"
+        }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#view-body"
+        }
+      ]
+    },
+    "view-body": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.block.begin.nexa"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.nexa"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#binding"
+        }
+      ]
+    },
+    "tag": {
+      "name": "meta.tag.nexa",
+      "begin": "(<\\s*/?\\s*)([A-Za-z_][A-Za-z0-9_]*(?:\\s*::\\s*[A-Za-z_][A-Za-z0-9_]*)?)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.nexa"
+        },
+        "2": {
+          "name": "entity.name.tag.nexa"
+        }
+      },
+      "end": "/?\\s*>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.tag.end.nexa"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#binding"
+        },
+        {
+          "include": "#directive"
+        },
+        {
+          "include": "#attribute"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#literal"
+        },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.nexa"
+        }
+      ]
+    },
+    "directive": {
+      "match": "\\b(?:on|bind)\\s*:\\s*[A-Za-z_][A-Za-z0-9_]*(?:\\s*:\\s*[A-Za-z_][A-Za-z0-9_]*)?",
+      "name": "entity.other.attribute-name.directive.nexa"
+    },
+    "attribute": {
+      "match": "\\b(?:sensitive\\b|[A-Za-z_][A-Za-z0-9_]*(?=\\s*=))",
+      "name": "entity.other.attribute-name.nexa"
+    },
+    "binding": {
+      "name": "meta.embedded.expression.nexa",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.nexa"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.nexa"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#binding"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#literal"
+        },
+        {
+          "include": "#method"
+        },
+        {
+          "include": "#function"
+        },
+        {
+          "include": "#declaration"
+        },
+        {
+          "include": "#import"
+        },
+        {
+          "include": "#type"
+        },
+        {
+          "include": "#constraint"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#storage"
+        },
+        {
+          "include": "#modifier"
+        },
+        {
+          "include": "#option"
+        },
+        {
+          "include": "#call"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "compiler-directive": {
+      "match": "^\\s*(#(?:define|undef|if|elif|else|ifdef|ifndef|end|assert|error|warning|message|diagnostic|switch|case|default|opcode|opcodel|registry|registryl|embed|embedl)\\b)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.nexa"
+        }
+      }
+    },
+    "unsupported-directive": {
+      "match": "^\\s*(#(?:anlang|scriptrun|vmrun|file|export)\\b)",
+      "captures": {
+        "1": {
+          "name": "invalid.illegal.unsupported.nexa"
+        }
+      }
+    },
+    "old-syntax": {
+      "match": "\\bimport\\b|:=|//[^\\n]*",
+      "name": "invalid.illegal.legacy.nexa"
+    },
+    "opcode-block": {
+      "name": "meta.embedded.assembly.nexa",
+      "begin": "^\\s*(#opcode)\\s*$",
+      "end": "^\\s*(#end)\\b",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.directive.nexa"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "keyword.control.directive.nexa"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "source.nxa"
+        }
+      ]
+    },
+    "opcode-line": {
+      "name": "meta.embedded.assembly.nexa",
+      "begin": "^\\s*(#opcodel)\\b",
+      "end": "$",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.directive.nexa"
+        }
+      },
+      "patterns": [
+        {
+          "include": "source.nxa"
+        }
+      ]
+    },
+    "handler": {
+      "match": "\\b(onevent)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.ui.nexa"
+        },
+        "2": {
+          "name": "entity.name.function.nexa"
+        }
+      }
+    },
+    "dart-view": {
+      "name": "meta.view.dart.nexa",
+      "begin": "\\b(viewnxdart)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.ui.nexa"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.nexa"
+        }
+      },
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#dart-member"
+        },
+        {
+          "include": "#dart-block"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#literal"
+        },
+        {
+          "include": "#call"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "dart-member": {
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*:(?!:))",
+      "name": "entity.other.attribute-name.nexa"
+    },
+    "dart-block": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#dart-block"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    }
+  }
+}

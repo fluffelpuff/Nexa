@@ -1,0 +1,33 @@
+/** Fixture: Multiple return values, recoverable errors and cleanup state. **/
+
+state int cleanups = 0;
+
+/** Divides a (int), the dividend, by b (int), the divisor. Returns (int, error): **/
+/** quotient and nil, or zero and a division-by-zero error; arithmetic overflow can **/
+/** fault. **/
+export fn Divide(int a, int b) (int, error) {
+	if b == 0 {
+		return 0, error("division by zero");
+	}
+	return a / b, nil;
+}
+
+/** Records n (int): a cleanup marker by appending it in decimal arithmetic. Returns no **/
+/** value; updates library cleanup state, with overflow faults possible. **/
+export fn Cleanup(int n) {
+	cleanups = cleanups * 10 + n;
+}
+
+/** Returns int: the accumulated cleanup markers in the library state. **/
+export fn Cleanups() int {
+	return cleanups;
+}
+
+/** Doubles n (int): the input within the accepted range. Returns (int, error): product **/
+/** and nil, or zero and a range error outside -1000 through 1000. **/
+export async fn Twice(int n) (int, error) {
+	if n > 1000 || n < -1000 {
+		return 0, error("number out of range");
+	}
+	return n * 2, nil;
+}

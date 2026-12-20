@@ -1,0 +1,14 @@
+/** Fixture: Exported component events with typed payloads. **/
+
+export component Dialog(string label) {
+	event confirmed(int value);
+
+	/** Emits the confirmed event with the fixed integer payload 42. Returns no value; **/
+	/** may notify the parent listener. **/
+	fn choose() {
+		emit confirmed(42);
+	}
+	viewnml {
+		<button on:click={choose}>{label}</button>
+	}
+}
