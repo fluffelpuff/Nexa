@@ -94,7 +94,7 @@ provideNexa({
     components: { panel: PanelComponent, text: TextComponent, button: ButtonComponent },
     functions: { 'app::Double': request => value('int', (request.args[0].value as bigint) * 2n) },
     events: ['app::Add'],
-    disabledFeatures: ['fs', 'network', 'nsi', 'dynlibs', 'loop.unlimited'],
+    disabledFeatures: ['fs', 'network', 'nsi', 'loop.unlimited'],
 })
 ```
 

@@ -48,7 +48,11 @@ cd sdk/angular/example && npm install
 ```
 
 ```bash
-nexac compile --out public/app.nxb Counter.nxsh
+mkdir -p libs/demo && nexac compile --library --module demo/math --out libs/demo/math.nxdynlb Math.nxsh && cp libs/demo/math.nxdynlb public/math.nxdynlb
+```
+
+```bash
+nexac compile --lib libs/demo/math.nxdynlb --out public/app.nxb Counter.nxsh
 ```
 
 ```bash
@@ -102,7 +106,7 @@ bootstrapApplication(AppComponent, {
             components: { panel: PanelComponent, text: TextComponent, button: ButtonComponent },
             functions: { 'app::Double': request => value('int', (request.args[0].value as bigint) * 2n) },
             events: ['app::Add'],
-            disabledFeatures: ['fs', 'network', 'nsi', 'dynlibs', 'loop.unlimited'],
+            disabledFeatures: ['fs', 'network', 'nsi', 'loop.unlimited'],
         }),
     ],
 });
@@ -190,6 +194,35 @@ array. An element the program marks as sensitive carries the attribute
 
 A DOM event such as `click` also bubbles to the parent element. Stop it if the
 component's output has the same name, as above.
+
+### Link libraries
+
+`program` as a URL loads only the `.nxb` file. A program that links libraries
+(`.nxdynlb`) needs the object form, with the bytes of every library, including those
+a library depends on. Each library carries its module path, so you give only the
+bytes:
+
+```ts
+readonly program = signal<App | undefined>(undefined);
+
+async ngOnInit() {
+    const load = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+    this.program.set({
+        binary: await load('app.nxb'),
+        profile: 0x53,
+        libraries: [{ binary: await load('math.nxdynlb') }],
+    });
+}
+```
+
+```html
+@if (program(); as app) { <nexa-view [program]="app" /> }
+```
+
+A library may only call host functions that you grant it with `libraryGrants`, for
+example `libraryGrants: [{ library: 'demo/math', function: 'app::Double' }]`. Do not
+list `dynlibs` in `disabledFeatures` if programs link libraries: that feature
+switches libraries off. The example links a small library, see `Math.nxsh`.
 
 ### Emit a host event
 

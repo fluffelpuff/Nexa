@@ -47,8 +47,9 @@ IDs; `instance.component(patch.component)` returns the component's name and its
 properties, events and slots by name.
 
 * `profile` is `0x53` for a program with UI and `0x2b` without.
-* `libraries: [{ path, binary }]` supplies linked libraries, including indirect
-  ones. Nothing is searched.
+* `libraries: [{ binary }]` supplies linked libraries, including indirect ones.
+  Nothing is searched. A library carries its module path (`--module` of `nexac`);
+  `path` is optional and, if given, must be the same.
 * `invoke(id, args)` calls an exported function; `nexac exports` prints the IDs.
 * `dispatch`, `advanceClock`, `pump` and `tick` deliver events and time.
 * `close()` ends an instance, `runtime.close()` all of them.

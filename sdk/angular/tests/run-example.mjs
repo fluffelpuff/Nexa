@@ -54,6 +54,9 @@ async function check() {
         click('Add 10 from Angular');
         await shows('Count: 14');
         await shows('More than ten');
+        // A function of a library the program links, which the host supplied without naming its path.
+        click('Triple in a library');
+        await shows('Count: 42');
         // A program that uses a feature the application switched off is stopped.
         for (let i = 0; i < 200 && !lines().some(line => line.startsWith('Stopped: ')); i++) await wait(50);
         const stopped = lines().find(line => line.startsWith('Stopped: '));

@@ -273,13 +273,15 @@ test('explicit library bytes are staged unchanged and missing libraries are not 
         const libraries = [
             { path: 'math', binary: Uint8Array.of(11, 12) },
             { path: 'demo/models', binary: Uint8Array.of(13, 14) },
+            { binary: Uint8Array.of(15, 16) },
         ];
         const instance = await runtime.createInstance({ ...app, libraries });
         const staging = requests.filter(c => c.op === 'nexa_add_library');
         assert.equal(staging.length, libraries.length);
         for (let i = 0; i < libraries.length; i++) {
             const { path, binary } = libraries[i];
-            const name = new TextEncoder().encode(path);
+            // A library without a path is sent with an empty alias.
+            const name = new TextEncoder().encode(path ?? '');
             assert.deepEqual(staging[i].input, Uint8Array.of(name.length, 0, ...name, ...binary));
         }
         assert.ok(requests.indexOf(staging[1]) < requests.findIndex(c => c.op === 'nexa_link'));

@@ -1,0 +1,4 @@
+/** A library of the example; the program uses it through `@use demo::math`. **/
+export fn Triple(int value) int {
+	return value * 3;
+}

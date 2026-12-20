@@ -13,7 +13,7 @@ bootstrapApplication(AppComponent, {
             functions: { 'app::Double': request => value('int', (request.args[0].value as bigint) * 2n) },
             events: ['app::Add'],
             // A program that uses one of these is stopped with an error.
-            disabledFeatures: ['fs', 'network', 'nsi', 'dynlibs', 'loop.unlimited'],
+            disabledFeatures: ['fs', 'network', 'nsi', 'loop.unlimited'],
         }),
     ],
 }).catch(error => console.error(error));

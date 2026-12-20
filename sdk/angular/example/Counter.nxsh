@@ -11,6 +11,7 @@
 #end
 
 @use app "app"
+@use demo::math
 
 component Main() {
 	state int count = 1;
@@ -28,6 +29,10 @@ component Main() {
 		count++;
 	}
 
+	fn triple() {
+		count = math::Triple(count);
+	}
+
 	async fn double() {
 		count = await app::Double(count);
 	}
@@ -37,6 +42,7 @@ component Main() {
 			<text>Count: {count}</text>
 			<button on:click={increment}>Add one</button>
 			<button on:click={double}>Double in Angular</button>
+			<button on:click={triple}>Triple in a library</button>
 			<if when={count > 10}>
 				<text>More than ten</text>
 			</if>

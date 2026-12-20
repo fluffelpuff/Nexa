@@ -221,8 +221,9 @@ pub extern "C" fn nexa_load_app_as(profile: u32) -> u32 {
 }
 
 /// Stages a library from the input buffer, encoded as a little-endian u16 alias length, UTF-8 alias and
-/// binary payload. Returns `u32` status 0 or 1. Rejects invalid or duplicate aliases, malformed
-/// binaries, non-libraries, mismatched declared identities and calls after linking.
+/// binary payload. An alias length of zero takes the identity the library declares. Returns `u32`
+/// status 0 or 1. Rejects invalid or duplicate aliases, malformed binaries, non-libraries,
+/// mismatched declared identities and calls after linking.
 /// Consumes the input on both outcomes.
 #[allow(unsafe_code)]
 #[no_mangle]
@@ -243,7 +244,7 @@ pub extern "C" fn nexa_add_library() -> u32 {
             .map_err(|_| "invalid alias utf8")?
             .to_owned();
         // Reject duplicate aliases to keep library resolution unambiguous.
-        if !valid_import_path(&alias) || s.libs.iter().any(|(a, _)| a == &alias) {
+        if n != 0 && (!valid_import_path(&alias) || s.libs.iter().any(|(a, _)| a == &alias)) {
             return Err("invalid/duplicate alias".into());
         }
         let bytes = s.input.get(2 + n..).ok_or("missing binary")?;
@@ -252,6 +253,16 @@ pub extern "C" fn nexa_add_library() -> u32 {
         if !module.library {
             return Err("expected library".into());
         }
+        // Without an alias the library names itself; the same rules apply to that name.
+        let alias = if n == 0 {
+            let identity = module.identity.clone().ok_or("library declares no identity")?;
+            if !valid_import_path(&identity) || s.libs.iter().any(|(a, _)| a == &identity) {
+                return Err("invalid/duplicate alias".into());
+            }
+            identity
+        } else {
+            alias
+        };
         if module.identity.as_deref() != Some(alias.as_str()) {
             return Err(format!("invalid library identity: {alias}"));
         }
@@ -2064,6 +2075,15 @@ export fn Unchecked() int {
             .unwrap()
             .contains("invalid library identity"));
         assert_eq!(stage("math", &original), 0);
+        // The same library again, with and without a name, is a duplicate.
+        assert_eq!(stage("math", &original), 1);
+        assert_eq!(stage("", &original), 1);
+        assert!(String::from_utf8(output())
+            .unwrap()
+            .contains("invalid/duplicate alias"));
+        // Without a name the library is staged under the identity it declares.
+        load();
+        assert_eq!(stage("", &original), 0);
         assert_eq!(nexa_link(100000), 0);
         input(&Id::symbol("function", "Evaluate").bytes());
         assert_eq!(nexa_invoke(), 0);

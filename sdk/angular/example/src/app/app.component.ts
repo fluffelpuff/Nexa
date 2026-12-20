@@ -1,12 +1,13 @@
 import { Component, inject, signal } from '@angular/core';
 import { NexaService, NexaViewComponent } from '@nexa/angular';
+import type { App } from '@nexa/web';
 
 @Component({
     selector: 'app-root',
     standalone: true,
     imports: [NexaViewComponent],
     template: `
-        <nexa-view program="app.nxb" (failed)="error.set($event.message)" />
+        @if (program(); as app) { <nexa-view [program]="app" (failed)="error.set($event.message)" /> }
         <button type="button" id="outside" (click)="add()">Add 10 from Angular</button>
         <nexa-view program="blocked.nxb" (failed)="blocked.set($event.message)" />
         @if (blocked()) { <p id="blocked">Stopped: {{ blocked() }}</p> }
@@ -17,6 +18,15 @@ export class AppComponent {
     private readonly nexa = inject(NexaService);
     readonly error = signal('');
     readonly blocked = signal('');
+    /** The program and the library it links; a library needs the object form of `program`. **/
+    readonly program = signal<App | undefined>(undefined);
+
+    constructor() {
+        const load = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+        Promise.all([load('app.nxb'), load('math.nxdynlb')])
+            .then(([binary, library]) => this.program.set({ binary, profile: 0x53, libraries: [{ binary: library }] }))
+            .catch(error => this.error.set(String(error)));
+    }
 
     add(): void {
         this.nexa.emit('app::Add', 10).catch(error => this.error.set(String(error)));

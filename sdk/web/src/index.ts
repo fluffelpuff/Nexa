@@ -32,11 +32,11 @@ const isTextRequest = (id: bigint) => id === TEXT_PRINT || id === TEXT_PRINT_LIN
 
 export type DestructionReason = 'remove' | 'clear' | 'close';
 /**
- * A compiled library binary and its trusted logical module path.
+ * A compiled library binary and, optionally, its trusted logical module path.
  */
 export interface Library {
-    /** Canonical module identity of the supplied NXBF library; checked by the guest. */
-    path: string;
+    /** Canonical module identity of the supplied NXBF library. Without it the identity the library declares is used; with it, the guest checks that both agree. */
+    path?: string;
     /** Encoded NXBF bytes supplied by the trusted caller. */
     binary: Uint8Array;
 }
@@ -944,12 +944,15 @@ export class NexaInstance {
         const seen = new Set<string>();
         const libraryInputs = libs.map(
             // Encode a library path and binary while enforcing unique paths and the u32 ABI size.
+            // Without a path the alias is empty and the guest takes the identity from the library.
             l => {
-                const p = path(l.path);
-                check(!seen.has(p), 'duplicate library path');
-                seen.add(p);
+                const p = l.path === undefined ? undefined : path(l.path);
+                if (p !== undefined) {
+                    check(!seen.has(p), 'duplicate library path');
+                    seen.add(p);
+                }
                 const b = binary(l.binary);
-                const a = textBytes(p);
+                const a = p === undefined ? new Uint8Array() : textBytes(p);
                 check(2 + a.length + b.length <= 0xffffffff, 'ABI input limit');
                 const input = new Uint8Array(2 + a.length + b.length);
                 new DataView(input.buffer).setUint16(0, a.length, true);

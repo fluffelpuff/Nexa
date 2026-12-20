@@ -42,7 +42,7 @@ Stage, link, run. Calls marked "before link" fail once a VM exists.
 |---|---|
 | `nexa_load_app` | Application binary. |
 | `nexa_load_app_as(profile)` | Application binary that must have the given execution profile: `0x53` with UI, `0x2b` without. |
-| `nexa_add_library` | `u16` alias length, UTF-8 alias, library binary. The alias must match the identity the library declares. |
+| `nexa_add_library` | `u16` alias length, UTF-8 alias, library binary. The alias must match the identity the library declares. An alias length of `0` takes the declared identity. |
 | `nexa_register_contract` | UTF-8 host contract document. Replaces the staged registry. |
 | `nexa_register_nsi` | UTF-8 rows of kind `nsi-function`, `nsi-event` or `host-event`. Declarations only; grants come from the contract document. |
 | `nexa_set_memory_limits` | `u32` state budget, `u32` task budget, in logical bytes. `0` removes a cap. |
