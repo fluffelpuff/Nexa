@@ -52,7 +52,11 @@ mkdir -p libs/demo && nexac compile --library --module demo/math --out libs/demo
 ```
 
 ```bash
-nexac compile --lib libs/demo/math.nxdynlb --out public/app.nxb Counter.nxsh
+nexac compile --lib libs/demo/math.nxdynlb --out public/linked.nxb Linked.nxsh
+```
+
+```bash
+nexac compile --out public/app.nxb Counter.nxsh
 ```
 
 ```bash
@@ -222,7 +226,7 @@ async ngOnInit() {
 A library may only call host functions that you grant it with `libraryGrants`, for
 example `libraryGrants: [{ library: 'demo/math', function: 'app::Double' }]`. Do not
 list `dynlibs` in `disabledFeatures` if programs link libraries: that feature
-switches libraries off. The example links a small library, see `Math.nxsh`.
+switches libraries off. The example links a small library, see `Linked.nxsh` and `Math.nxsh`.
 
 ### Emit a host event
 

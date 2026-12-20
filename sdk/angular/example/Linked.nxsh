@@ -1,0 +1,18 @@
+#registry
+	component text(string text) {}
+#end
+
+@use demo::math
+
+/** Calls a function of the library `demo/math`, which the host supplied without naming its path. **/
+component Main() {
+	state int tripled = 0;
+
+	timer after 1 {
+		tripled = math::Triple(14);
+	}
+
+	viewnml {
+		<text>Tripled: {tripled}</text>
+	}
+}

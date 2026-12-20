@@ -255,7 +255,10 @@ pub extern "C" fn nexa_add_library() -> u32 {
         }
         // Without an alias the library names itself; the same rules apply to that name.
         let alias = if n == 0 {
-            let identity = module.identity.clone().ok_or("library declares no identity")?;
+            let identity = module
+                .identity
+                .clone()
+                .ok_or("library declares no identity")?;
             if !valid_import_path(&identity) || s.libs.iter().any(|(a, _)| a == &identity) {
                 return Err("invalid/duplicate alias".into());
             }
