@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Build the framework-neutral Nexa SDK and stage browser assets for an Angular checkout. */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -54,6 +54,36 @@ function npm(args, cwd) {
 }
 
 /**
+ * Writes the guest and the worker into the compiled SDK as modules, which the SDK loads when an
+ * application gives it neither a wasm nor a worker. Also leaves `nexavm.wasm` next to them.
+ * @param {string} dist - Compiled SDK directory.
+ * @param {Buffer} bytes - Validated `nexavm.wasm`.
+ * @returns {void} Replaces `embedded-wasm.js`, `embedded-worker.js` and `nexavm.wasm` in dist.
+ * @throws {Error} If the worker imports something other than a relative module of the SDK.
+ */
+function embedAssets(dist, bytes) {
+    writeFileSync(join(dist, 'nexavm.wasm'), bytes);
+    writeFileSync(join(dist, 'embedded-wasm.js'), `export const WASM_BASE64 = '${bytes.toString('base64')}';\n`);
+    // The worker and everything it imports, each module after the modules it needs.
+    const ordered = [];
+    const visit = name => {
+        if (ordered.some(([known]) => known === name)) return;
+        const source = readFileSync(join(dist, name), 'utf8');
+        if (/\bimport\s*\(|import\.meta/.test(source)) throw new Error(`${name} cannot be embedded`);
+        const imports = [...source.matchAll(/^import\b[^;]*?\bfrom\s*'([^']*)';/gms)].map(match => match[1]);
+        // The SDK rewrites exactly these single-quoted imports when it creates the worker.
+        if ((source.match(/\bfrom\s*['"]/g) ?? []).length !== imports.length) throw new Error(`${name} has imports that cannot be embedded`);
+        for (const specifier of imports) {
+            if (!/^\.\/[a-z_]+\.js$/.test(specifier)) throw new Error(`${name} imports ${specifier}`);
+            visit(specifier.slice(2));
+        }
+        ordered.push([name, source]);
+    };
+    visit('worker.js');
+    writeFileSync(join(dist, 'embedded-worker.js'), `export const WORKER_MODULES = ${JSON.stringify(ordered)};\n`);
+}
+
+/**
  * Stage matching WASM, worker modules and fingerprint in a dedicated generated directory.
  * @param {string} checkout - Nexa source root containing the generated distribution.
  * @returns {string} Absolute browser asset directory.
@@ -75,6 +105,8 @@ export function stageAssets(checkout) {
     for (const required of ['index.js', 'worker.js', 'abi.js', 'codec.js', 'registry.js', 'protocol.js', 'references.js', 'fingerprint.js', 'index.d.ts']) {
         if (!existsSync(join(dist, required))) throw new Error(`Missing SDK output: ${required}`);
     }
+    // Packing sdk/web ships the guest and the worker inside the SDK, so an application needs no files.
+    embedAssets(dist, bytes);
     const output = join(checkout, 'target', 'angular');
     mkdirSync(output, { recursive: true });
     const next = mkdtempSync(join(output, '.assets-'));
@@ -82,7 +114,7 @@ export function stageAssets(checkout) {
     const backup = `${next}-old`;
     try {
         for (const file of readdirSync(dist, { withFileTypes: true })) {
-            if (file.isFile() && file.name.endsWith('.js')) copyFileSync(join(dist, file.name), join(next, file.name));
+            if (file.isFile() && file.name.endsWith('.js') && !file.name.startsWith('embedded-')) copyFileSync(join(dist, file.name), join(next, file.name));
         }
         copyFileSync(wasm, join(next, 'nexavm.wasm'));
         copyFileSync(join(checkout, 'ABI-FINGERPRINT'), join(next, 'ABI-FINGERPRINT'));

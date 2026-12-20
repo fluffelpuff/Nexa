@@ -91,13 +91,15 @@ steps and the full API. The registration looks like this:
 
 ```ts
 provideNexa({
-    wasm: 'nexa/nexavm.wasm',
-    workerFactory: () => new Worker(new URL('nexa/worker.js', document.baseURI), { type: 'module' }),
     components: { panel: PanelComponent, text: TextComponent, button: ButtonComponent },
     functions: { 'app::Double': request => value('int', (request.args[0].value as bigint) * 2n) },
     events: ['app::Add'],
+    disabledFeatures: ['fs', 'network', 'nsi', 'dynlibs', 'loop.unlimited'],
 })
 ```
+
+The released `@nexa/web` carries `nexavm.wasm` and its worker, so the registration
+needs neither. See [Where the VM comes from](../sdk/web/README.md#where-the-vm-comes-from).
 
 ```html
 <nexa-view program="app.nxb" (failed)="error.set($event.message)" />

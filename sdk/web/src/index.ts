@@ -95,6 +95,45 @@ export interface InstanceOptions extends HostBindings {
     authorize?: (request: Request) => boolean | Promise<boolean>;
 }
 /**
+ * Reads the `nexavm.wasm` that packaging embedded in this SDK, so that an application needs no
+ * file for it. The module is only loaded when no other source is given.
+ **/
+async function embeddedWasm(): Promise<Uint8Array> {
+    const { WASM_BASE64 } = await import('./embedded-wasm.js');
+    check(WASM_BASE64.length > 0, 'this build of @nexa/web has no embedded nexavm.wasm; pass the wasm option');
+    const text = atob(WASM_BASE64), bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    return bytes;
+}
+
+/** Address of the worker built from the modules that packaging embedded in this SDK. **/
+let embeddedWorkerUrl: string | undefined;
+let embeddedWorkerLoading: Promise<void> | undefined;
+
+/**
+ * Turns the embedded worker modules into blob URLs, the dependencies first, with their
+ * imports pointing at those URLs. Without embedded modules the worker file next to this
+ * file is used instead.
+ **/
+function loadEmbeddedWorker(): Promise<void> {
+    embeddedWorkerLoading ??= (async () => {
+        const { WORKER_MODULES } = await import('./embedded-worker.js');
+        const urls = new Map<string, string>();
+        for (const [name, source] of WORKER_MODULES) {
+            const text = source.replace(/(\bfrom\s*)'\.\/([a-z_]+\.js)'/g, (_whole, from: string, dependency: string) => {
+                const url = urls.get(dependency);
+                check(url, 'embedded worker module order');
+                return `${from}'${url}'`;
+            });
+            const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+            urls.set(name, url);
+            embeddedWorkerUrl = url;
+        }
+    })();
+    return embeddedWorkerLoading;
+}
+
+/**
  * Process-level worker factory and bounds for concurrent guest instances.
  */
 export interface RuntimeOptions {
@@ -368,11 +407,11 @@ export class NexaRuntime {
     }
     /**
      * Load and validate the trusted WASM module before creating app instances.
-     * @param {string | URL | Uint8Array | WebAssembly.Module} source - Trusted module URL, bytes or compiled module.
+     * @param {string | URL | Uint8Array | WebAssembly.Module} [source] - Trusted module URL, bytes or compiled module. Without it, the `nexavm.wasm` embedded in the released package is used.
      * @returns {Promise<void>} Resolves when the module is ready.
      * @throws Rejects on duplicate initialization, download, size, validation or closure errors.
      */
-    async initialize(source: string | URL | Uint8Array | WebAssembly.Module) {
+    async initialize(source?: string | URL | Uint8Array | WebAssembly.Module) {
         check(!this.closed && !this.initializing && !this.module, 'runtime already initialized or closed');
         this.initializing = (
             async () => {
@@ -384,7 +423,7 @@ export class NexaRuntime {
                     if (typeof source === 'string' || source instanceof URL)
                         b = await this.download(source);
                     else
-                        b = source;
+                        b = source ?? await embeddedWasm();
                     check(b.length > 0, 'empty WASM module');
                     m = await WebAssembly.compile(b as BufferSource);
                 }
@@ -394,6 +433,7 @@ export class NexaRuntime {
             })();
         try {
             await this.initializing;
+            if (!this.options.workerFactory) await loadEmbeddedWorker();
         }
         finally {
             this.initializing = undefined;
@@ -474,7 +514,8 @@ export class NexaRuntime {
         check((options.nsiImports?.length ?? 0) <= (options.nsiModules?.length ?? 0), 'NSI imports without provider');
         const registry = new Registry();
         limit(options.hostTimeoutMs ?? 30000, 100, 300000);
-        const worker = this.options.workerFactory?.() ?? new Worker(new URL('./worker.js', import.meta.url), { type: 'module', name: 'nexa-vm' });
+        const worker = this.options.workerFactory?.()
+            ?? (embeddedWorkerUrl ? new Worker(embeddedWorkerUrl, { type: 'module', name: 'nexa-vm' }) : new Worker(new URL('./worker.js', import.meta.url), { type: 'module', name: 'nexa-vm' }));
         const inst = new NexaInstance(worker, this.timeout, registry, options,
             () => this.instances.delete(inst));
         this.instances.add(inst);

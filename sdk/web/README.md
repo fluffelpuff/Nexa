@@ -9,7 +9,7 @@ Web Worker. The package has no runtime dependencies.
 import { NexaRuntime, value } from '@nexa/web';
 
 const runtime = new NexaRuntime();
-await runtime.initialize(new URL('./nexavm.wasm', location.href));
+await runtime.initialize(); // uses the nexavm.wasm that comes with the package
 
 const binary = new Uint8Array(await (await fetch('./app.nxb')).arrayBuffer());
 const instance = await runtime.createInstance(
@@ -104,6 +104,25 @@ may take.
 ## Building the package
 
 From the repository root, see [COMPILING.md](../../docs/COMPILING.md).
+
+## Where the VM comes from
+
+The released package carries `nexavm.wasm` and the worker inside its JavaScript, as
+two modules that are loaded only when needed. With a bundler such as the Angular
+build they become separate chunks (about 2 MB compressed for the VM), and the
+application needs no extra files and no settings for them. Pass your own instead to
+serve the VM from a CDN or to cache it separately:
+
+```ts
+await runtime.initialize('/vm/nexavm.wasm'); // a URL, bytes or a compiled module
+new NexaRuntime({ workerFactory: () => new Worker('/vm/worker.js', { type: 'module' }) });
+```
+
+`nexavm.wasm` is in the package as a file too, under `dist/`. The worker is created
+from a `blob:` address, so a Content-Security-Policy needs `worker-src blob:`, or
+a `workerFactory`. A build from the repository has neither module: run
+`node tools/prepare-angular.mjs` to put them into `sdk/web/dist`, or pass the
+`nexavm.wasm` and the worker yourself.
 
 ## Version
 

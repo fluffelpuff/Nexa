@@ -54,6 +54,10 @@ async function check() {
         click('Add 10 from Angular');
         await shows('Count: 14');
         await shows('More than ten');
+        // A program that uses a feature the application switched off is stopped.
+        for (let i = 0; i < 200 && !lines().some(line => line.startsWith('Stopped: ')); i++) await wait(50);
+        const stopped = lines().find(line => line.startsWith('Stopped: '));
+        if (!stopped || !stopped.includes('loop.unlimited')) throw Error(`blocked program not stopped as expected: ${stopped}`);
         if (errors.length) throw Error(errors.join('; '));
     } catch (error) {
         outcome = `FAIL ${error.message}`;

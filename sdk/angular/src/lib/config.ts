@@ -4,11 +4,11 @@ import { NexaService } from './service';
 
 /** What an Angular application offers its Nexa programs. */
 export interface NexaConfig extends Omit<InstanceOptions, 'components' | 'onPatches' | 'onClosed' | 'uiEnabled'> {
-    /** `nexavm.wasm`, as a URL or as bytes. */
-    wasm: string | URL | Uint8Array;
+    /** `nexavm.wasm`, as a URL or as bytes. Without it, the file that ships with `@nexa/web` is used. **/
+    wasm?: string | URL | Uint8Array;
     /** Angular components by the name `#registry` uses for them. */
     components?: Record<string, Type<unknown>>;
-    /** How the worker is created; needed when the bundler does not resolve the SDK's own worker. */
+    /** How the worker is created. Without it, the worker that ships with `@nexa/web` is used. **/
     workerFactory?: RuntimeOptions['workerFactory'];
     /** Interval in milliseconds in which program timers advance; 0 switches them off. Default 100. */
     tickMs?: number;

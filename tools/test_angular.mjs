@@ -40,11 +40,39 @@ test('stages and replaces matching browser assets', () => {
         assert.ok(existsSync(join(assets, 'nexavm.wasm')));
         assert.ok(existsSync(join(assets, 'worker.js')));
         assert.ok(!existsSync(join(assets, 'index.d.ts')));
+        // The SDK carries the guest and the worker itself; the staged files stay small.
+        assert.equal(readFileSync(join(dist, 'embedded-wasm.js'), 'utf8'), "export const WASM_BASE64 = 'AGFzbQEAAAA=';\n");
+        assert.ok(readFileSync(join(dist, 'embedded-worker.js'), 'utf8').startsWith('export const WORKER_MODULES = [["worker.js"'));
+        assert.ok(!existsSync(join(assets, 'embedded-wasm.js')));
         writeFileSync(join(assets, 'stale.js'), 'stale');
         writeFileSync(join(dist, 'worker.js'), '// updated');
         stageAssets(root);
         assert.ok(!existsSync(join(assets, 'stale.js')));
         assert.equal(readFileSync(join(assets, 'worker.js'), 'utf8'), '// updated');
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+/**
+ * Checks that the worker is embedded with its modules, dependencies first, and that a module
+ * the SDK could not rewrite is rejected.
+ * @returns {void} Removes the temporary checkout after the test.
+ * @throws {Error} If the order is wrong, a bad import is accepted, fixture I/O or an assertion fails.
+ */
+test('embeds the worker with the modules it imports', () => {
+    const { root, dist } = fixture();
+    try {
+        writeFileSync(join(dist, 'worker.js'), "import { a } from './abi.js';\nimport { b } from './codec.js';\n");
+        writeFileSync(join(dist, 'abi.js'), "import { b } from './codec.js';\n");
+        stageAssets(root);
+        const text = readFileSync(join(dist, 'embedded-worker.js'), 'utf8');
+        const names = [...text.matchAll(/\["([a-z_]+\.js)",/g)].map(match => match[1]);
+        assert.deepEqual(names, ['codec.js', 'abi.js', 'worker.js']);
+        writeFileSync(join(dist, 'worker.js'), 'import { a } from "./abi.js";\n');
+        assert.throws(() => stageAssets(root), /cannot be embedded/);
+        writeFileSync(join(dist, 'worker.js'), "import { a } from 'node:fs';\n");
+        assert.throws(() => stageAssets(root), /imports node:fs/);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

@@ -1,0 +1,23 @@
+#registry
+	component text(string text) {}
+#end
+
+/** Runs an endless loop after the first timer tick; the application of the example switches that off. **/
+component Main() {
+	state int rounds = 0;
+
+	fn spin() {
+		for {
+			rounds++;
+			break;
+		}
+	}
+
+	timer after 1 {
+		spin();
+	}
+
+	viewnml {
+		<text>Never stopped</text>
+	}
+}
