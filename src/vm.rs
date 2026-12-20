@@ -12170,6 +12170,7 @@ mod resource_budget_tests {
     }
 
     #[cfg(all(
+        feature = "native-execution",
         target_os = "linux",
         target_pointer_width = "64",
         any(target_arch = "aarch64", target_arch = "x86_64")
