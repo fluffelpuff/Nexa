@@ -12,6 +12,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+      # Ubuntu 23.10+ blocks unprivileged user namespaces, which Chrome needs for its sandbox.
+      # This applies to the throwaway runner only and keeps the browser sandbox enabled.
+      - name: Allow the Chrome sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install pinned Rust toolchain
         run: |
           rustup show
