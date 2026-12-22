@@ -11,6 +11,8 @@ CMakeFiles/
 CMakeCache.txt
 coverage/
 *.nxb
+# A program compiled with Beta 1, read by tests/wide_indices.rs
+!tests/fixtures/beta1.nxb
 *.nxdynlb
 *.wasm
 *.wat.tmp
