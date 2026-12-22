@@ -1,0 +1,4 @@
+@use demo::base
+export fn Add(int a, int b) int {
+	return base::Double(a) + b;
+}

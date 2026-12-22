@@ -112,7 +112,6 @@ fn float_source_and_assembly_roundtrip() {
             &contracts::Registry::default(),
             Language::PlusPlus,
             None,
-            None,
             &[],
             &[],
             &[n.into()]

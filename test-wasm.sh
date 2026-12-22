@@ -37,9 +37,12 @@ bash examples/build.sh "$cli" "$work"
 "$cli" compile --library --module demo/bridge --out "$work/granted-library.nxdynlb" tests/fixtures/granted-library.nxsh
 "$cli" compile --lib "$work/granted-library.nxdynlb" --out "$work/granted-app.nxb" tests/fixtures/granted-app.nxsh
 # The same programs with their libraries inside, and a library that contains another.
-"$cli" compile --static-lib "$work/models.nxdynlb" --static-lib "$work/widgets.nxdynlb" --out "$work/exports-static.nxb" tests/fixtures/library-exports-app.nxsh tests/fixtures/ui.host.nxsh
-"$cli" compile --library --module demo/widgets --static-lib "$work/models.nxdynlb" --out "$work/widgets-static.nxdynlb" tests/fixtures/library-widgets.nxsh tests/fixtures/ui.host.nxsh
-"$cli" compile --static-lib "$work/granted-library.nxdynlb" --out "$work/granted-static.nxb" tests/fixtures/granted-app.nxsh
+"$cli" compile --static-library --module demo/models --out "$work/models.nxa" tests/fixtures/library-models.nxsh tests/fixtures/ui.host.nxsh
+"$cli" compile --static-library --module demo/widgets --static-lib "$work/models.nxa" --out "$work/widgets.nxa" tests/fixtures/library-widgets.nxsh tests/fixtures/ui.host.nxsh
+"$cli" compile --static-library --module demo/bridge --out "$work/granted-library.nxa" tests/fixtures/granted-library.nxsh
+"$cli" compile --static-lib "$work/models.nxa" --static-lib "$work/widgets.nxa" --out "$work/exports-static.nxb" tests/fixtures/library-exports-app.nxsh tests/fixtures/ui.host.nxsh
+"$cli" compile --library --module demo/widgets --static-lib "$work/models.nxa" --out "$work/widgets-static.nxdynlb" tests/fixtures/library-widgets.nxsh tests/fixtures/ui.host.nxsh
+"$cli" compile --static-lib "$work/granted-library.nxa" --out "$work/granted-static.nxb" tests/fixtures/granted-app.nxsh
 "$cli" compile --out "$work/task-cancel-fixture.nxb" tests/fixtures/task-cancel.nxsh tests/fixtures/task-cancel.host.nxsh
 
 # Native foreign fixtures are used only to test rejection by the WASM guest.

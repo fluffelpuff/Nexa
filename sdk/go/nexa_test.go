@@ -29,6 +29,9 @@ func compile(t *testing.T, source string, options ...string) []byte {
 	if slices.Contains(options, "--library") {
 		name = "library.nxdynlb"
 	}
+	if slices.Contains(options, "--static-library") {
+		name = "library.nxa"
+	}
 	out := filepath.Join(t.TempDir(), name)
 	arguments := append(append([]string{"compile"}, options...), "--out", out, source)
 	if message, err := exec.Command(compiler, arguments...).CombinedOutput(); err != nil {
@@ -153,12 +156,18 @@ func TestArgumentsAndEnvironment(t *testing.T) {
 
 func TestALibraryInsideTheProgram(t *testing.T) {
 	library := compile(t, "../angular/example/Math.nxsh", "--library", "--module", "demo/math")
-	file := filepath.Join(t.TempDir(), "math.nxdynlb")
-	check(t, os.WriteFile(file, library, 0o600))
+	archive := compile(t, "../angular/example/Math.nxsh", "--static-library", "--module", "demo/math")
+	dir := t.TempDir()
+	files := map[string]string{
+		"--lib":        filepath.Join(dir, "math.nxdynlb"),
+		"--static-lib": filepath.Join(dir, "math.nxa"),
+	}
+	check(t, os.WriteFile(files["--lib"], library, 0o600))
+	check(t, os.WriteFile(files["--static-lib"], archive, 0o600))
 	for _, option := range []string{"--lib", "--static-lib"} {
 		vm, err := New()
 		check(t, err)
-		check(t, vm.Load(compile(t, "../angular/example/Linked.nxsh", option, file)))
+		check(t, vm.Load(compile(t, "../angular/example/Linked.nxsh", option, files[option])))
 		check(t, vm.ProvideComponent("text"))
 		shown := []Patch{}
 		check(t, vm.OnPatch(func(p Patch) { shown = append(shown, p) }))

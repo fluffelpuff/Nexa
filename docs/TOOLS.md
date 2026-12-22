@@ -9,7 +9,9 @@ with exit status 1. How to compile is described step by step in
 
 | Command | Purpose |
 |---|---|
-| `compile --out FILE [options] SOURCES...` | Compile to `.nxb`, `.nxdynlb` or an executable. |
+| `compile --out FILE [options] SOURCES...` | Compile to `.nxb`, `.nxdynlb`, a static library `.nxa` or an executable. |
+| `build [DIR]` | Build the project described by `DIR/nexa.toml`, with its dependencies. See [projects](COMPILING.md#projects-with-nexatoml). |
+| `update [DIR]` | Look up the commits of the project's Git dependencies again and rewrite `nexa.lock`. |
 | `fmt FILES...` | Rewrite `.nxpp` and `.nxsh` files in the accepted layout. Nothing is written if one file fails. |
 | `verify FILE` | Check a binary. |
 | `disasm FILE` | Print the decoded module. |
@@ -144,7 +146,9 @@ program, not from the current folder.
 
 Library `demo/math` is the file `demo/math.nxdynlb` in one of these folders. A library
 that the program or one of its libraries
-[contains](COMPILING.md#libraries-inside-the-output) needs no file.
+[contains](COMPILING.md#static-libraries-nxa) needs no file. A library that a program
+[loads while running](LANGUAGE.md#libraries-loaded-while-running) is not searched
+here: `LoadLib` reads it through the file system of the VM.
 
 ### Display library for NX# windows
 
@@ -195,6 +199,7 @@ library follows its name:
 | Variable | Used by | Meaning |
 |---|---|---|
 | `NEXA_LIBRARY_PATH` | `nxvm`, `nxldd` | More library folders. |
+| `NEXA_CACHE_DIR` | `nexac build`, `nexac update` | Folder for fetched Git dependencies, instead of `~/.nexa/cache`. |
 | `NEXA_PYTHON` | build | Python executable to use. |
 | `NEXA_BROWSER` | tests, release | Chrome or Chromium executable. |
 | `NEXA_FUZZ_CASES` | `fuzz.sh`, fuzz tests | Number of fuzz cases. |

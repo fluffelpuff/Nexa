@@ -177,7 +177,6 @@ fn info_query_profiles_and_opcode_restrictions() {
             &registry,
             Language::PlusPlus,
             None,
-            None,
             &[],
             &[],
             &[feature.into()]

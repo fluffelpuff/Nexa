@@ -8,7 +8,7 @@ This describes what `nexac` accepts.
 - [Functions](#functions) · [Methods](#methods) · [Errors and optionals](#errors-and-optionals)
 - [Collections](#collections) · [Enums](#enums) · [Generics](#generics) · [Interfaces](#interfaces)
 - [Events](#events) · [Asynchronous code, tasks and timers](#asynchronous-code-tasks-and-timers)
-- [Directives](#directives) · [System functions](#system-functions)
+- [Directives](#directives) · [Libraries loaded while running](#libraries-loaded-while-running) · [System functions](#system-functions)
 - [Not in this language](#not-in-this-language) · [Limits](#limits)
 
 UI syntax is in [UI.md](UI.md), standard packages in [STDLIB.md](STDLIB.md),
@@ -20,7 +20,7 @@ NexaAssembly in [ASSEMBLY.md](ASSEMBLY.md).
 |---|---|---|---|
 | `.nxpp` | NX++ | `fn Main()`, no parameters, no result | not allowed |
 | `.nxsh` | NX# | `component Main()` | components and views |
-| `.nxa` | NexaAssembly | `fn Main() -> void` | none |
+| `.nxasm` | NexaAssembly | `fn Main() -> void` | none |
 
 One module is compiled from one or more files of one language. All its files share
 one set of names. An NX++ module can only depend on NX++ libraries.
@@ -187,6 +187,47 @@ The initial value must be a constant expression.
 `export` makes a function, struct, enum, interface, component or event visible to
 programs that link the library, and functions of an application callable by the
 host.
+
+### Versions of exports
+
+A library publishes each export as `Name@MAJOR.MINOR`. Without anything else, that
+is its own name at version 1.0. A `[version ...]` line directly above the
+declaration chooses another version, and also another public name:
+
+```nexa
+[version Add@1.0]
+export fn AddV1(int a, int b) int {
+	return a + b;
+}
+
+[version Add@2.0 default]
+export fn AddV2(int a, int b, int c) int {
+	return a + b + c;
+}
+
+[version 2.0]
+export fn Sub(int a, int b) int {
+	return a - b;
+}
+```
+
+The library offers `Add@1.0`, `Add@2.0` and `Sub@2.0`. A program compiled against it
+calls `math::Add(1, 2, 3)` and gets the version marked `default`. A program compiled
+against an older file that had only `Add@1.0` keeps calling `Add@1.0`, so it still
+works with the new file. A [library loaded while running](#libraries-loaded-while-running)
+names the version it wants, such as `Add@1.0 (int, int) -> int = ADD`.
+
+- `[version MAJOR.MINOR]` keeps the name of the declaration;
+  `[version Name@MAJOR.MINOR]` publishes it under `Name`.
+- With several versions of one public name, exactly one has `default`. With a single
+  version, it is the default anyway.
+- Each version of a name exists once. A name cannot be published with a
+  `[version]` line and also by a declaration without one.
+- The line stands directly above an exported `fn`, `struct`, `enum`, `interface` or
+  `component` of a library; anywhere else it is an error. It does not apply to
+  methods and events.
+- `[variants Type ...]` above an exported interface lists the structs it accepts
+  from programs, for an interface with versions (see [Interfaces](#interfaces)).
 
 ## Variables
 
@@ -473,8 +514,8 @@ fn Main() {
 ```
 
 A struct becomes an interface value by explicit conversion, `Reading(m)`. The set of
-structs an exported interface accepts can be fixed with `interface-variants` in the
-[export configuration](COMPILING.md#public-names-and-symbol-versions).
+structs an exported interface accepts can be fixed with a
+[`[variants ...]` line](#versions-of-exports) above it.
 
 ## Events
 
@@ -619,6 +660,7 @@ fn Main() {
 | `#assert condition` | Fail if false. |
 | `#error "text"`, `#warning "text"`, `#message "text"` | Diagnostics. |
 | `#diagnostic push`, `pop`, `warning`, `error`, `ignore` | How `#warning` is treated. |
+| `#dynlib ... #end`, `#dynlibl` | Functions of a library the program loads while it runs, see [below](#libraries-loaded-while-running). |
 | `#jit`, `#aot` | Accepted and ignored; ordinary bytecode is generated. |
 
 ### Embedding files
@@ -680,6 +722,62 @@ The same block declares functions and events of a native service module, see
 `#scriptrun`, `#vmrun` and `#anlang` are rejected: this version has no foreign
 language integration.
 
+## Libraries loaded while running
+
+A program can load a library (`.nxdynlb`) while it runs, without knowing it when it
+is compiled. It declares the functions it wants to use in `#dynlib ... #end`, or one
+per `#dynlibl` line, in the style of [native service declarations](#native-service-declarations):
+
+```nexa
+#dynlib
+	Add@1.0 (int, int) -> int = ADD
+	Name () -> string = NAME
+#end
+
+fn Main() {
+	string lib, error err = LoadLib("libs/math.nxdynlb");
+	if err != nil {
+		return;
+	}
+	err = ResolveFromLib(lib, ADD);
+	if err != nil {
+		return;
+	}
+	int sum = ADD(2, 3);
+}
+```
+
+A declaration is `Name@major.minor (types) -> type = ALIAS`. `Name` is the exported
+function, `@1.0` its version; without a version the library's default version of
+the function is meant. `void` means no result. The alias is called like a function.
+
+| Function | Result | |
+|---|---|---|
+| `LoadLib(string path)` | `(string, error)` | Loads the library file and the libraries it needs. The result is the library's module path, such as `demo/math`. |
+| `ResolveFromLib(string library, ALIAS)` | `error` | Finds the function of `ALIAS` in the loaded library `library`. From then on, `ALIAS(...)` calls it. |
+
+- `LoadLib` reads through the [file system of the VM](HOSTING.md#files), with its
+  mode, shares and rights. A library it needs that the program does not have yet is
+  read from the folder of the first file: `demo/base` from `libs/demo/base.nxdynlb`
+  above.
+- A file that is missing, no library, damaged or does not fit is an `error`. Nothing
+  of a failed load becomes visible. A file access that the file system refuses is an
+  `error` too.
+- Loading the same library again gives its module path again; it is not loaded a
+  second time and keeps its state. A library the program already has in another
+  version is an `error`, and so is a library that needs a library the program
+  [contains](COMPILING.md#static-libraries-nxa).
+- A loaded library stays until the program ends, also when the code that loaded it
+  fails afterwards.
+- `ResolveFromLib` gives an `error` if the library is not loaded, has no public
+  function of that name and version, or the function has other parameter or result
+  types or is `async`.
+- Calling an alias before `ResolveFromLib` found its function stops with an error.
+- `LoadLib`, `ResolveFromLib` and aliases are not available in views and cannot be
+  used with `await` or `defer`.
+- With the feature `dynlibs` switched off, the program does not compile, and in the
+  VM `LoadLib` gives an `error`.
+
 ## System functions
 
 These are available without an import.
@@ -692,6 +790,8 @@ These are available without an import.
 | `feature(id, "hex")` | | Invoke a VM feature with a payload. |
 | `restrictFeature(id, TRAP)`, `restrictFeature(id, SKIP)` | | Give up a feature for the rest of the run. |
 | `restrictOpcode(tag, TRAP)`, `restrictOpcode(tag, SKIP)` | | Give up an instruction. `TRAP` stops at its next use, `SKIP` ignores it. |
+| `LoadLib(path)` | `(string, error)` | Load a library, see [above](#libraries-loaded-while-running). |
+| `ResolveFromLib(library, ALIAS)` | `error` | Find a function of a loaded library. |
 | `subscribeHost(alias::Event, handler)` | `HostSubscription` | Handle a host event. |
 | `subscribeNSI(Alias, handler)` | `NsiSubscription` | Handle a native service event. |
 | `unsubscribeHost(s)`, `unsubscribeNSI(s)` | | End a subscription. |

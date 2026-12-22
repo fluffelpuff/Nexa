@@ -47,20 +47,20 @@ fi
 fi
 
 # Check public language branding without changing the existing command names.
-"$cli" --help | grep -F "NX# (.nxsh), NX++ (.nxpp) and NexaAssembly (.nxa) to NXBF (.nxb / .nxdynlb)" > /dev/null
+"$cli" --help | grep -F "NX# (.nxsh), NX++ (.nxpp) and NexaAssembly (.nxasm) to NXBF (.nxb / .nxdynlb)" > /dev/null
 "$vm" --help | grep -F "NexaVM: native NXBF (.nxb) runtime" > /dev/null
 
 # Verify the assembly CLI uses the same binary and runtime pipeline.
-cat > "$work/assembly.nxa" <<'ASM'
+cat > "$work/assembly.nxasm" <<'ASM'
 fn Main() -> void { Return; }
 export fn Calculate() -> int { Const 20; Const 22; Add int; Return; }
 ASM
-"$cli" compile --out "$work/assembly.nxb" "$work/assembly.nxa"
+"$cli" compile --out "$work/assembly.nxb" "$work/assembly.nxasm"
 "$cli" verify "$work/assembly.nxb"
 "$vm" verify "$work/assembly.nxb" | grep -F "valid NXBF:" > /dev/null
 "$vm" run "$work/assembly.nxb"
 check_result 42 --entry Calculate "$work/assembly.nxb"
-if "$cli" compile --out "$work/mixed.nxb" "$work/assembly.nxa" tests/fixtures/main.nxsh; then
+if "$cli" compile --out "$work/mixed.nxb" "$work/assembly.nxasm" tests/fixtures/main.nxsh; then
   echo 'Mixed assembly and NX sources were accepted' >&2; exit 1
 fi
 
@@ -115,10 +115,19 @@ mkdir -p "$work/static/libs/demo"
 printf 'export fn Double(int n) int {\n\treturn n * 2;\n}\n' > "$work/static/Base.nxpp"
 printf '@use demo::base\nexport fn Four(int n) int {\n\treturn base::Double(base::Double(n));\n}\n' > "$work/static/Middle.nxpp"
 printf '@use demo::middle\n@use demo::base\nfn Main() {}\nexport fn Evaluate() int {\n\treturn middle::Four(10) + base::Double(1);\n}\n' > "$work/static/Main.nxpp"
-"$cli" compile --library --module demo/base --out "$work/static/base.nxdynlb" "$work/static/Base.nxpp"
-"$cli" compile --library --module demo/middle --static-lib "$work/static/base.nxdynlb" --out "$work/static/libs/demo/middle.nxdynlb" "$work/static/Middle.nxpp"
+"$cli" compile --static-library --module demo/base --out "$work/static/base.nxa" "$work/static/Base.nxpp"
+"$cli" compile --static-library --module demo/middle --static-lib "$work/static/base.nxa" --out "$work/static/middle.nxa" "$work/static/Middle.nxpp"
+"$cli" compile --library --module demo/middle --static-lib "$work/static/base.nxa" --out "$work/static/libs/demo/middle.nxdynlb" "$work/static/Middle.nxpp"
 "$cli" compile --lib "$work/static/libs/demo/middle.nxdynlb" --out "$work/static/dynamic.nxb" "$work/static/Main.nxpp"
-"$cli" compile --static-lib "$work/static/libs/demo/middle.nxdynlb" --disable-feature dynlibs --out "$work/static/static.nxb" "$work/static/Main.nxpp"
+"$cli" compile --static-lib "$work/static/middle.nxa" --static-lib "$work/static/base.nxa" --disable-feature dynlibs --out "$work/static/static.nxb" "$work/static/Main.nxpp"
+# Like an `.a` file in C, a static library needs the libraries it uses next to it.
+if "$cli" compile --static-lib "$work/static/middle.nxa" --out "$work/static/incomplete.nxb" "$work/static/Main.nxpp" 2>/dev/null; then
+  echo 'Static library without its dependency was accepted' >&2; exit 1
+fi
+# The VM loads no static library.
+if "$vm" run "$work/static/base.nxa" 2>/dev/null; then
+  echo 'VM ran a static library' >&2; exit 1
+fi
 "$cli" verify "$work/static/static.nxb" | grep -F '2 contained libraries' > /dev/null
 check_result 42 --entry Evaluate "$work/static/dynamic.nxb"
 "$ldd" "$work/static/dynamic.nxb" > "$work/static/dynamic-ldd.txt"
@@ -126,7 +135,7 @@ grep -Fxq '    demo/base => static, inside another library' "$work/static/dynami
 if "$vm" run --entry Evaluate --disable-feature dynlibs "$work/static/dynamic.nxb"; then
   echo 'Disabled dynamic library was accepted' >&2; exit 1
 fi
-rm -r "$work/static/libs" "$work/static/base.nxdynlb"
+rm -r "$work/static/libs" "$work/static/base.nxa" "$work/static/middle.nxa"
 check_result 42 --entry Evaluate "$work/static/static.nxb"
 check_result 42 --entry Evaluate --disable-feature dynlibs "$work/static/static.nxb"
 "$ldd" "$work/static/static.nxb" > "$work/static/static-ldd.txt"
@@ -138,16 +147,80 @@ if "$vm" run --static-lib "$work/math.nxdynlb" "$work/app.nxb"; then
   echo 'Runtime unexpectedly accepts static linking' >&2; exit 1
 fi
 
+# A project with nexa.toml: the dependency is compiled to a static library and built in.
+mkdir -p "$work/project/base/src" "$work/project/app/src"
+printf '[project]\nname = "demo/base"\ntype = "static"\nversion = "1.0.0"\n' > "$work/project/base/nexa.toml"
+cp "$work/static/Base.nxpp" "$work/project/base/src/"
+printf '[project]\nname = "app"\ntype = "bin"\n\n[dependencies]\nbase = { path = "../base" }\n' > "$work/project/app/nexa.toml"
+printf '@use demo::base\nfn Main() {}\nexport fn Evaluate() int {\n\treturn base::Double(21);\n}\n' > "$work/project/app/src/Main.nxpp"
+[[ "$("$cli" build "$work/project/app")" == "$work/project/app/build/app.nxb" ]]
+[[ -f "$work/project/app/build/deps/demo.base.nxa" ]]
+check_result 42 --entry Evaluate "$work/project/app/build/app.nxb"
+# An exact version, an alias, a WebAssembly build and a standalone build of the project.
+printf '[project]\nname = "app"\ntype = "bin"\n\n[dependencies]\nbase = { path = "../base", version = "1.0.0", alias = "b" }\n' > "$work/project/app/nexa.toml"
+printf '@use b\nfn Main() {}\nexport fn Evaluate() int {\n\treturn b::Double(21);\n}\n' > "$work/project/app/src/Main.nxpp"
+"$cli" build "$work/project/app" > /dev/null
+check_result 42 --entry Evaluate "$work/project/app/build/app.nxb"
+"$cli" build --target wasm32-unknown-unknown --out "$work/project/app.wasm.nxb" "$work/project/app" > /dev/null
+check_result 42 --entry Evaluate "$work/project/app.wasm.nxb"
+if "$cli" build --standalone "$work/project/app" 2> "$work/project/standalone.log"; then
+  echo 'Standalone build without a target was accepted' >&2; exit 1
+fi
+grep -Fq 'needs --target' "$work/project/standalone.log"
+if ! "$cli" build --standalone --target linux-x86_64 "$work/project/app" > /dev/null 2> "$work/project/standalone.log"; then
+  grep -Fq 'template not included' "$work/project/standalone.log"
+else
+  [[ -f "$work/project/app/build/app" ]]
+fi
+printf '[project]\nname = "app"\ntype = "bin"\n\n[dependencies]\nbase = { path = "../base", version = "1.0.1" }\n' > "$work/project/app/nexa.toml"
+if "$cli" build "$work/project/app" 2> "$work/project/version.log"; then
+  echo 'Wrong dependency version was accepted' >&2; exit 1
+fi
+grep -Fq 'version 1.0.1 is required, but demo/base has version 1.0.0' "$work/project/version.log"
+printf '[project]\nname = "app"\ntype = "bin"\n\n[dependencies]\nbase = { path = "../base", alias = "std" }\n' > "$work/project/app/nexa.toml"
+if "$cli" build "$work/project/app" 2> "$work/project/alias.log"; then
+  echo 'Reserved alias was accepted' >&2; exit 1
+fi
+grep -Fq 'is not a free name' "$work/project/alias.log"
+# --locked: a Git dependency must already be in nexa.lock, and nexa.lock must not change.
+if command -v git > /dev/null; then
+  (cd "$work/project/base" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base)
+  printf '[project]\nname = "app"\ntype = "bin"\n\n[dependencies]\nbase = { git = "file://%s/project/base", alias = "b" }\n' "$work" > "$work/project/app/nexa.toml"
+  printf '@use b\nfn Main() {}\nexport fn Evaluate() int {\n\treturn b::Double(21);\n}\n' > "$work/project/app/src/Main.nxpp"
+  if NEXA_CACHE_DIR="$work/cache" "$cli" build --locked "$work/project/app" 2> "$work/project/locked.log"; then
+    echo 'Build with --locked added to nexa.lock' >&2; exit 1
+  fi
+  grep -Fq 'nexa.lock has no entry' "$work/project/locked.log"
+  [[ ! -e "$work/project/app/nexa.lock" ]]
+  NEXA_CACHE_DIR="$work/cache" "$cli" build "$work/project/app" > /dev/null
+  NEXA_CACHE_DIR="$work/cache" "$cli" build --locked "$work/project/app" > /dev/null
+  check_result 42 --entry Evaluate "$work/project/app/build/app.nxb"
+fi
+
+# A library loaded while the program runs, with the library it needs next to it.
+mkdir -p "$work/runtime/libs/demo"
+printf '@use demo::base\nexport fn Add(int a, int b) int {\n\treturn base::Double(a) + b;\n}\n' > "$work/runtime/Math.nxpp"
+printf '#dynlib\n\tAdd (int, int) -> int = ADD\n#end\n\nfn Main() {}\n\nexport fn Evaluate() int {\n\tstring lib, error err = LoadLib("libs/math.nxdynlb");\n\tif err != nil {\n\t\treturn -1;\n\t}\n\terr = ResolveFromLib(lib, ADD);\n\tif err != nil {\n\t\treturn -2;\n\t}\n\treturn ADD(20, 2);\n}\n' > "$work/runtime/Main.nxpp"
+cp "$work/runtime/Main.nxpp" "$work/runtime/Before.nxpp"
+"$cli" fmt "$work/runtime/Main.nxpp"
+cmp "$work/runtime/Main.nxpp" "$work/runtime/Before.nxpp"
+"$cli" compile --library --module demo/base --out "$work/runtime/libs/demo/base.nxdynlb" "$work/static/Base.nxpp"
+"$cli" compile --library --module demo/math --lib "$work/runtime/libs/demo/base.nxdynlb" --out "$work/runtime/libs/math.nxdynlb" "$work/runtime/Math.nxpp"
+"$cli" compile --out "$work/runtime/app.nxb" "$work/runtime/Main.nxpp"
+root=$PWD
+(cd "$work/runtime" && vm="$root/$vm" check_result 42 --entry Evaluate app.nxb)
+(cd "$work/runtime" && vm="$root/$vm" check_result -1 --entry Evaluate --disable-feature dynlibs app.nxb)
+(cd "$work/runtime" && vm="$root/$vm" check_result -1 --entry Evaluate --fs-mode disabled app.nxb)
+
 # Compile two generations of a function export and run both consumers against the update.
 mkdir -p "$work/versions"
 printf 'export fn Answer() int {\n\treturn 42;\n}\n' > "$work/versions/Old.nxsh"
-printf 'export fn AnswerOld() int {\n\treturn 42;\n}\nexport fn AnswerNew() int {\n\treturn 84;\n}\n' > "$work/versions/New.nxsh"
+printf '[version Answer@1.0]\nexport fn AnswerOld() int {\n\treturn 42;\n}\n[version Answer@2.0 default]\nexport fn AnswerNew() int {\n\treturn 84;\n}\n' > "$work/versions/New.nxsh"
 printf '@use versioned "versioned"\nexport fn Evaluate() int {\n\treturn versioned::Answer();\n}\ncomponent Main() {\n\tviewnml {\n\t\t<testRoot/>\n\t}\n}\n' > "$work/versions/App.nxsh"
-printf '%s\n' 'Answer 1.0 AnswerOld' 'Answer 2.0 AnswerNew default' > "$work/versions/exports.txt"
 "$cli" compile --library --module versioned --out "$work/versions/versioned.nxdynlb" "$work/versions/Old.nxsh"
 "$cli" compile --lib "$work/versions/versioned.nxdynlb" --out "$work/versions/old.nxb" "$work/versions/App.nxsh" tests/fixtures/logic.host.nxsh
 rm "$work/versions/versioned.nxdynlb"
-"$cli" compile --library --module versioned --library-version 1.1.0 --export-config "$work/versions/exports.txt" --out "$work/versions/versioned.nxdynlb" "$work/versions/New.nxsh"
+"$cli" compile --library --module versioned --library-version 1.1.0 --out "$work/versions/versioned.nxdynlb" "$work/versions/New.nxsh"
 "$cli" compile --lib "$work/versions/versioned.nxdynlb" --out "$work/versions/new.nxb" "$work/versions/App.nxsh" tests/fixtures/logic.host.nxsh
 check_result 42 --entry Evaluate "$work/versions/old.nxb"
 check_result 84 --entry Evaluate "$work/versions/new.nxb"
@@ -155,9 +228,13 @@ check_result 84 --entry Evaluate "$work/versions/new.nxb"
 "$ldd" --verbose "$work/versions/new.nxb" > "$work/versions/new-ldd.txt"
 grep -Fq 'versioned.Answer@1.0' "$work/versions/old-ldd.txt"
 grep -Fq 'versioned.Answer@2.0' "$work/versions/new-ldd.txt"
-if "$cli" compile --export-config "$work/versions/exports.txt" --lib "$work/versions/versioned.nxdynlb" --out "$work/versions/invalid.nxb" "$work/versions/App.nxsh" tests/fixtures/logic.host.nxsh; then
-  echo 'Executable unexpectedly accepts export configuration' >&2; exit 1
+cp "$work/versions/New.nxsh" "$work/versions/Formatted.nxsh"
+"$cli" fmt "$work/versions/Formatted.nxsh"
+cmp "$work/versions/New.nxsh" "$work/versions/Formatted.nxsh"
+if "$cli" compile --out "$work/versions/invalid.nxb" "$work/versions/New.nxsh" 2> "$work/versions/invalid.log"; then
+  echo 'Executable unexpectedly accepts [version]' >&2; exit 1
 fi
+grep -Fq 'only valid in libraries' "$work/versions/invalid.log"
 
 # A program declares its host needs itself; the runner offers exactly those.
 "$cli" compile --out "$work/host.nxb" tests/fixtures/host.nxsh tests/fixtures/host.host.nxsh
@@ -580,7 +657,7 @@ export fn Current() int {
 }
 
 NXPP
-      cat > "$work/system/app.nxa" <<'ASM'
+      cat > "$work/system/app.nxasm" <<'ASM'
 registry { 0x0001:0x0002 Echo@1.0 (int) -> int = NSI_ECHO }
 fn Main() -> void { Return; }
 export fn Evaluate() -> int { Const 42; CallNSI NSI_ECHO; Return; }
@@ -608,7 +685,7 @@ component Main() {
 NXSH
       "$cli" compile --library --module system_test --out "$work/system/system_test.nxdynlb" "$work/system/library.nxpp"
       "$cli" compile --lib "$work/system/system_test.nxdynlb" --out "$work/system/app.nxb" "$work/system/app.nxpp"
-      "$cli" compile --out "$work/system/assembly.nxb" "$work/system/app.nxa"
+      "$cli" compile --out "$work/system/assembly.nxb" "$work/system/app.nxasm"
       "$cli" compile --out "$work/system/ndi/app.nxb" "$work/system/ndi/app.nxsh"
       for app in app assembly ndi/app; do "$cli" verify "$work/system/$app.nxb"; done
       # Bound every execution, including negative cases, so a scheduler

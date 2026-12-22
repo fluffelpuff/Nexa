@@ -398,6 +398,7 @@ pub enum Builtin {
     IsLeapYear,
     DaysInMonth,
     Launch(crate::launch::LaunchOp),
+    Dynamic(crate::dynload::DynLibOp),
     PrivacyProvider,
     PrivacyFocused,
     PrivacyVisible,
@@ -913,6 +914,8 @@ const ENTRIES: &[Entry] = entries![
     (6203, "std/env", "Names", Launch(LaunchOp::EnvNames)),
     (6204, "std/env", "Set", Launch(LaunchOp::EnvSet)),
     (6205, "std/env", "Remove", Launch(LaunchOp::EnvRemove)),
+    (6301, "core/dynlib", "LoadLib", Dynamic(crate::dynload::DynLibOp::Load)),
+    (6302, "core/dynlib", "ResolveFromLib", Dynamic(crate::dynload::DynLibOp::Resolve)),
     (12, "std/strings", "Repeat", Repeat),
     (13, "std/strings", "Index", StringIndex),
     (107, "std/math", "FloatAbs", FloatAbs),
@@ -2065,6 +2068,8 @@ impl Builtin {
             Launch(LaunchOp::EnvHas) => (vec![String], Bool),
             Launch(LaunchOp::EnvSet) => (vec![String, String], Type::Error),
             Launch(LaunchOp::EnvRemove) => (vec![String], Type::Error),
+            Dynamic(crate::dynload::DynLibOp::Load) => (vec![String], outcome(String)),
+            Dynamic(crate::dynload::DynLibOp::Resolve) => (vec![String, String, Int, Int, Int], Type::Error),
             PrivacyProvider => (vec![], Bool),
             PrivacyFocused | PrivacyVisible | PrivacyLocked => (vec![], Int),
             Upper | Lower | Trim => (vec![String], String),
@@ -2854,6 +2859,7 @@ pub(crate) fn execute_in_vm(
         PrivacyVisible => Value::Int(state.visible as i64),
         #[cfg(not(feature = "without-int"))]
         PrivacyLocked => Value::Int(state.screen_locked as i64),
+        Dynamic(_) => return Err("loading libraries requires VM context".into()),
         Launch(op) => match (launch.run(op, args)?, &sig.result) {
             (Ok(v), Some(Type::Tuple(types))) => result(types[0].clone(), Ok(v))?,
             (Err(e), Some(Type::Tuple(types))) => result(types[0].clone(), Err(e))?,
@@ -4511,6 +4517,7 @@ impl Builtin {
             ))]
             UuidTimestamp => result(Type::Int, (|| uuid_ops::timestamp(s(0)?).map(Value::Int))()),
             Launch(_) => Err("arguments and environment require VM context".into()),
+            Dynamic(_) => Err("loading libraries requires VM context".into()),
             #[cfg(any(not(feature = "without-bool"), not(feature = "without-int")))]
             PrivacyProvider | PrivacyFocused | PrivacyVisible | PrivacyLocked => {
                 Err("privacy requires VM context".into())
@@ -8781,6 +8788,7 @@ pub(crate) fn execute_typed_with_storage_budget(
 /// that is thrown away afterwards could not take the change back.
 pub(crate) fn changes_environment(id: Id) -> bool {
     matches!(lookup(id), Some(Builtin::Launch(op)) if op.writes())
+        || matches!(lookup(id), Some(Builtin::Dynamic(_)))
 }
 
 // Keep experimental wallet and asymmetric cryptography out of reactive caches.
@@ -8789,6 +8797,7 @@ pub(crate) fn reactive_safe(id: Id) -> bool {
     crate::fs_contract::FsOp::from_id(id).is_none()
         && crate::network_contract::NetOp::from_id(id).is_none()
         && !matches!(lookup(id), Some(Builtin::Launch(op)) if !op.reactive_safe())
+        && !matches!(lookup(id), Some(Builtin::Dynamic(_)))
         && !matches!(
             lookup(id),
             Some(

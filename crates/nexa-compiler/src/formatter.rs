@@ -49,6 +49,7 @@ fn opening_directive(name: &str) -> bool {
             | "switch"
             | "opcode"
             | "registry"
+            | "dynlib"
             | "embed"
             | "anlang"
             | "scriptrun"
@@ -156,7 +157,7 @@ pub(crate) fn hint_blocks(source: &str) -> BTreeSet<usize> {
 fn raw_directive(name: &str) -> bool {
     matches!(
         name,
-        "opcode" | "registry" | "embed" | "anlang" | "scriptrun" | "vmrun"
+        "opcode" | "registry" | "dynlib" | "embed" | "anlang" | "scriptrun" | "vmrun"
     )
 }
 
@@ -310,7 +311,7 @@ fn space(tokens: &[&str], i: usize) -> bool {
     }
     if matches!(
         b,
-        ")" | "]" | "," | ";" | ":" | "." | "::" | "++" | "--" | "..."
+        ")" | "]" | "," | ";" | ":" | "." | "::" | "++" | "--" | "..." | "@"
     ) || matches!(a, "(" | "[" | "." | "::" | "@")
     {
         return false;
@@ -979,7 +980,14 @@ fn lay_out(source: &str, short: &mut BTreeSet<usize>) -> Result<String> {
             // Registry/assembly operands have their own lexical conventions.
             if !matches!(
                 name,
-                "registryl" | "opcodel" | "anlang" | "scriptrun" | "vmrun" | "file" | "export"
+                "registryl"
+                    | "dynlibl"
+                    | "opcodel"
+                    | "anlang"
+                    | "scriptrun"
+                    | "vmrun"
+                    | "file"
+                    | "export"
             ) && !operand.is_empty()
                 && !opens_comment
             {

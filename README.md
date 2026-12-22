@@ -11,7 +11,7 @@ in Rust. This is version 1.0.0 Beta 1.
 
 * **NX++** (`.nxpp`): programs without a user interface.
 * **NX#** (`.nxsh`): components and reactive views.
-* **NexaAssembly** (`.nxa`): bytecode written by hand.
+* **NexaAssembly** (`.nxasm`): bytecode written by hand.
 
 Programs are compiled to a verified binary format and run by `nxvm` or, in a
 browser, by `nexavm.wasm`. What a program can reach is decided by the host.
@@ -52,7 +52,10 @@ target/release/nxvm run hello.nxb
 | Goal | Result | How |
 |---|---|---|
 | Command line program | `.nxb`, run with `nxvm` | [Application](docs/COMPILING.md#application-nxb) |
-| Reusable library | `.nxdynlb` | [Library](docs/COMPILING.md#library-nxdynlb) |
+| Reusable library | `.nxdynlb`, loaded at run time | [Library](docs/COMPILING.md#library-nxdynlb) |
+| Plug-ins chosen while the program runs | `.nxdynlb`, loaded with `LoadLib` | [Libraries loaded while running](docs/LANGUAGE.md#libraries-loaded-while-running) |
+| Static library | `.nxa`, built into programs like `.a` in C | [Static libraries](docs/COMPILING.md#static-libraries-nxa) |
+| Project with dependencies from folders or Git | `nexa.toml`, `nexac build` | [Projects](docs/COMPILING.md#projects-with-nexatoml) |
 | Single executable for Linux, macOS or Windows | one file with the VM inside | [Standalone](docs/COMPILING.md#standalone-executable) |
 | Program or UI in a browser | `.nxb` with `nexavm.wasm` and the Web SDK | [WebAssembly](docs/COMPILING.md#webassembly) |
 | Graphical application | NX# views, drawn by a renderer you provide, or by your Angular components | [UI.md](docs/UI.md) |

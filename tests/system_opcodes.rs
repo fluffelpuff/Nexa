@@ -1806,7 +1806,6 @@ export fn Available() bool {
             &registry,
             nexa::Language::PlusPlus,
             None,
-            None,
             &[],
             &[],
             &["int".into()]
@@ -1822,7 +1821,6 @@ export fn Available() bool {
             &[],
             &registry,
             nexa::Language::PlusPlus,
-            None,
             None,
             &[],
             &[],
@@ -2242,7 +2240,6 @@ fn application_loop_profile_is_enforced_in_linked_library() {
         &libs,
         &registry,
         Language::PlusPlus,
-        None,
         None,
         &[],
         &[],

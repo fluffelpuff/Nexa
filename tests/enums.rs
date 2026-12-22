@@ -108,7 +108,6 @@ fn enum_feature_restrictions_use_existing_profiles() {
         &registry,
         Language::PlusPlus,
         None,
-        None,
         &[],
         &[],
         &["enum".into()]

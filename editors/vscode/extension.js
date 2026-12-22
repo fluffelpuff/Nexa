@@ -56,7 +56,7 @@ function activate(context) {
   };
   const nx = [{language:'nxpp'}, {language:'nxsh'}];
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(nx,provider,':','@','#','"','/','(',','));
-  context.subscriptions.push(vscode.languages.registerCompletionItemProvider([{language:'nxa'}],provider,'.','"','/'));
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider([{language:'nxasm'}],provider,'.','"','/'));
   context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider(nx,{provideDocumentFormattingEdits(document, options, token) {
     return formatDocument(document, token);
   }}));

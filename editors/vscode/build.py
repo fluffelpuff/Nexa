@@ -9,8 +9,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 FILES = (
     'LICENSE.txt', 'language-configuration.json', 'assembly-language-configuration.json', 'package.json',
-    'snippets/nxpp.json', 'snippets/nxsh.json', 'snippets/nxa.json',
-    'syntaxes/nxpp.tmLanguage.json', 'syntaxes/nxsh.tmLanguage.json', 'syntaxes/nxa.tmLanguage.json',
+    'snippets/nxpp.json', 'snippets/nxsh.json', 'snippets/nxasm.json',
+    'syntaxes/nxpp.tmLanguage.json', 'syntaxes/nxsh.tmLanguage.json', 'syntaxes/nxasm.tmLanguage.json',
     'extension.js', 'completion.js', 'completion-catalog.json',
 )
 

@@ -143,35 +143,54 @@ fn a_library_that_only_unused_functions_need_disappears() {
 }
 
 #[test]
-fn a_dynamic_library_can_contain_others_and_programs_share_them() {
+fn a_dynamic_library_contains_only_what_it_needs() {
     let middle = library("demo/middle", MIDDLE, &vec![base()], &["demo/base"]);
-    // A library keeps everything, since others may use it too.
+    // Like a C linker with an `.a` file: only what the library's functions reach.
     assert!(has(&middle.1, "demo/base", "hidden"));
-    let second = "@use demo::base\nexport fn Two() int {\n\treturn base::Twice(1);\n}\n";
-    let second = library("demo/second", second, &vec![base()], &["demo/base"]);
-    let source = "@use demo::middle\n@use demo::second\n@use demo::base\nfn Main() {}\nexport fn Run() int {\n\treturn middle::Four(10) + second::Two() + base::Calls();\n}\n";
-    let libs = vec![middle.clone(), second.clone()];
-    // No separate file for `base`; one copy serves all three users.
+    assert!(has(&middle.1, "demo/base", "Twice"));
+    assert!(!has(&middle.1, "demo/base", "Calls"));
+    let source =
+        "@use demo::middle\nfn Main() {}\nexport fn Run() int {\n\treturn middle::Four(10);\n}\n";
+    let libs = vec![middle.clone()];
+    // No separate file for `base`.
     let dynamic = build(source, None, &libs, &[]);
     assert!(functions(&dynamic).is_empty());
-    assert_eq!(int(&mut vm(&dynamic, &libs), "Run"), 45);
-    // A separate file with the same content is no conflict.
-    let mut with_file = libs.clone();
-    with_file.push(base());
-    assert_eq!(int(&mut vm(&dynamic, &with_file), "Run"), 45);
-    // Taken into a program, the inner library comes along and loses unused functions.
-    let fixed = build(source, None, &libs, &["demo/middle", "demo/second"]);
-    assert_eq!(int(&mut vm(&fixed, &[]), "Run"), 45);
-    assert_eq!(functions(&fixed).len(), 3);
+    assert_eq!(int(&mut vm(&dynamic, &libs), "Run"), 40);
+    // Taken into a program, the inner library comes along and loses more.
+    let fixed = build(source, None, &libs, &["demo/middle"]);
+    assert_eq!(int(&mut vm(&fixed, &[]), "Run"), 40);
     assert!(!has(&fixed, "demo/base", "hidden"));
     // Nested once more, all of them end up side by side.
     let outer = "@use demo::middle\nexport fn Eight() int {\n\treturn middle::Four(2);\n}\n";
     let outer = library("demo/outer", outer, &vec![middle], &["demo/middle"]);
+    assert!(!has(&outer.1, "demo/middle", "Other"));
     let source =
         "@use demo::outer\nfn Main() {}\nexport fn Run() int {\n\treturn outer::Eight();\n}\n";
     let libs = vec![outer];
     let dynamic = build(source, None, &libs, &[]);
     assert_eq!(int(&mut vm(&dynamic, &libs), "Run"), 8);
+}
+
+#[test]
+fn libraries_with_different_parts_of_one_static_library_are_refused() {
+    let middle = library("demo/middle", MIDDLE, &vec![base()], &["demo/base"]);
+    let second = "@use demo::base\nexport fn Two() int {\n\treturn base::Twice(1);\n}\n";
+    let second = library("demo/second", second, &vec![base()], &["demo/base"]);
+    let source = "@use demo::middle\n@use demo::second\nfn Main() {}\nexport fn Run() int {\n\treturn middle::Four(10) + second::Two();\n}\n";
+    let libs = vec![middle.clone(), second.clone()];
+    let app = module(source, None, &libs);
+    let app = binary::nxbf::encode_module(&app).unwrap();
+    let error = Program::link(&app, &libs).err().unwrap();
+    assert!(error.contains("differs from") && error.contains("--lib instead"), "{error}");
+    // Shared as a dynamic library, both use one copy.
+    let middle = library("demo/middle", MIDDLE, &vec![base()], &[]);
+    let second = library("demo/second", "@use demo::base\nexport fn Two() int {\n\treturn base::Twice(1);\n}\n", &vec![base()], &[]);
+    let libs = vec![middle, second, base()];
+    let dynamic = build(source, None, &libs, &[]);
+    assert_eq!(int(&mut vm(&dynamic, &libs), "Run"), 42);
+    // Or all of them inside the program.
+    let fixed = build(source, None, &libs, &["demo/middle", "demo/second", "demo/base"]);
+    assert_eq!(int(&mut vm(&fixed, &[]), "Run"), 42);
 }
 
 #[test]
@@ -192,7 +211,13 @@ fn conflicting_copies_are_refused() {
     let libs = vec![base(), external];
     let refused = static_link::link(&module(source, None, &libs), &libs, &names(&["demo/base"]));
     assert!(refused.unwrap_err().contains("cannot use the statically"));
-    let libs = vec![base(), middle];
+    // `middle` holds only the parts of `base` it needs, so the copies differ.
+    let libs = vec![base(), middle.clone()];
+    let refused = static_link::link(&module(source, None, &libs), &libs, &names(&["demo/base"]));
+    assert!(refused.unwrap_err().contains("differs from"));
+    // With the same copy, the program cannot have its own.
+    let inner = nxbf::contained_libraries(&middle.1).unwrap();
+    let libs = vec![inner[0].clone(), middle];
     let refused = static_link::link(&module(source, None, &libs), &libs, &names(&["demo/base"]));
     assert!(refused.unwrap_err().contains("also of demo/middle"));
     // The same library both inside and outside.
@@ -409,4 +434,39 @@ fn views_and_generic_types_work_the_same() {
         assert_eq!(int(&mut inside, name), 42);
         assert_eq!(int(&mut outside, name), 42);
     }
+}
+
+#[test]
+fn static_library_files_are_only_for_linking() {
+    let compiled = module(BASE, Some("demo/base"), &vec![]);
+    let archive = static_link::encode_archive(&compiled).unwrap();
+    assert_eq!(&archive[..4], static_link::ARCHIVE_MAGIC);
+    let (identity, bytes) = static_link::decode_archive(&archive).unwrap();
+    assert_eq!(identity, "demo/base");
+    assert_eq!(bytes, base().1);
+    // The VM loads neither a program nor a library from it.
+    assert!(Program::link(&archive, &[]).is_err());
+    let app = binary::nxbf::encode_module(&module(
+        "@use demo::base\nfn Main() {}\nexport fn Run() int {\n\treturn base::Twice(1);\n}\n",
+        None,
+        &vec![base()],
+    ))
+    .unwrap();
+    assert!(Program::link(&app, &[("demo/base".into(), archive.clone())]).is_err());
+    // Only libraries, only known versions, no libraries inside.
+    let program = module("fn Main() {}\n", None, &vec![]);
+    assert!(static_link::encode_archive(&program).is_err());
+    let mut newer = archive.clone();
+    newer[4] = 2;
+    assert!(static_link::decode_archive(&newer)
+        .unwrap_err()
+        .contains("version 2"));
+    assert!(static_link::decode_archive(&base().1).is_err());
+    let middle = library("demo/middle", MIDDLE, &vec![base()], &["demo/base"]);
+    let mut wrapped = static_link::ARCHIVE_MAGIC.to_vec();
+    wrapped.push(static_link::ARCHIVE_VERSION);
+    wrapped.extend(&middle.1);
+    assert!(static_link::decode_archive(&wrapped)
+        .unwrap_err()
+        .contains("must not contain"));
 }

@@ -582,13 +582,14 @@
         await instance(TRANSITIVE_APP, UI_CONTRACT, [["demo/widgets", WIDGETS]], "missing library: demo/models");
         // Libraries inside the program or inside another library need no file of their own.
         await instance(TRANSITIVE_APP, UI_CONTRACT, [["demo/widgets", WIDGETS_STATIC]]);
-        for (const [app, libraries] of [[EXPORT_STATIC, []], [EXPORT_APP, [["demo/widgets", WIDGETS_STATIC]]]]) {
-            const inside = await instance(app, UI_CONTRACT, libraries);
-            for (const name of ["CheckExports", "CheckTransitively", "CheckInterface", "CheckConstraint"])
-                assert(equal(inside.invoke(ids[name]), completed(int(42))), `contained library: ${name}`);
-            inside.op("nexa_ui_mount");
-            assert(equal(inside.op("nexa_ui_take"), tree), "contained library UI");
-        }
+        const inside = await instance(EXPORT_STATIC, UI_CONTRACT, []);
+        for (const name of ["CheckExports", "CheckTransitively", "CheckInterface", "CheckConstraint"])
+            assert(equal(inside.invoke(ids[name]), completed(int(42))), `contained library: ${name}`);
+        inside.op("nexa_ui_mount");
+        assert(equal(inside.op("nexa_ui_take"), tree), "contained library UI");
+        // Like a C linker, a dynamic library takes only the parts of a static library its
+        // own functions use, so a program cannot call the others through it.
+        await instance(EXPORT_APP, UI_CONTRACT, [["demo/widgets", WIDGETS_STATIC]], "missing library export: demo/models.ReadValue@1.0");
         // Locate named NXBF sections only for fixture mutations. Production decoding stays in Rust.
         function readUInt(raw, pos) {
             const kind = uintTags.indexOf(raw[pos++]);

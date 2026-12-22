@@ -45,7 +45,7 @@ cp target/wasm32-unknown-unknown/release/nexavm.wasm "$work/nexa.wasm"
     -nostdlib -Wl,--no-entry -Wl,--export-memory -o "$work/nsi-provider.wasm" tests/fixtures/nsi_wasm_provider.c
 "$cli" compile --library --module system_test --out "$work/nsi-lib.nxdynlb" tests/fixtures/wasm-nsi-lib.nxpp
 "$cli" compile --lib "$work/nsi-lib.nxdynlb" --out "$work/nsi-app.nxb" tests/fixtures/wasm-nsi-app.nxpp
-"$cli" compile --out "$work/nsi-assembly.nxb" tests/fixtures/wasm-nsi-assembly.nxa
+"$cli" compile --out "$work/nsi-assembly.nxb" tests/fixtures/wasm-nsi-assembly.nxasm
 "$cli" compile --out "$work/nsi-ui.nxb" tests/fixtures/wasm-nsi-ui.nxsh examples/ui.host.nxsh
 for name in nsi-app nsi-assembly; do
     "$cli" exports "$work/$name.nxb" > "$work/$name.exports"

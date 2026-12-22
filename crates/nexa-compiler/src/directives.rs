@@ -350,6 +350,8 @@ pub(super) fn prepare(
                 } else if enabled && !code.is_empty() {
                     if kind == "embed" {
                         output.push_str(&embed(code, directory, resources, embedded, expose)?);
+                    } else if kind == "dynlib" {
+                        output.push_str(&format!("#dynlibl {code}"));
                     } else if kind == "registry" {
                         // A component declaration spans lines up to its closing brace.
                         if !declaration.is_empty() {
@@ -458,7 +460,7 @@ pub(super) fn prepare(
                     no_arg(rest)?;
                     stack.pop().ok_or("unmatched #end")?;
                 }
-                "registry" | "opcode" | "embed" => {
+                "registry" | "dynlib" | "opcode" | "embed" => {
                     no_arg(rest)?;
                     if active(&stack) {
                         if name == "opcode" {
@@ -472,6 +474,7 @@ pub(super) fn prepare(
                     }
                     let kind = match name {
                         "registry" => "registry",
+                        "dynlib" => "dynlib",
                         "opcode" => "opcode",
                         _ => "embed",
                     };
@@ -554,7 +557,7 @@ pub(super) fn prepare(
                         )
                     }
                 },
-                "registryl" | "opcodel" => {
+                "registryl" | "dynlibl" | "opcodel" => {
                     if name == "opcodel" {
                         features::require_compiler_feature(disabled, "assembly")?;
                         *source_features |= features::SOURCE_ASSEMBLY;

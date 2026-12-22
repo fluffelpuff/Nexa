@@ -2,4 +2,4 @@
 #![deny(unsafe_code)]
 pub use nexa::*;
 pub mod compiler;
-pub mod export_config;
+mod export_config;

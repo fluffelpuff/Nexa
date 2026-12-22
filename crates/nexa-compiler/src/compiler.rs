@@ -574,8 +574,149 @@ struct ModuleEventDecl {
     handler: Option<String>,
     exported: bool,
 }
+/** A `#dynlib` declaration: the public function `name` of a library that `LoadLib`
+loads, in the given version or its default one, and the signature the program expects. **/
+#[derive(Clone, Debug)]
+struct DynFunction {
+    name: String,
+    version: Option<SymbolVersion>,
+    signature: Signature,
+}
+
+/** Reads `major.minor` without leading zeros. **/
+fn symbol_version(text: &str) -> Option<SymbolVersion> {
+    let part = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s.len() == 1 || !s.starts_with('0')))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let (major, minor) = text.split_once('.')?;
+    Some(SymbolVersion {
+        major: part(major)?,
+        minor: part(minor)?,
+    })
+}
+
+/** Turns the `[version ...]` and `[variants ...]` lines into public names and versions.
+ * A public name with one version is its default; with several, exactly one must say
+ * `default`. A declaration without `[version]` keeps its own name at version 1.0. **/
+fn export_contracts(ast: &Ast, library: bool) -> Result<crate::export_config::ContractConfig> {
+    use crate::export_config::ContractBinding;
+    let mut config = crate::export_config::ContractConfig::default();
+    if ast.export_attributes.is_empty() {
+        return Ok(config);
+    }
+    if !library {
+        let at = &ast.export_attributes[0].at;
+        return Err(at.locate("[version] and [variants] are only valid in libraries".into()));
+    }
+    let mut seen = BTreeSet::new();
+    let mut groups: BTreeMap<(bool, bool, String), Vec<(String, &At, bool, SymbolVersion)>> = BTreeMap::new();
+    for attribute in &ast.export_attributes {
+        if !seen.insert((attribute.kind == ExportKind::Function, attribute.target.clone())) {
+            return Err(attribute
+                .at
+                .locate(format!("{} has more than one group of [version] lines", attribute.target)));
+        }
+        let (name, version, default) = match &attribute.version {
+            Some((name, version, default)) => (
+                name.clone().unwrap_or_else(|| attribute.target.clone()),
+                *version,
+                *default,
+            ),
+            None => (attribute.target.clone(), SymbolVersion::INITIAL, true),
+        };
+        let function = attribute.kind == ExportKind::Function;
+        let component = attribute.kind == ExportKind::Component;
+        groups.entry((function, component, name)).or_default().push((
+            attribute.target.clone(),
+            &attribute.at,
+            default,
+            version,
+        ));
+        if let Some(variants) = &attribute.variants {
+            config
+                .interface_variants
+                .insert(attribute.target.clone(), variants.clone());
+        }
+    }
+    for ((function, component, name), members) in groups {
+        let first = members[0].1;
+        let plain = if function {
+            ast.functions
+                .iter()
+                .any(|f| f.exported && f.method.is_none() && f.name == name && !seen.contains(&(true, f.name.clone())))
+        } else if component {
+            ast.components
+                .iter()
+                .any(|c| c.exported && c.name == name && !seen.contains(&(false, c.name.clone())))
+        } else {
+            ast.public_types.contains(&name) && !seen.contains(&(false, name.clone()))
+        };
+        if plain {
+            return Err(first.locate(format!(
+                "{name} is exported without [version] and also with it; give each a [version] line"
+            )));
+        }
+        let mut versions = BTreeSet::new();
+        for member in &members {
+            if !versions.insert(member.3) {
+                return Err(member.1.locate(format!("{name}@{} is exported twice", member.3)));
+            }
+        }
+        let defaults = members.iter().filter(|m| m.2).count();
+        if members.len() > 1 && defaults != 1 {
+            return Err(first.locate(format!(
+                "{name} has several versions; exactly one [version] line needs default"
+            )));
+        }
+        for (target, _, default, version) in &members {
+            let binding = ContractBinding {
+                name: name.clone(),
+                version: *version,
+                default: *default || members.len() == 1,
+            };
+            let table = if function {
+                &mut config.functions
+            } else if component {
+                &mut config.components
+            } else {
+                &mut config.types
+            };
+            table.insert(target.clone(), binding);
+        }
+    }
+    Ok(config)
+}
+
+/** The hidden module state that holds the function `ResolveFromLib` found for `alias`. **/
+fn dynlib_state(alias: &str) -> String {
+    format!("_nexa_dynlib_{alias}")
+}
+
+/** What kind of declaration a `[version ...]` or `[variants ...]` line stands above. **/
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportKind {
+    Function,
+    Type,
+    Interface,
+    Component,
+}
+
+/** The `[version ...]` and `[variants ...]` lines above one exported declaration. **/
+struct ExportAttribute {
+    kind: ExportKind,
+    /** The name of the declaration in the source. **/
+    target: String,
+    at: At,
+    /** Public name (`None`: the source name), version and whether it is the default. **/
+    version: Option<(Option<String>, SymbolVersion, bool)>,
+    variants: Option<Vec<String>>,
+}
+
 #[derive(Default)]
 struct Ast {
+    export_attributes: Vec<ExportAttribute>,
     module_events: Vec<ModuleEventDecl>,
     struct_events: BTreeMap<String, Vec<nexa::execution::StructEvent>>,
     generic_struct_event_params: BTreeMap<String, Vec<(String, String)>>,
@@ -589,6 +730,8 @@ struct Ast {
     imports: BTreeMap<String, String>,
     nsi_functions: BTreeMap<String, NsiFunction>,
     nsi_events: BTreeMap<String, NsiEvent>,
+    /** Functions of libraries loaded while the program runs, by their `#dynlib` alias. **/
+    dynlib_functions: BTreeMap<String, DynFunction>,
     /** What `#registry` declares about the host; types are resolved later. **/
     host_functions: Vec<HostFunction>,
     host_events: Vec<contracts::HostEvent>,
@@ -1149,6 +1292,7 @@ impl Parser {
             path = format!("std/{path}");
         }
         if alias == "_"
+            || path.split('/').next() == Some("core")
             || !valid_import_path(&path)
             || a.imports.iter().any(|(n, p)| p == &path && n != &alias)
         {
@@ -1342,6 +1486,76 @@ impl Parser {
         Ok(())
     }
 
+    /** One `#dynlib` declaration: `Name@1.0 (types) -> type = ALIAS`. Without `@1.0`
+    the library's default version of the function is meant. **/
+    fn dynlib_entry(text: &str, a: &mut Ast, disabled: &[String]) -> Result<()> {
+        features::require_compiler_feature(disabled, "dynlibs")?;
+        let mut p = Parser {
+            t: lex(text)?,
+            p: 0,
+            instance_handlers: vec![],
+            instance_handler_prefix: 0,
+            disabled_features: disabled.to_vec(),
+            source: 0,
+            lines: vec![],
+        };
+        let name = p.name()?;
+        let version = if p.sym("@") {
+            let Tok::Str(version) = p.next() else {
+                return Err("expected a version such as @1.0 in #dynlib".into());
+            };
+            let (major, minor) = version
+                .split_once('.')
+                .ok_or("invalid version in #dynlib")?;
+            Some(SymbolVersion {
+                major: major.parse().map_err(|_| "invalid version in #dynlib")?,
+                minor: minor.parse().map_err(|_| "invalid version in #dynlib")?,
+            })
+        } else {
+            None
+        };
+        p.expect("(")?;
+        let mut args = Vec::new();
+        if !p.sym(")") {
+            loop {
+                args.push(p.ty_impl(false)?);
+                if p.sym(")") {
+                    break;
+                }
+                p.expect(",")?;
+            }
+        }
+        p.expect("-")?;
+        p.expect(">")?;
+        let result = if p.word("void") {
+            None
+        } else {
+            Some(p.ty_impl(false)?)
+        };
+        p.expect("=")?;
+        let alias = p.name()?;
+        p.sym(";");
+        if p.peek() != &Tok::End {
+            return Err("trailing #dynlib declaration".into());
+        }
+        if reserved(&alias)
+            || a.dynlib_functions.contains_key(&alias)
+            || a.nsi_functions.contains_key(&alias)
+            || a.nsi_events.contains_key(&alias)
+        {
+            return Err(format!("duplicate or reserved #dynlib alias {alias}"));
+        }
+        a.dynlib_functions.insert(
+            alias,
+            DynFunction {
+                name,
+                version,
+                signature: Signature { args, result },
+            },
+        );
+        Ok(())
+    }
+
     fn registry_entry(text: &str, a: &mut Ast, disabled: &[String]) -> Result<()> {
         let mut p = Parser {
             t: lex(&format!("{{ {text} }}"))?,
@@ -1427,10 +1641,18 @@ impl Parser {
         while self.peek() != &Tok::End {
             if let Tok::Directive(text) = self.peek().clone() {
                 self.next();
+                if let Some(entry) = text.strip_prefix("dynlibl ") {
+                    Self::dynlib_entry(entry, a, &self.disabled_features)?;
+                    continue;
+                }
                 let entry = text
                     .strip_prefix("registryl ")
-                    .ok_or("only registry declarations are valid at module scope")?;
+                    .ok_or("only registry and dynlib declarations are valid at module scope")?;
                 Self::registry_entry(entry, a, &self.disabled_features)?;
+                continue;
+            }
+            if matches!(self.peek(), Tok::Sym("[")) {
+                self.export_attributes(a)?;
                 continue;
             }
             if self.sym("@") {
@@ -1756,6 +1978,102 @@ impl Parser {
     /// parameters, result and body. Inserts a receiver as the first parameter. Advances the
     /// cursor; rejects invalid declarations, independent method type parameters and duplicate
     /// or excessive generic parameters.
+    /** Reads the `[version ...]` and `[variants ...]` lines above an exported declaration.
+     * Each stands on its own line, directly above the next line or the declaration. **/
+    fn export_attributes(&mut self, a: &mut Ast) -> Result<()> {
+        let at = self.here();
+        let mut version = None;
+        let mut variants = None;
+        while matches!(self.peek(), Tok::Sym("[")) {
+            let line = self.here().line;
+            self.next();
+            if self.word("version") {
+                if version.is_some() {
+                    return Err("only one [version] line per declaration".into());
+                }
+                let (name, text) = match self.next() {
+                    Tok::Float(text) => (None, text),
+                    Tok::Word(name) => {
+                        self.expect("@")?;
+                        let Tok::Str(text) = self.next() else {
+                            return Err("expected [version Name@major.minor]".into());
+                        };
+                        if !valid_name(&name) || name.starts_with("_nexa_") {
+                            return Err(format!("invalid public name in [version]: {name}"));
+                        }
+                        (Some(name), text)
+                    }
+                    _ => return Err("expected [version major.minor] or [version Name@major.minor]".into()),
+                };
+                let parsed = symbol_version(&text)
+                    .ok_or_else(|| format!("invalid version in [version]: {text}"))?;
+                let default = self.word("default");
+                version = Some((name, parsed, default));
+            } else if self.word("variants") {
+                if variants.is_some() {
+                    return Err("only one [variants] line per declaration".into());
+                }
+                let mut names = vec![];
+                while let Tok::Word(_) = self.peek() {
+                    let name = self.name()?;
+                    if names.contains(&name) {
+                        return Err(format!("{name} appears twice in [variants]"));
+                    }
+                    names.push(name);
+                }
+                variants = Some(names);
+            } else {
+                return Err(format!("expected [version ...] or [variants ...], got {}", self.peek()));
+            }
+            self.expect("]")?;
+            if self.peek() != &Tok::End
+                && self.here().line != line + 1
+                && self.lines.get(self.p).is_some()
+            {
+                return Err("a [version] or [variants] line stands directly above its declaration".into());
+            }
+        }
+        let mut p = self.p;
+        let word = |p: usize| match self.t.get(p) {
+            Some(Tok::Word(w)) => Some(w.as_str()),
+            _ => None,
+        };
+        if word(p) != Some("export") {
+            return Err("[version] and [variants] belong above an exported declaration".into());
+        }
+        p += 1;
+        if matches!(word(p), Some("async" | "virtual")) {
+            p += 1;
+        }
+        let kind = match word(p) {
+            Some("fn") => ExportKind::Function,
+            Some("struct" | "enum") => ExportKind::Type,
+            Some("interface") => ExportKind::Interface,
+            Some("component") => ExportKind::Component,
+            _ => {
+                return Err(
+                    "[version] and [variants] are for exported fn, struct, enum, interface and component declarations".into(),
+                )
+            }
+        };
+        let target = word(p + 1)
+            .ok_or("expected the name of the declaration")?
+            .to_owned();
+        if matches!(self.t.get(p + 2), Some(Tok::Sym("::"))) {
+            return Err("[version] is not available for methods".into());
+        }
+        if variants.is_some() && kind != ExportKind::Interface {
+            return Err("[variants] belongs above an exported interface".into());
+        }
+        a.export_attributes.push(ExportAttribute {
+            kind,
+            target,
+            at,
+            version,
+            variants,
+        });
+        Ok(())
+    }
     fn function(&mut self, exported: bool, asynchronous: bool) -> Result<Decl> {
         let at = self.here();
         if asynchronous {
@@ -3446,6 +3764,7 @@ struct Env<'a> {
     registry: &'a contracts::Registry,
     nsi_functions: &'a BTreeMap<String, NsiFunction>,
     nsi_events: &'a BTreeMap<String, NsiEvent>,
+    dynlib_functions: &'a BTreeMap<String, DynFunction>,
     hosts: &'a mut Vec<HostFunction>,
     computed: &'a BTreeMap<String, Expr>,
     types: &'a BTreeMap<String, Type>,
@@ -4065,6 +4384,91 @@ impl Generator<'_, '_> {
         Ok(())
     }
     /// Registers the concrete native signature in the regular import table.
+    /** `LoadLib(path)`, `ResolveFromLib(library, ALIAS)` and calls of a `#dynlib` alias.
+    Returns `None` if `name` is none of them, else the call's result type. **/
+    fn dynlib_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        awaited: bool,
+        deferred: bool,
+    ) -> Result<Option<Option<Type>>> {
+        use Op::*;
+        let function = self.env.dynlib_functions.get(name).cloned();
+        if name != "LoadLib" && name != "ResolveFromLib" && function.is_none() {
+            return Ok(None);
+        }
+        if self.pure || awaited || deferred {
+            return Err(format!("{name} is called directly, not in a view, with await or defer"));
+        }
+        features::require_compiler_feature(self.env.disabled_features, "dynlibs")?;
+        if let Some(function) = function {
+            let (slot, _) = self
+                .env
+                .states
+                .get(&dynlib_state(name))
+                .cloned()
+                .ok_or("missing #dynlib state")?;
+            if args.len() != function.signature.args.len() {
+                return Err(format!("argument count for {name}"));
+            }
+            self.emit(LoadState(slot))?;
+            self.emit(Unwrap)?;
+            // The arguments were left out of the replay: they follow the function.
+            let pending = self.replay.take();
+            let mut compiled = Ok(());
+            for (e, t) in args.iter().zip(&function.signature.args) {
+                compiled = self.expr(e).and_then(|ty| require(ty, t.clone()));
+                if compiled.is_err() {
+                    break;
+                }
+            }
+            self.replay = pending;
+            compiled?;
+            self.emit(CallIndirect)?;
+            return Ok(Some(function.signature.result.clone()));
+        }
+        let (id, sig) = stdlib::named("core/dynlib", name).ok_or("missing core/dynlib")?;
+        if name == "LoadLib" {
+            let [path] = args else {
+                return Err("LoadLib takes one path".into());
+            };
+            require(self.expr(path)?, Type::String)?;
+        } else {
+            let [library, Expr::Name(alias)] = args else {
+                return Err("ResolveFromLib takes a library and a #dynlib alias".into());
+            };
+            let function = self
+                .env
+                .dynlib_functions
+                .get(alias)
+                .cloned()
+                .ok_or_else(|| format!("{alias} is no #dynlib alias"))?;
+            let (slot, _) = self
+                .env
+                .states
+                .get(&dynlib_state(alias))
+                .cloned()
+                .ok_or("missing #dynlib state")?;
+            require(self.expr(library)?, Type::String)?;
+            let (major, minor) = match function.version {
+                None => (-1, -1),
+                Some(v) => (
+                    i64::try_from(v.major).map_err(|_| "version out of range")?,
+                    i64::try_from(v.minor).map_err(|_| "version out of range")?,
+                ),
+            };
+            self.emit(Const(Value::text(&function.name)?))?;
+            self.emit(Const(Value::Int(major)))?;
+            self.emit(Const(Value::Int(minor)))?;
+            self.emit(Const(Value::Int(
+                i64::try_from(slot).map_err(|_| "too many states")?,
+            )))?;
+        }
+        self.standard_import("core/dynlib", name, id, &sig, None)?;
+        Ok(Some(sig.result))
+    }
+
     fn standard_import(
         &mut self,
         path: &str,
@@ -4213,7 +4617,11 @@ impl Generator<'_, '_> {
                     Expr::Call(alias, name, args) => {
                         // `alias::name()` always refers to an import, even when a value
                         // has the same name; methods on values are written `value.name()`.
-                        let skip = if alias.is_none() && static_system_call(name) {
+                        // A #dynlib function compiles its arguments after the function.
+                        let skip = if alias.is_none()
+                            && (static_system_call(name)
+                                || self.env.dynlib_functions.contains_key(name))
+                        {
                             args.len()
                         } else {
                             usize::from(
@@ -4229,7 +4637,11 @@ impl Generator<'_, '_> {
                             work.push(Work::Finish(e, 0));
                             continue;
                         }
-                        let n = args.len() - skip;
+                        // The alias given to ResolveFromLib is no value.
+                        let tail = usize::from(
+                            alias.is_none() && name == "ResolveFromLib" && args.len() == 2,
+                        );
+                        let n = args.len().saturating_sub(skip + tail);
                         let constructor = if (alias.is_none() && static_system_call(name))
                             || matches!(
                                 name.as_str(),
@@ -4256,7 +4668,13 @@ impl Generator<'_, '_> {
                             .filter(|t| interface_variants(t).is_none())
                             .map(|t| aggregate_expected(t, args.len()));
                         work.push(Work::Finish(e, n));
-                        for (i, arg) in args.iter().enumerate().skip(skip).rev() {
+                        for (i, arg) in args
+                            .iter()
+                            .enumerate()
+                            .take(args.len() - tail)
+                            .skip(skip)
+                            .rev()
+                        {
                             if let Some(t) =
                                 expected.as_ref().and_then(|ts| ts.get(i)).and_then(|t| *t)
                             {
@@ -4710,6 +5128,11 @@ impl Generator<'_, '_> {
         if let Some(a) = alias {
             if !self.env.allowed.contains_key(a) {
                 return Err(format!("unknown module {a}"));
+            }
+        }
+        if alias.is_none() {
+            if let Some(result) = self.dynlib_call(name, args, awaited, deferred)? {
+                return Ok(result);
             }
         }
         if alias.is_none() && static_system_call(name) {
@@ -7610,6 +8033,8 @@ fn reserved(n: &str) -> bool {
         || numeric_type(n).is_some()
         || builtin(n).is_some()
         || [
+            "LoadLib",
+            "ResolveFromLib",
             "some",
             "none",
             "if",
@@ -7709,38 +8134,6 @@ pub fn compile_versioned_for_language(
         registry,
         language,
         version,
-        None,
-        &[],
-        &[],
-        &[],
-    )
-}
-
-/// Compiles a library with explicit callable, type and component export bindings.
-/// Contract bindings are applied before type checking and component ID generation.
-#[allow(clippy::too_many_arguments)]
-pub fn compile_configured_for_language(
-    sources: &[&str],
-    library: bool,
-    identity: Option<&str>,
-    libraries: &[(String, Vec<u8>)],
-    registry: &contracts::Registry,
-    language: Language,
-    version: Option<LibraryVersion>,
-    config: &str,
-) -> Result<Module> {
-    if !library {
-        return Err("export configuration requires library output".into());
-    }
-    compile_with_feature_profile(
-        sources,
-        library,
-        identity,
-        libraries,
-        registry,
-        language,
-        version,
-        Some(config),
         &[],
         &[],
         &[],
@@ -7758,7 +8151,6 @@ pub fn compile_with_source_options(
     registry: &contracts::Registry,
     language: Language,
     version: Option<LibraryVersion>,
-    config: Option<&str>,
     definitions: &[String],
     directories: &[std::path::PathBuf],
 ) -> Result<Module> {
@@ -7770,7 +8162,6 @@ pub fn compile_with_source_options(
         registry,
         language,
         version,
-        config,
         definitions,
         directories,
         &[],
@@ -7787,7 +8178,6 @@ pub fn compile_with_feature_profile(
     registry: &contracts::Registry,
     language: Language,
     version: Option<LibraryVersion>,
-    config: Option<&str>,
     definitions: &[String],
     directories: &[std::path::PathBuf],
     disabled: &[String],
@@ -7800,11 +8190,11 @@ pub fn compile_with_feature_profile(
         registry,
         language,
         version,
-        config,
         definitions,
         directories,
         disabled,
         false,
+        &BTreeMap::new(),
     )
 }
 
@@ -7819,7 +8209,6 @@ pub fn compile_for_wasm(
     registry: &contracts::Registry,
     language: Language,
     version: Option<LibraryVersion>,
-    config: Option<&str>,
     definitions: &[String],
     directories: &[std::path::PathBuf],
     disabled: &[String],
@@ -7832,11 +8221,43 @@ pub fn compile_for_wasm(
         registry,
         language,
         version,
-        config,
         definitions,
         directories,
         disabled,
         true,
+        &BTreeMap::new(),
+    )
+}
+
+/** Compiles a project of `nexac build`. `aliases` maps the `alias` of a dependency in
+ * `nexa.toml` to its module path; `@use ALIAS` then names that library. **/
+#[allow(clippy::too_many_arguments)]
+pub fn compile_project(
+    sources: &[&str],
+    library: bool,
+    identity: Option<&str>,
+    libraries: &[(String, Vec<u8>)],
+    language: Language,
+    version: Option<LibraryVersion>,
+    definitions: &[String],
+    directories: &[std::path::PathBuf],
+    disabled: &[String],
+    wasm_target: bool,
+    aliases: &BTreeMap<String, String>,
+) -> Result<Module> {
+    compile_with_target_profile(
+        sources,
+        library,
+        identity,
+        libraries,
+        &contracts::Registry::default(),
+        language,
+        version,
+        definitions,
+        directories,
+        disabled,
+        wasm_target,
+        aliases,
     )
 }
 
@@ -7849,24 +8270,15 @@ fn compile_with_target_profile(
     registry: &contracts::Registry,
     language: Language,
     version: Option<LibraryVersion>,
-    config: Option<&str>,
     definitions: &[String],
     directories: &[std::path::PathBuf],
     disabled: &[String],
     wasm_target: bool,
+    aliases: &BTreeMap<String, String>,
 ) -> Result<Module> {
     let disabled = features::compiler_profile(disabled)?;
     let mut output = (Vec::new(), registry.clone());
     let collect = !wasm_target && !cfg!(target_arch = "wasm32");
-    let (contracts, functions) = if let Some(config) = config {
-        if !library {
-            return Err("export configuration requires library output".into());
-        }
-        let (contracts, functions) = crate::export_config::ContractConfig::parse(config)?;
-        (contracts, Some(functions))
-    } else {
-        (crate::export_config::ContractConfig::default(), None)
-    };
     let mut module = compile_with_contract_config(
         sources,
         library,
@@ -7875,19 +8287,16 @@ fn compile_with_target_profile(
         registry,
         language,
         version,
-        &contracts,
         definitions,
         directories,
         &disabled,
         if collect { Some(&mut output) } else { None },
         wasm_target,
         nexa::foreign_build_features!(),
+        aliases,
     )?;
     if collect && !output.0.is_empty() {
         attach_foreign_bindings(&mut module, output.0)?;
-    }
-    if let Some(functions) = functions {
-        crate::export_config::apply(&mut module, &functions)?;
     }
     Ok(module)
 }
@@ -7951,13 +8360,13 @@ fn compile_foreign_bindings(
         registry,
         language,
         None,
-        &crate::export_config::ContractConfig::default(),
         definitions,
         directories,
         disabled,
         Some(&mut output),
         false,
         build,
+        &BTreeMap::new(),
     )?;
     Ok(foreign::ForeignCompilation {
         module,
@@ -7985,7 +8394,6 @@ pub fn compile_application_binary(
         registry,
         language,
         None,
-        None,
         definitions,
         directories,
         disabled,
@@ -8009,13 +8417,13 @@ fn compile_with_contract_config(
     registry: &contracts::Registry,
     language: Language,
     version: Option<LibraryVersion>,
-    config: &crate::export_config::ContractConfig,
     definitions: &[String],
     directories: &[std::path::PathBuf],
     disabled: &[String],
     foreign_output: Option<&mut (Vec<foreign::ForeignBinding>, contracts::Registry)>,
     wasm_target: bool,
     build: nexa::foreign::BuildFeatures,
+    aliases: &BTreeMap<String, String>,
 ) -> Result<Module> {
     let profile = compiler_profile(disabled)?;
     let disabled = profile.as_slice();
@@ -8081,6 +8489,18 @@ fn compile_with_contract_config(
             .parse(&mut ast)
             .map_err(|error| parser.last_read().locate(error))?;
     }
+    // `@use u` names the library that a dependency with `alias = "u"` provides.
+    if !aliases.is_empty() {
+        for path in ast.imports.values_mut() {
+            if let Some(target) = aliases.get(path.as_str()) {
+                *path = target.clone();
+            }
+        }
+        let mut paths = BTreeSet::new();
+        if ast.imports.values().any(|path| !paths.insert(path)) {
+            return Err("a library is used under two names".into());
+        }
+    }
     for component in &ast.components {
         source_features |= component.source_view_feature;
     }
@@ -8100,6 +8520,8 @@ fn compile_with_contract_config(
         ast.imports.insert(block.name.clone(), path);
     }
 
+    let contracts = export_contracts(&ast, library)?;
+    let config = &contracts;
     for name in config.types.keys() {
         if !ast.public_types.contains(name)
             || !(ast.types.contains_key(name) || ast.interfaces.contains_key(name))
@@ -8112,7 +8534,7 @@ fn compile_with_contract_config(
     for name in config.interface_variants.keys() {
         if !config.types.contains_key(name) || !ast.interfaces.contains_key(name) {
             return Err(format!(
-                "interface-variants requires a configured exported interface: {name}"
+                "[variants] belongs above an exported interface: {name}"
             ));
         }
     }
@@ -8463,7 +8885,22 @@ fn compile_with_contract_config(
         }
         source_contracts.register_nsi_event(contract.clone())?;
     }
-    for alias in ast.nsi_functions.keys().chain(ast.nsi_events.keys()) {
+    for function in ast.dynlib_functions.values_mut() {
+        for ty in function
+            .signature
+            .args
+            .iter_mut()
+            .chain(function.signature.result.iter_mut())
+        {
+            *ty = resolve_type(ty, &types, &mut vec![])?;
+        }
+    }
+    for alias in ast
+        .nsi_functions
+        .keys()
+        .chain(ast.nsi_events.keys())
+        .chain(ast.dynlib_functions.keys())
+    {
         if types.contains_key(alias)
             || ast.imports.contains_key(alias)
             || ast.constants.iter().any(|(n, _, _)| n == alias)
@@ -8474,7 +8911,7 @@ fn compile_with_contract_config(
                 .iter()
                 .any(|c| &c.name == alias || c.functions.iter().any(|f| &f.name == alias))
         {
-            return Err(format!("conflicting NSI source alias {alias}"));
+            return Err(format!("conflicting source alias {alias}"));
         }
     }
     let mut type_exports = vec![];
@@ -8559,6 +8996,15 @@ fn compile_with_contract_config(
         let i = insert_state(&mut states, s.name.clone(), v)?;
         states[limits::position(i)].storage = s.storage;
         global_states.insert(s.name.clone(), (i, t));
+    }
+    for (alias, function) in &ast.dynlib_functions {
+        let ty = Type::Optional(Arc::new(Type::Reference(ReferenceType::Callable {
+            asynchronous: false,
+            signature: Arc::new(function.signature.clone()),
+        })));
+        let name = dynlib_state(alias);
+        let i = insert_state(&mut states, name.clone(), Value::Optional(ty.clone(), None))?;
+        global_states.insert(name, (i, ty));
     }
     for f in &ast.functions {
         if reserved(&f.name) || !names.insert(f.name.clone()) {
@@ -8866,6 +9312,7 @@ fn compile_with_contract_config(
             registry,
             nsi_functions: &ast.nsi_functions,
             nsi_events: &ast.nsi_events,
+            dynlib_functions: &ast.dynlib_functions,
             hosts: &mut hosts,
             computed: &empty,
             types: &types,
@@ -8976,6 +9423,7 @@ fn compile_with_contract_config(
                 registry,
                 nsi_functions: &ast.nsi_functions,
                 nsi_events: &ast.nsi_events,
+                dynlib_functions: &ast.dynlib_functions,
                 hosts: &mut hosts,
                 computed: &c.computed,
                 types: &types,
@@ -9121,7 +9569,7 @@ fn compile_with_contract_config(
     } else {
         vec![]
     };
-    let m = Module {
+    let mut m = Module {
         language,
         library,
         identity: identity.map(str::to_owned),
@@ -9147,6 +9595,7 @@ fn compile_with_contract_config(
         functions: output,
         ui: view,
     };
+    crate::export_config::apply(&mut m, &config.functions)?;
     // Validate generated bytecode, dependency order and host UI contracts before returning the module.
     verifier::verify(&m)?;
     if wasm_target || cfg!(target_arch = "wasm32") {
@@ -10016,6 +10465,7 @@ struct Specializer<'a> {
     registry: &'a contracts::Registry,
     nsi_functions: &'a BTreeMap<String, NsiFunction>,
     nsi_events: &'a BTreeMap<String, NsiEvent>,
+    dynlib_functions: &'a BTreeMap<String, DynFunction>,
     aliases: &'a BTreeMap<String, String>,
     constants: &'a BTreeMap<String, Value>,
     functions: BTreeMap<String, (Id, Signature)>,
@@ -10201,6 +10651,7 @@ impl Specializer<'_> {
             registry: self.registry,
             nsi_functions: self.nsi_functions,
             nsi_events: self.nsi_events,
+            dynlib_functions: self.dynlib_functions,
             hosts: &mut hosts,
             computed: &self.computed,
             types: self.types,
@@ -11071,6 +11522,7 @@ fn specialize(
         registry,
         nsi_functions: &ast.nsi_functions,
         nsi_events: &ast.nsi_events,
+        dynlib_functions: &ast.dynlib_functions,
         aliases: &ast.imports,
         constants,
         functions,

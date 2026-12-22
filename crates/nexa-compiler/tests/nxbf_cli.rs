@@ -93,7 +93,7 @@ fn nxpp_output_and_compiler_inspection_use_nxbf() {
 #[cfg(not(feature = "without-assembly"))]
 fn assembly_output_uses_nxbf() {
     let scratch = Scratch::new();
-    let source = scratch.file("Main.nxa", "fn Main() -> void { Return; }\n");
+    let source = scratch.file("Main.nxasm", "fn Main() -> void { Return; }\n");
     let bytes = compile(&source, &scratch.0.join("Main.nxb"), &[]);
     let module = nxbf::decode_verified(&bytes).unwrap();
     assert_eq!(
@@ -295,7 +295,7 @@ fn assembler_imports_nxbf_dynlib() {
     let leaf = scratch.file("Math.nxpp", "export fn Answer() int {\n\treturn 42;\n}\n");
     let lib_path = scratch.0.join("Math.nxdynlb");
     let lib = compile(&leaf, &lib_path, &["--library", "--module", "demo/math"]);
-    let main = scratch.file("Main.nxa", "import math \"demo/math\"; fn Main() -> void { CallImport \"demo/math\", Answer; Pop; Return; }\n");
+    let main = scratch.file("Main.nxasm", "import math \"demo/math\"; fn Main() -> void { CallImport \"demo/math\", Answer; Pop; Return; }\n");
     let bytes = compile(
         &main,
         &scratch.0.join("Main.nxb"),
@@ -393,27 +393,26 @@ fn static_libraries_are_checked_like_external_ones() {
         "Math.nxpp",
         "export fn Answer() int {\n\treturn 42;\n}\nexport fn Other() int {\n\treturn 1;\n}\n",
     );
-    let library = scratch.0.join("math.nxdynlb");
-    compile(&math, &library, &["--library", "--module", "demo/math"]);
-    let library = library.to_str().unwrap();
+    let archive = scratch.0.join("math.nxa");
+    let bytes = compile(&math, &archive, &["--static-library", "--module", "demo/math"]);
+    assert_eq!(&bytes[..4], b"NXAR");
+    let dynamic = scratch.0.join("math.nxdynlb");
+    compile(&math, &dynamic, &["--library", "--module", "demo/math"]);
+    let archive = archive.to_str().unwrap();
+    let dynamic = dynamic.to_str().unwrap();
     let main = scratch.file(
         "Main.nxpp",
         "@use demo::math\nfn Main() {\n\tint n = math::Answer();\n}\n",
     );
-    let app = compile(
-        &main,
-        &scratch.0.join("app.nxb"),
-        &["--static-lib", library],
-    );
+    let app = compile(&main, &scratch.0.join("app.nxb"), &["--static-lib", archive]);
     let (_, contained) = nxbf::decode_with_libraries(&app).unwrap();
     assert_eq!(contained[0].0, "demo/math");
     assert_eq!(contained[0].1.functions.len(), 1);
-    let refuse = |options: &[&str], expected: &str| {
-        let output = command()
-            .arg("compile")
+    let refuse = |command: &str, options: &[&str], out: &str, expected: &str| {
+        let output = command_with(command)
             .args(options)
             .arg("--out")
-            .arg(scratch.0.join("refused.nxb"))
+            .arg(scratch.0.join(out))
             .arg(&main)
             .output()
             .unwrap();
@@ -421,13 +420,42 @@ fn static_libraries_are_checked_like_external_ones() {
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(text.contains(expected), "{text}");
     };
-    refuse(&["--static-lib", library, "--lib", library], "duplicate");
+    refuse("compile", &["--static-lib", archive, "--lib", dynamic], "a.nxb", "duplicate");
+    refuse("compile", &["--static-lib", dynamic], "b.nxb", ".nxa");
+    refuse("compile", &["--lib", archive], "c.nxb", ".nxdynlb");
+    refuse("compile", &["--lib", dynamic, "--disable-feature", "dynlibs"], "d.nxb", "dynlibs");
     refuse(
-        &["--static-lib", scratch.0.join("app.nxb").to_str().unwrap()],
-        "nxdynlb",
+        "compile",
+        &["--static-library", "--library", "--module", "demo/x"],
+        "e.nxa",
+        "cannot be combined",
     );
-    refuse(
-        &["--lib", library, "--disable-feature", "dynlibs"],
-        "dynlibs",
+    refuse("compile", &["--static-library"], "f.nxa", "--module");
+    // A static library is no source.
+    let output = command()
+        .args(["compile", "--out"])
+        .arg(scratch.0.join("g.nxb"))
+        .arg(archive)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--static-lib"));
+    // A static library that uses another holds only itself, like an `.a` file in C.
+    let user = scratch.file(
+        "User.nxpp",
+        "@use demo::math\nexport fn Twice() int {\n\treturn math::Answer() * 2;\n}\n",
     );
+    let user_archive = scratch.0.join("user.nxa");
+    compile(
+        &user,
+        &user_archive,
+        &["--static-library", "--module", "demo/user", "--static-lib", archive],
+    );
+    let (_, inner) = nexa::static_link::decode_archive(&fs::read(&user_archive).unwrap()).unwrap();
+    assert!(nxbf::contained_libraries(&inner).unwrap().is_empty());
+}
+
+fn command_with(name: &str) -> Command {
+    let mut command = command();
+    command.arg(name);
+    command
 }

@@ -1,12 +1,12 @@
 # NexaAssembly
 
-`.nxa` files describe bytecode directly. They are compiled like other sources, pass
+`.nxasm` files describe bytecode directly. They are compiled like other sources, pass
 the same verifier, and cannot be mixed with `.nxpp` or `.nxsh` files in one module.
 
 **Comments start with `//`.** The `/** ... **/` comments of NX# and NX++ are not
 recognised here.
 
-```nxa
+```nxasm
 // An application needs fn Main() -> void.
 struct Point {
 	x int;
@@ -111,5 +111,5 @@ where imports must already be declared by the surrounding source.
 A program is compiled like any other:
 
 ```bash
-nexac compile --out app.nxb Main.nxa
+nexac compile --out app.nxb Main.nxasm
 ```

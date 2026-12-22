@@ -71,6 +71,10 @@ nxvm run --fs-mode restricted --share-dir ./data:/data:ro app.nxb
 A VM created through the Rust API or WebAssembly starts in `restricted` and sees
 only what is shared. A running VM's mode can only be tightened.
 
+A program that [loads a library while running](LANGUAGE.md#libraries-loaded-while-running)
+reads the library files through the same file system. A host that provides files
+itself gets one `ReadFile` request per file, as for any other read.
+
 ## Network
 
 Network access starts in `restricted`: each destination must be allowed.
@@ -162,7 +166,8 @@ are capability names such as `fs`, `fs.full`, `network`, `network.full`, `fetch`
 `websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `nsi`, `ndi`, `dynlibs`,
 `assembly`, `resources`, `async`, `await`, `events`, `generics`, `interfaces` and
 `methods`. `dynlibs` concerns libraries that come from outside the program file; those
-[inside it](COMPILING.md#libraries-inside-the-output) keep working. A program can also give up features itself with `restrictFeature`, see
+[inside it](COMPILING.md#static-libraries-nxa) keep working. With `dynlibs`
+switched off, `LoadLib` loads nothing. A program can also give up features itself with `restrictFeature`, see
 [LANGUAGE.md](LANGUAGE.md#system-functions).
 
 ## Source information in modules

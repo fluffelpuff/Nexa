@@ -258,6 +258,16 @@
     ],
     "description": "Single NSI contract"
   },
+  "Runtime library functions": {
+    "prefix": "#dynlib",
+    "body": [
+      "#dynlib",
+      "\t${1:Add}@${2:1.0} (${3:int, int}) -> ${4:int} = ${5:ADD}",
+      "#end",
+      "$0"
+    ],
+    "description": "Functions of a library that LoadLib loads while the program runs"
+  },
   "Module event declaration": {
     "prefix": "event",
     "body": [
@@ -317,5 +327,15 @@
       "}"
     ],
     "description": "Handler for an exported event in an imported Nexa library"
+  },
+  "Export version": {
+    "prefix": "[version",
+    "body": [
+      "[version ${1:Add}@${2:2.0}${3: default}]",
+      "export fn ${4:AddV2}($5) ${6:int} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Publish an exported declaration of a library under a name and version"
   }
 }

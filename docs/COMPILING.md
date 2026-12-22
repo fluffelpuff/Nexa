@@ -171,7 +171,7 @@ again.
 |---|---|---|
 | `.nxpp` | NX++, no user interface | yes |
 | `.nxsh` | NX#, components and views | yes |
-| `.nxa` | NexaAssembly | no |
+| `.nxasm` | NexaAssembly | no |
 
 All files of one module are given on one command line. They share one set of names,
 so they need no imports among each other. Files of different languages cannot be
@@ -185,13 +185,13 @@ nexac compile --out app.nxb Main.nxpp Model.nxpp Helpers.nxpp
 
 | Option | Meaning |
 |---|---|
-| `--out FILE` | Required. Ends in `.nxb` for an application, `.nxdynlb` for a library. A standalone executable may have any name. |
+| `--out FILE` | Required. Ends in `.nxb` for an application, `.nxdynlb` for a library, `.nxa` for a static library. A standalone executable may have any name. |
 | `--library` | Build a library instead of an application. |
-| `--module PATH` | Identity of the library, for example `demo/math`. Required with `--library`. |
+| `--static-library` | Build a [static library](#static-libraries-nxa) (`.nxa`). |
+| `--module PATH` | Identity of the library, for example `demo/math`. Required with `--library` and `--static-library`. |
 | `--library-version X.Y.Z` | Version of the library. Default `1.0.0`. |
-| `--export-config FILE` | Public names and symbol versions of a library. |
 | `--lib FILE.nxdynlb` | Use a library that stays a file of its own. Repeatable. |
-| `--static-lib FILE.nxdynlb` | Put a library [into the output](#libraries-inside-the-output). Works for programs and libraries. Repeatable. |
+| `--static-lib FILE.nxa` | Put the needed parts of a static library [into the output](#static-libraries-nxa). Works for programs and libraries. Repeatable. |
 | `-D NAME=VALUE` | Compile-time definition. `-D NAME` means `true`. |
 | `--disable-feature NAME` | Reject programs that use a feature. Repeatable. |
 | `--fs-mode restricted\|disabled` | Records that the program must run without full (or without any) filesystem access. |
@@ -282,36 +282,50 @@ Rules:
   the program was built with.
 - If a library uses other libraries, pass them with `--lib` or `--static-lib` as
   well, unless it contains them.
+- A program can also load a library only while it runs, with `LoadLib`; it needs no
+  `--lib` for it. See [LANGUAGE.md](LANGUAGE.md#libraries-loaded-while-running).
 
-### Libraries inside the output
+### Static libraries (`.nxa`)
 
-`--static-lib` puts a library into the file you build. That file then needs no
-`.nxdynlb` beside it, in `nxvm` as well as in a browser, Angular, C or Go:
+A static library works like an `.a` file in C. It is only for building: the VM
+neither runs nor loads it, and `--lib` does not take it. `--static-lib` puts the
+parts of it that are needed into the file you build, which then needs no library
+file beside it, in `nxvm` as well as in a browser, Angular, C or Go:
 
 ```bash
-nexac compile --static-lib libs/demo/math.nxdynlb --out app.nxb Main.nxpp
+nexac compile --static-library --module demo/math --out math.nxa Math.nxpp
+nexac compile --static-lib math.nxa --out app.nxb Main.nxpp
 ```
 
-A library can contain others in the same way:
+A dynamic library can contain static ones in the same way:
 
 ```bash
-nexac compile --library --module demo/tools --static-lib libs/demo/math.nxdynlb --out libs/demo/tools.nxdynlb Tools.nxpp
+nexac compile --library --module demo/tools --static-lib math.nxa --out libs/demo/tools.nxdynlb Tools.nxpp
 ```
 
 | | `--lib` | `--static-lib` |
 |---|---|---|
-| `.nxdynlb` file needed at run time | yes | no |
+| File | `.nxdynlb` | `.nxa` |
+| Library file needed at run time | yes | no |
 | A new version of the library takes effect | with the new file | after compiling again |
 | Feature `dynlibs` switched off | using the library fails | works, if it is inside the program |
 
-- A program gets only the functions it can reach. That includes callbacks, event
-  handlers, timers, interface methods and functions it asks for with
-  `vm_feature_available`. A library that nothing needs is left out.
-- A library gets the others complete, because programs that use it may need all of
-  their functions.
+- Only what is needed goes in. For a program, that is what it can reach: callbacks,
+  event handlers, timers, interface methods and functions it asks for with
+  `vm_feature_available` count as well. For a dynamic library, it is what its own
+  functions can reach. A static library that nothing needs is left out.
+- An `.nxa` holds only its own library, like an `.a` file in C. If it uses other
+  libraries, they are only known to the compiler; give them with `--static-lib` or
+  `--lib` again where it is linked. `--static-library` cannot be combined with
+  `--library`, `--standalone` or `--target`.
 - Every library keeps its name, version and state. A program has each library once,
-  no matter how many others contain it. Two copies must be identical; otherwise
-  linking fails with `library NAME in A differs from the NAME of another library`.
+  no matter how many others contain it. Two copies must be identical. If two dynamic
+  libraries contain different parts of the same static library, linking fails with
+  `library NAME in A differs from the NAME of another library`. Give that library to
+  them with `--lib` instead, or link all of them into the program as static
+  libraries.
+- A program cannot call functions of a library inside a dynamic library that the
+  dynamic library itself does not use: they are not in it.
 - Host functions need the same [grant](HOSTING.md#grants) as with `--lib`.
 - A library inside another one is not found by its name alone: a program that uses
   it needs the file that contains it.
@@ -322,20 +336,80 @@ nexac compile --library --module demo/tools --static-lib libs/demo/math.nxdynlb 
   `unknown required NXBF section: .libs`. Files without contained libraries have not
   changed.
 
-### Public names and symbol versions
+### Projects with `nexa.toml`
 
-`--export-config` chooses the names a library publishes. One line per name:
+`nexac build` builds a project described by a `nexa.toml`. It compiles every
+dependency from its sources to a static library in `build/deps/NAME.nxa` and then
+links what the project needs, as C does with `.a` files. Compiling without a
+`nexa.toml` works as before.
 
-```text
-PUBLIC_NAME MAJOR.MINOR IMPLEMENTATION [default]
-type PUBLIC_NAME MAJOR.MINOR IMPLEMENTATION [default]
-component PUBLIC_NAME MAJOR.MINOR IMPLEMENTATION [default]
-interface-variants IMPLEMENTATION [TYPE ...]
+```toml
+[project]
+name = "app"
+type = "bin"
+
+[dependencies]
+utils = { path = "../utils" }
+parser = { git = "https://github.com/vendor/parser.git", tag = "v2.0.0" }
 ```
 
-`#` starts a comment. `IMPLEMENTATION` is an exported declaration in the sources.
-Exports you do not mention stay as they are. `default` marks the version that new
-imports see.
+```bash
+nexac build            # the project in the current folder
+nexac build ../app     # or in another one; prints the path of the output
+```
+
+`[project]`:
+
+| Key | Meaning |
+|---|---|
+| `type` | `"bin"` builds `build/NAME.nxb`, `"lib"` a dynamic library `build/NAME.nxdynlb`, `"static"` a static library `build/NAME.nxa`. NAME is the last part of `name`. |
+| `name` | A program's name (letters, digits, `_`), or a library's module path such as `"vendor/parser"`. Other projects import a library by this path. |
+| `version` | `"MAJOR.MINOR.PATCH"`, required for libraries. |
+| `sources` | Files and folders with the `.nxsh` or `.nxpp` sources, inside the project. Default `["src"]`; folders are searched with their subfolders. |
+
+`[dependencies]`, one line per library, each a project with its own `nexa.toml`
+of type `"lib"` or `"static"`:
+
+| Key | Meaning |
+|---|---|
+| `path` | Folder of the project, relative to this `nexa.toml`. |
+| `git` | Address of a Git repository, anything `git clone` accepts. |
+| `tag`, `branch`, `rev` | For `git`: one of them; `rev` is a full commit hash. Without one, the repository's default branch. |
+| `dir` | For `git`: folder of the project inside the repository. |
+| `link` | Only `"static"`, which is also the default. |
+| `version` | `"MAJOR.MINOR.PATCH"`: the dependency's `project.version` must be exactly this, else the build stops. There are no ranges. |
+| `alias` | The name the library has in this project: with `alias = "u"`, `@use u` imports it and calls are written `u::Name()`. It applies only to this project. `std`, `core` and the names of standard packages are not allowed. |
+
+- Dependencies of dependencies are built as well. Each library exists once; the same
+  library from two different places or commits, and cycles, are errors.
+- `nexa.lock` records the commit of every Git dependency. Later builds use that
+  commit even if the branch or tag has moved, and need no network once the commit is
+  in the cache. `nexac update` looks up all commits again and writes `nexa.lock`
+  anew. Keep `nexa.lock` with the project's sources.
+- Git dependencies are fetched with the `git` program into
+  `~/.nexa/cache/git/COMMIT` (`%USERPROFILE%\.nexa\cache` on Windows), or into
+  `NEXA_CACHE_DIR/git/COMMIT`. A cached copy that was changed is refused.
+- A project from a Git repository may use other projects with `path` only inside
+  that repository.
+- `--out FILE`, `-D`, `--disable-feature`, `--fs-mode` and `--net-mode` work as for
+  `compile`; `-D` applies only to the project itself. The other compile options
+  come from `nexa.toml`. `build` overwrites its earlier output.
+- `--target wasm32-unknown-unknown` builds the project and its dependencies for the
+  [WebAssembly VM](#webassembly). `--standalone --target NAME` builds a program as a
+  [standalone executable](#standalone-executable), `build/NAME` (`build/NAME.exe` for
+  Windows).
+- `--locked` stops the build instead of changing `nexa.lock`: every Git dependency
+  must already be in it, with nothing missing or left over. Use it where the build
+  must be the same as the last one, for example in CI.
+- There is no central package repository yet: a dependency given as a version
+  string, such as `parser = "2.0"`, is refused.
+
+### Public names and symbol versions
+
+A library publishes each export as `Name@MAJOR.MINOR`, by default with its own name
+at version 1.0. A `[version ...]` line above the declaration in the source chooses
+another name or version, so that a library can offer an old and a new version side
+by side. See [LANGUAGE.md](LANGUAGE.md#versions-of-exports).
 
 ### WebAssembly
 
@@ -460,14 +534,19 @@ paths in place of the numbers.
 | ``FILE:LINE: expected `;`, got `int` `` | Something is missing or wrong on this line, here a `;`. |
 | `FILE:LINE: expected int, got string` | A value has another type than the place where it is used. |
 | `app.nxb: File exists` | Delete the output file or choose another name. |
-| `output must end in .nxb` | Use `.nxb` for applications, `.nxdynlb` for libraries. |
-| `--library requires --module LIBRARY_PATH` | Name the library. |
+| `output must end in .nxb` | Use `.nxb` for applications, `.nxdynlb` for libraries, `.nxa` for static libraries. |
+| `--library and --static-library require --module LIBRARY_PATH` | Name the library. |
+| `--static-lib expects a .nxa file` | Build the library with `--static-library`. |
 | `cannot mix NX# and NX++ source files in one module` | Compile them as two modules. |
 | `NX# entry must be component Main(), not fn Main()` | Use a component in `.nxsh` applications. |
 | `missing declared library NAME` | Pass the library with `--lib` or `--static-lib`. |
 | `dynamic library A cannot use the statically linked library B` | Give both with `--static-lib` or both with `--lib`. |
-| `library NAME is part of the program and also of A` | Give `A` with `--static-lib` as well. |
-| `library NAME in A differs from the NAME of another library` | Build the libraries with the same `NAME`. |
+| `library NAME is part of the program and also of A` | Link `NAME` only once: inside `A` or inside the program. |
+| `library NAME in A differs from the NAME of another library: ...` | The libraries hold different parts or versions of `NAME`. Give `NAME` to them with `--lib`, or link all of them into the program as `.nxa`. |
+| `dependency cycle: A -> B -> A` | Two projects in `nexa.toml` use each other. |
+| `library NAME comes from both X and Y` | Two dependencies are the same library from different places or commits. Use one. |
+| `TAG not found in URL` | The tag or branch does not exist in that repository. |
+| `the cached copy of COMMIT was changed` | Delete that directory in the dependency cache; the next build fetches it again. |
 | `unknown standard package NAME` | Check the name in [STDLIB.md](STDLIB.md). |
 | `NexaVM/SDK source pairing is stale` | Run `./sync-abi.sh --write`. |
 | `missing library: NAME: not found` | Put it in `libs/` next to the program or set `NEXA_LIBRARY_PATH`. |

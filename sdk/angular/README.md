@@ -214,11 +214,13 @@ component's output has the same name, as above.
 
 ### Link libraries
 
-Compile the program with `--static-lib` instead of `--lib` and the library is inside
-the `.nxb` file. The URL form then works and you load nothing else:
+Compile the library as a static library (`.nxa`) and the program with `--static-lib`
+instead of `--lib`: the parts of the library the program needs are then inside the
+`.nxb` file. The URL form then works and you load nothing else:
 
 ```bash
-nexac compile --static-lib libs/demo/math.nxdynlb --out public/static.nxb Linked.nxsh
+nexac compile --static-library --module demo/math --out math.nxa Math.nxsh
+nexac compile --static-lib math.nxa --out public/static.nxb Linked.nxsh
 ```
 
 ```html

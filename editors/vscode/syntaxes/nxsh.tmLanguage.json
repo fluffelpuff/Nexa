@@ -39,6 +39,9 @@
       "include": "#compiler-directive"
     },
     {
+      "include": "#export-version"
+    },
+    {
       "include": "#unsupported-directive"
     },
     {
@@ -397,7 +400,7 @@
       ]
     },
     "compiler-directive": {
-      "match": "^\\s*(#(?:define|undef|if|elif|else|ifdef|ifndef|end|assert|error|warning|message|diagnostic|switch|case|default|opcode|opcodel|registry|registryl|embed|embedl)\\b)",
+      "match": "^\\s*(#(?:define|undef|if|elif|else|ifdef|ifndef|end|assert|error|warning|message|diagnostic|switch|case|default|opcode|opcodel|registry|registryl|dynlib|dynlibl|embed|embedl)\\b)",
       "captures": {
         "1": {
           "name": "keyword.control.directive.nexa"
@@ -435,7 +438,7 @@
           "include": "#comment"
         },
         {
-          "include": "source.nxa"
+          "include": "source.nxasm"
         }
       ]
     },
@@ -450,7 +453,7 @@
       },
       "patterns": [
         {
-          "include": "source.nxa"
+          "include": "source.nxasm"
         }
       ]
     },
@@ -534,6 +537,23 @@
           "include": "#punctuation"
         }
       ]
+    },
+    "export-version": {
+      "match": "^\\s*(\\[)\\s*(version|variants)\\b([^\\]\\n]*)(\\])",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.attribute.nexa"
+        },
+        "2": {
+          "name": "keyword.other.attribute.nexa"
+        },
+        "3": {
+          "name": "meta.attribute.arguments.nexa"
+        },
+        "4": {
+          "name": "punctuation.definition.attribute.nexa"
+        }
+      }
     }
   }
 }

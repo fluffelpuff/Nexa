@@ -36,12 +36,12 @@
         "configuration": "./language-configuration.json"
       },
       {
-        "id": "nxa",
+        "id": "nxasm",
         "aliases": [
           "NexaAssembly"
         ],
         "extensions": [
-          ".nxa"
+          ".nxasm"
         ],
         "configuration": "./assembly-language-configuration.json"
       }
@@ -58,9 +58,9 @@
         "path": "./syntaxes/nxsh.tmLanguage.json"
       },
       {
-        "language": "nxa",
-        "scopeName": "source.nxa",
-        "path": "./syntaxes/nxa.tmLanguage.json"
+        "language": "nxasm",
+        "scopeName": "source.nxasm",
+        "path": "./syntaxes/nxasm.tmLanguage.json"
       }
     ],
     "snippets": [
@@ -73,8 +73,8 @@
         "path": "./snippets/nxsh.json"
       },
       {
-        "language": "nxa",
-        "path": "./snippets/nxa.json"
+        "language": "nxasm",
+        "path": "./snippets/nxasm.json"
       }
     ],
     "configurationDefaults": {
@@ -98,7 +98,7 @@
         "editor.detectIndentation": false,
         "editor.defaultFormatter": "nexa-local.nexa-languages"
       },
-      "[nxa]": {
+      "[nxasm]": {
         "editor.quickSuggestions": {
           "other": "on",
           "comments": "off",
@@ -122,7 +122,7 @@
   "activationEvents": [
     "onLanguage:nxpp",
     "onLanguage:nxsh",
-    "onLanguage:nxa"
+    "onLanguage:nxasm"
   ],
   "capabilities": {
     "untrustedWorkspaces": {

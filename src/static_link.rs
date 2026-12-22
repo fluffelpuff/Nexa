@@ -1,7 +1,7 @@
 //! Static linking: puts libraries into the binary of the application or library that
-//! uses them. An application gets them without the functions nothing can reach, a library
-//! gets them complete, because others may use them too. Every library stays a module of
-//! its own, with its identity, state and permissions.
+//! uses them. Like a C linker with `.a` files, it takes only what is needed: the
+//! functions the application, or the functions of the library, can reach. Every library
+//! stays a module of its own, with its identity, state and permissions.
 use crate::{
     binary, embedded,
     features::{self, CapabilityQuery},
@@ -13,9 +13,59 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Modules = BTreeMap<String, Module>;
 
+/// Start of a static library file (`.nxa`). The format version and the library as an
+/// NXBF library follow. The VM loads only NXBF, so it cannot run or load such a file;
+/// it is only for building programs and libraries.
+pub const ARCHIVE_MAGIC: &[u8; 4] = b"NXAR";
+/// Format version of static library files.
+pub const ARCHIVE_VERSION: u8 = 1;
+
+/// Encodes `library` as a static library file. Like an `.a` file in C it holds only the
+/// library itself: libraries it uses must be given again where it is linked.
+///
+/// # Errors
+///
+/// Rejects a module that is not a library and anything the NXBF encoder rejects.
+pub fn encode_archive(library: &Module) -> Result<Vec<u8>> {
+    if !library.library {
+        return Err("a static library must be compiled as a library".into());
+    }
+    let mut out = ARCHIVE_MAGIC.to_vec();
+    out.push(ARCHIVE_VERSION);
+    out.extend(binary::nxbf::encode_module(library)?);
+    Ok(out)
+}
+
+/// Reads a static library file. Returns the library's identity and the library as NXBF,
+/// the form [`link`] takes.
+///
+/// # Errors
+///
+/// Rejects other files, unknown versions, invalid libraries and libraries that contain
+/// others.
+pub fn decode_archive(bytes: &[u8]) -> Result<(String, Vec<u8>)> {
+    let rest = bytes
+        .strip_prefix(ARCHIVE_MAGIC.as_slice())
+        .ok_or("not a static library (.nxa)")?;
+    let (&version, library) = rest.split_first().ok_or("truncated static library")?;
+    if version != ARCHIVE_VERSION {
+        return Err(format!("unsupported static library version {version}"));
+    }
+    let module = binary::decode(library)?;
+    if !module.library {
+        return Err("static library holds no library".into());
+    }
+    if !binary::nxbf::contained_libraries(library)?.is_empty() {
+        return Err("a static library must not contain other libraries".into());
+    }
+    let identity = module.identity.ok_or("missing library identity")?;
+    Ok((identity, library.to_vec()))
+}
+
 /// Encodes `root` together with those of its `libraries` that `contained` names, and the
 /// libraries those contain themselves. The other libraries stay external. Libraries that
-/// `root` does not need are left out.
+/// `root` does not need are left out, and of the others only the functions that `root`
+/// can reach. For a library root, every function of the root counts as reachable.
 ///
 /// # Errors
 ///
@@ -37,7 +87,7 @@ pub fn link(
     embedded::complete(&mut modules, &root.dependencies)?;
     let order = linker::dependency_order(root, &modules)?;
     paths.retain(|path| order.contains(path));
-    if !root.library && !paths.is_empty() {
+    if !paths.is_empty() {
         reduce(root, &mut modules, &order, &paths)?;
         // Removing calls can make a whole library unnecessary.
         let order = linker::dependency_order(root, &modules)?;

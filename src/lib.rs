@@ -24,6 +24,7 @@ pub mod trusted_entropy;
 pub use contracts::{
     HostEvent, HostFunction, Id, ModuleIdentity, NsiEvent, NsiFunction, NsiSymbol,
 };
+pub mod dynload;
 pub mod launch;
 pub mod linker;
 pub mod privacy;

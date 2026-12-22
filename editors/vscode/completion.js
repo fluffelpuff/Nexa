@@ -3,7 +3,7 @@ const catalog = require('./completion-catalog.json');
 const keywords = '@use fn async await export specialize return if else for range switch case default break continue defer const type struct interface true false nil some none event onevent emit'.split(' ');
 const types = 'int byte float64 bool string error map'.split(' ');
 const systemWords = 'event state store persist void TRAP SKIP callable HostSubscription NsiSubscription any numeric comparable'.split(' ');
-const systemFunctions = 'featureAvailable feature restrictOpcode restrictFeature subscribeNSI unsubscribeNSI subscribeHost unsubscribeHost'.split(' ');
+const systemFunctions = 'featureAvailable feature restrictOpcode restrictFeature subscribeNSI unsubscribeNSI subscribeHost unsubscribeHost LoadLib ResolveFromLib'.split(' ');
 const assemblyWords = 'import fn async export locals registry event state struct type context vstack slot entry member public private TRAP SKIP true false nil'.split(' ');
 const assemblyTypes = 'void callable HostSubscription NsiSubscription any numeric comparable'.split(' ');
 const assemblyOps = 'Const LoadLocal StoreLocal LoadState StoreState Add Sub Mul Div Rem Neg Eq Lt Le Not And Or Call AwaitCall DeferCall FunctionRef Jump JumpFalse JumpFalseBlock LoopEnter LoopBack Pop Return ToText Concat Convert Make Field SetField Index Len Append SetIndex RemoveKey IsSome UnwrapOr Unwrap Slice RangeKey RangeValue ErrorNew ErrorMessage RefEqual CallIndirect AwaitIndirect ContextCreate ContextLoad ContextStore ContextFunctionRef CallContext AwaitContext VStackCreate VStackSetBudget VStackStart VStackStatus VStackCancel VStackYield VStackSuspend VStackResume VStackJoin VStackFunctionRef CallHost AwaitHost CallImport AwaitImport DeferImport FunctionRefImport CallNSI AwaitNSI SubscribeNSI SubscribeHost UnsubscribeHost UnsubscribeNSI Feature RestrictOpcode Info'.split(' ');
@@ -11,19 +11,19 @@ const assemblyOps = 'Const LoadLocal StoreLocal LoadState StoreState Add Sub Mul
 const restrictionOps = [...assemblyOps, 'Emit', 'ScheduleTimer', 'CancelTimer', 'CancelTask'];
 const assemblyCalls = new Set(['CallImport','AwaitImport','DeferImport','FunctionRefImport','CallHost','AwaitHost']);
 const uiWords = 'component viewnml viewnxdart state computed store persist event emit slot timer on onevent'.split(' ');
-const directives = '#define #undef #if #elif #else #ifdef #ifndef #end #assert #error #warning #message #diagnostic #switch #case #default #opcode #opcodel #registry #registryl #embed #embedl'.split(' ');
+const directives = '#define #undef #if #elif #else #ifdef #ifndef #end #assert #error #warning #message #diagnostic #switch #case #default #opcode #opcodel #registry #registryl #dynlib #dynlibl #embed #embedl'.split(' ');
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const callPaths = op => Object.keys(catalog).filter(path => op.endsWith('Host') ? path === 'text' : path !== 'text');
 
 // A deliberately lexical index, not a second Nexa parser or type checker.
 function tokenize(source, language) {
   const tokens = [];
-  const re = language === 'nxa'
+  const re = language === 'nxasm'
     ? /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|\\)?|[A-Za-z_][A-Za-z0-9_]*|[^\s]/g
     : /\/\*\*[\s\S]*?(?:\*\*\/|$)|"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|\\)?|[@#]?[A-Za-z_][A-Za-z0-9_]*|::|[^\s]/g;
   for (const match of source.matchAll(re)) {
     const value = match[0];
-    const kind = (language === 'nxa' ? value.startsWith('//') : value.startsWith('/**')) ? 'comment' : value.startsWith('"') ? 'string' : /^[@#]?[A-Za-z_]/.test(value) ? 'word' : 'symbol';
+    const kind = (language === 'nxasm' ? value.startsWith('//') : value.startsWith('/**')) ? 'comment' : value.startsWith('"') ? 'string' : /^[@#]?[A-Za-z_]/.test(value) ? 'word' : 'symbol';
     tokens.push({value, kind, start: match.index, end: match.index + value.length});
   }
   return tokens;
@@ -37,7 +37,7 @@ function indexSource(tokens, language, source, offset) {
   const code = tokens.filter(t => t.kind !== 'comment');
   let depth = 0, registryDepth = 0, directiveRegistry = false;
   const localAliases = [];
-  const assembly = language === 'nxa';
+  const assembly = language === 'nxasm';
   function entry(i) {
     if (!assembly) {
       if (code[i]?.kind !== 'word') return -1;
@@ -70,11 +70,11 @@ function indexSource(tokens, language, source, offset) {
   }
   for (let i=0; i<code.length; i++) {
     const token = code[i];
-    if (!assembly && token.value === '#registry') directiveRegistry = true;
+    if (!assembly && (token.value === '#registry' || token.value === '#dynlib')) directiveRegistry = true;
     if (!assembly && token.value === '#end') directiveRegistry = false;
-    if (!assembly && (directiveRegistry || token.value === '#registryl')) {
+    if (!assembly && (directiveRegistry || token.value === '#registryl' || token.value === '#dynlibl')) {
       const lineEnd = source.indexOf('\n', token.start);
-      if (token.value === '=' || token.value === '#registryl') {
+      if (token.value === '=' || token.value === '#registryl' || token.value === '#dynlibl') {
         const line = source.slice(token.start, lineEnd < 0 ? source.length : lineEnd);
         const alias = line.match(/=\s*([A-Za-z_][A-Za-z0-9_]*)/);
         if (alias) {
@@ -134,7 +134,7 @@ function complete(source, offset, language) {
   const index = indexSource(tokens, language, source, offset);
   const enclosing = tokens.find(t => t.start < offset && offset <= t.end && (t.kind === 'comment' || t.kind === 'string'));
   const result = (names, prefix, start, end, kind, detail) => names.filter(name => name.toLowerCase().startsWith(prefix.toLowerCase())).map(name => ({name,start,end,kind,detail}));
-  if (enclosing?.kind === 'comment' && !(language !== 'nxa' && enclosing.value.endsWith('**/') && offset === enclosing.end)) return [];
+  if (enclosing?.kind === 'comment' && !(language !== 'nxasm' && enclosing.value.endsWith('**/') && offset === enclosing.end)) return [];
   if (enclosing?.kind === 'string') {
     const closed = /(?:^|[^\\])"$/.test(enclosing.value) && enclosing.value.length > 1;
     if (closed && offset === enclosing.end) {
@@ -147,7 +147,7 @@ function complete(source, offset, language) {
       return result(op ? callPaths(op) : Object.keys(catalog),source.slice(start,offset),start,end,'Module','Nexa 1.0.0');
     }
   }
-  const assembly = language === 'nxa';
+  const assembly = language === 'nxasm';
   if (!assembly) {
     // Bare imports and qualified paths use identifiers, not string replacements.
     const line = source.slice(0,offset).split(/\r?\n/).pop();
@@ -184,9 +184,9 @@ function complete(source, offset, language) {
   if (!assembly && inlineAssembly && !prefix.startsWith('#')) return result(assemblyOps,prefix,start,end,'Function','NexaAssembly instruction');
   if (!assembly && /#diagnostic\s+$/.test(before)) return result(['push','pop','warning','error','ignore'],prefix,start,end,'Keyword','Compiler diagnostic');
   const candidates = new Map();
-  for (const word of language === 'nxa' ? assemblyWords : [...keywords,...systemWords,...directives]) candidates.set(word,{kind:'Keyword',detail:'Nexa 1.0.0'});
-  for (const word of language === 'nxa' ? [...types,...assemblyTypes] : types) candidates.set(word,{kind:'TypeParameter',detail:'Nexa 1.0.0'});
-  for (const word of language === 'nxa' ? assemblyOps : systemFunctions) candidates.set(word,{kind:'Function',detail:language === 'nxa' ? 'NexaAssembly instruction' : 'Nexa system function'});
+  for (const word of language === 'nxasm' ? assemblyWords : [...keywords,...systemWords,...directives]) candidates.set(word,{kind:'Keyword',detail:'Nexa 1.0.0'});
+  for (const word of language === 'nxasm' ? [...types,...assemblyTypes] : types) candidates.set(word,{kind:'TypeParameter',detail:'Nexa 1.0.0'});
+  for (const word of language === 'nxasm' ? assemblyOps : systemFunctions) candidates.set(word,{kind:'Function',detail:language === 'nxasm' ? 'NexaAssembly instruction' : 'Nexa system function'});
   if (language === 'nxsh') for (const word of uiWords) candidates.set(word,{kind:'Keyword',detail:'NX#'});
   for (const [name,path] of index.imports) candidates.set(name,{kind:'Module',detail:path});
   for (const [name,kind] of index.declarations) candidates.set(name,{kind,detail:'Aktuelle Datei (lexikalisch)'});

@@ -204,6 +204,25 @@ impl SystemEvent {
     }
 }
 
+/// How far a `LoadLib` got without waiting.
+enum LoadOutcome {
+    /// Finished: the library's identity or why it failed.
+    Done(std::result::Result<String, String>),
+    /// A provider reads the next file: its mount token and the request arguments.
+    Read(u64, Vec<Value>),
+}
+
+/// The bytes of a `byte[]` value.
+fn file_bytes(items: &[Value]) -> Result<Vec<u8>> {
+    items
+        .iter()
+        .map(|item| match item {
+            Value::Byte(b) => Ok(*b),
+            _ => Err("library file content is no byte[]".into()),
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // NSI retains the encoded size of its expected response type for accounting.
 enum PendingSource {
@@ -343,6 +362,8 @@ struct Task {
     stack_events: StackEvents,
     subscriptions: Vec<SubscriptionAction>,
     timer_actions: Vec<TimerAction>,
+    // A LoadLib waiting for a file of its library.
+    loading: Option<crate::dynload::Loading>,
 }
 #[cfg(feature = "native-execution")]
 /// Trusted native implementation of one verified linked function. The adapter
@@ -1422,6 +1443,84 @@ impl Vm {
         Ok(vm)
     }
 
+    /// Instructions of the modules in `modules` that the disabled features `added` stop:
+    /// those that use a disabled type and the loops of a disabled kind.
+    fn restrictions(
+        &self,
+        modules: std::ops::Range<usize>,
+        added: &[String],
+    ) -> Result<BTreeMap<(usize, usize, usize), String>> {
+        let types: Vec<String> = added
+            .iter()
+            .filter(|name| crate::features::runtime_profile_type(name))
+            .cloned()
+            .collect();
+        let mut restricted = BTreeMap::new();
+        if !types.is_empty() {
+            for mi in modules.clone() {
+                let module = &self.program.modules[mi];
+                for (fi, function) in module.functions.iter().enumerate() {
+                    crate::verifier::observe_function_types(module, function, |pc, stack| {
+                        let key = (mi, fi, pc);
+                        if self.restricted_type_instructions.contains_key(&key)
+                            || restricted.contains_key(&key)
+                        {
+                            return;
+                        }
+                        if let Err(error) = stack
+                            .iter()
+                            .try_for_each(|ty| self.check_vm_type(&types, ty))
+                        {
+                            restricted.insert(key, error);
+                        }
+                    })?;
+                }
+            }
+        }
+        if added.iter().any(|name| crate::features::loop_feature(name))
+            || self.program.modules.iter().any(|m| {
+                m.execution
+                    .disabled_features
+                    .iter()
+                    .any(|name| crate::features::loop_feature(name))
+            })
+        {
+            for mi in modules.clone() {
+                let module = &self.program.modules[mi];
+                for (fi, function) in module.functions.iter().enumerate() {
+                    let mut covered_until = 0;
+                    for (entry, end, kind) in crate::features::loop_regions(module, function) {
+                        // A structurally valid classification is still a guest claim.
+                        let kind = if self.host.trusted_source_metadata {
+                            kind
+                        } else {
+                            None
+                        };
+                        if let Some(name) =
+                            crate::features::restricted_loop(&added, kind).or_else(|| {
+                                crate::features::restricted_loop(
+                                    &module.execution.disabled_features,
+                                    kind,
+                                )
+                            })
+                        {
+                            for pc in entry.max(covered_until)..end {
+                                let key = (mi, fi, pc);
+                                if !self.restricted_type_instructions.contains_key(&key) {
+                                    restricted.entry(key).or_insert_with(|| {
+                                        format!("feature disabled by VM profile: {name}")
+                                    });
+                                }
+                            }
+                            covered_until = covered_until.max(end);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(restricted)
+    }
+
     /// Install the actual NSI provider catalog before starting guest execution.
     /// A declaration or grant alone does not make a provider available.
     pub fn set_nsi_providers(&mut self, providers: Vec<NsiFunction>) -> Result<()> {
@@ -1458,72 +1557,7 @@ impl Vm {
                 added.push(name.clone());
             }
         }
-        let types: Vec<String> = added
-            .iter()
-            .filter(|name| crate::features::runtime_profile_type(name))
-            .cloned()
-            .collect();
-        let mut restricted = BTreeMap::new();
-        if !types.is_empty() {
-            for (mi, module) in self.program.modules.iter().enumerate() {
-                for (fi, function) in module.functions.iter().enumerate() {
-                    crate::verifier::observe_function_types(module, function, |pc, stack| {
-                        let key = (mi, fi, pc);
-                        if self.restricted_type_instructions.contains_key(&key)
-                            || restricted.contains_key(&key)
-                        {
-                            return;
-                        }
-                        if let Err(error) = stack
-                            .iter()
-                            .try_for_each(|ty| self.check_vm_type(&types, ty))
-                        {
-                            restricted.insert(key, error);
-                        }
-                    })?;
-                }
-            }
-        }
-        if added.iter().any(|name| crate::features::loop_feature(name))
-            || self.program.modules.iter().any(|m| {
-                m.execution
-                    .disabled_features
-                    .iter()
-                    .any(|name| crate::features::loop_feature(name))
-            })
-        {
-            for (mi, module) in self.program.modules.iter().enumerate() {
-                for (fi, function) in module.functions.iter().enumerate() {
-                    let mut covered_until = 0;
-                    for (entry, end, kind) in crate::features::loop_regions(module, function) {
-                        // A structurally valid classification is still a guest claim.
-                        let kind = if self.host.trusted_source_metadata {
-                            kind
-                        } else {
-                            None
-                        };
-                        if let Some(name) =
-                            crate::features::restricted_loop(&added, kind).or_else(|| {
-                                crate::features::restricted_loop(
-                                    &module.execution.disabled_features,
-                                    kind,
-                                )
-                            })
-                        {
-                            for pc in entry.max(covered_until)..end {
-                                let key = (mi, fi, pc);
-                                if !self.restricted_type_instructions.contains_key(&key) {
-                                    restricted.entry(key).or_insert_with(|| {
-                                        format!("feature disabled by VM profile: {name}")
-                                    });
-                                }
-                            }
-                            covered_until = covered_until.max(end);
-                        }
-                    }
-                }
-            }
-        }
+        let restricted = self.restrictions(0..self.program.modules.len(), &added)?;
         self.admit_shared_memory(|account| {
             for name in &added {
                 account.add(32 + name.len())?;
@@ -3215,6 +3249,7 @@ impl Vm {
             stack_events: StackEvents::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         self.admit_task_bytes(Self::task_size(&task))?;
         memory::admit_stack_memory(&task, memory::empty)?;
@@ -3243,6 +3278,206 @@ impl Vm {
         let value = self.allocate_reference(ty, receiver.into_iter().collect(), task, roots)?;
         self.references.bind_callable(&value, target)?;
         Ok(value)
+    }
+
+    /// Takes back state changes. Libraries loaded in between stay, with their state.
+    fn restore_state(&mut self, mut old: Vec<Vec<Value>>) {
+        if old.len() < self.state.len() {
+            old.extend(self.state.drain(old.len()..));
+        }
+        self.state = old;
+    }
+
+    /// Whether code of `module` may load libraries at run time.
+    fn load_allowed(&self, module: usize) -> std::result::Result<(), String> {
+        if cfg!(feature = "without-dynlibs") {
+            return Err("feature disabled by build profile: dynlibs".into());
+        }
+        self.require_vm_feature("dynlibs")?;
+        if self.program.modules[module]
+            .execution
+            .disabled_features
+            .iter()
+            .any(|name| name == "dynlibs")
+        {
+            return Err("feature disabled by compiler profile: dynlibs".into());
+        }
+        Ok(())
+    }
+
+    /// Reads the files of a load while the file system answers at once, then links them.
+    /// Errors in the files and in linking are the load's result; only a fault of the VM
+    /// itself is an `Err`.
+    fn load_library(
+        &mut self,
+        loading: &mut crate::dynload::Loading,
+        restricted: bool,
+        denied: bool,
+    ) -> Result<LoadOutcome> {
+        loop {
+            let step = match loading.next(&self.program) {
+                Ok(step) => step,
+                Err(error) => return Ok(LoadOutcome::Done(Err(error))),
+            };
+            let path = match step {
+                crate::dynload::Step::Link(files) => {
+                    return Ok(LoadOutcome::Done(self.publish_library(&files)));
+                }
+                crate::dynload::Step::Read(path) => path,
+            };
+            #[cfg(feature = "without-fs")]
+            {
+                let _ = (restricted, denied);
+                return Ok(LoadOutcome::Done(Err(format!(
+                    "{path}: filesystem disabled by build profile"
+                ))));
+            }
+            #[cfg(not(feature = "without-fs"))]
+            {
+                let read = crate::fs_contract::FsOp::ReadFile;
+                let dispatch = self
+                    .require_vm_feature("fs")
+                    .and_then(|()| {
+                        if denied {
+                            Err("filesystem disabled by caller profile".into())
+                        } else if !stdlib::available_in_build(read.id()) {
+                            Err("filesystem operation disabled by build profile".into())
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .and_then(|()| {
+                        self.filesystem
+                            .dispatch(read, vec![Value::text(&path)?], restricted)
+                    });
+                match dispatch {
+                    Err(error) => return Ok(LoadOutcome::Done(Err(format!("{path}: {error}")))),
+                    Ok(crate::filesystem::Dispatch::Value(Value::Sequence(_, items))) => {
+                        if let Err(error) = loading.add(file_bytes(&items)?) {
+                            return Ok(LoadOutcome::Done(Err(error)));
+                        }
+                    }
+                    Ok(crate::filesystem::Dispatch::Value(_)) => {
+                        return Err("file system returned no byte[]".into())
+                    }
+                    Ok(crate::filesystem::Dispatch::External(token, args)) => {
+                        return Ok(LoadOutcome::Read(token, args));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Links read library files into the running program and makes them visible at once,
+    /// or leaves everything as it was. Returns the identity of the library asked for.
+    fn publish_library(&mut self, files: &[(String, Vec<u8>)]) -> std::result::Result<String, String> {
+        let identity = files.first().ok_or("missing library")?.0.clone();
+        let (program, _) = self.program.extend(files)?;
+        let Some(program) = program else {
+            return Ok(identity);
+        };
+        let old = self.program.modules.len();
+        let state: Vec<Vec<Value>> = program.modules[old..]
+            .iter()
+            .map(|m| m.states.iter().map(|s| s.initial.clone()).collect())
+            .collect();
+        let scopes = program.modules[old..]
+            .iter()
+            .map(ui::scopes)
+            .collect::<Result<Vec<_>>>()?;
+        if self.limits.memory.state != usize::MAX
+            && state_size(&self.state, &self.instances).saturating_add(value_size(state.iter().flatten()))
+                > self.limits.memory.state
+        {
+            return Err("logical state budget exceeded".into());
+        }
+        self.admit_shared_memory(|account| account.values(state.iter().flatten()))?;
+        let previous = std::mem::replace(&mut self.program, program);
+        let disabled = self.disabled_features.clone();
+        let restricted = match self.restrictions(old..self.program.modules.len(), &disabled) {
+            Ok(restricted) => restricted,
+            Err(error) => {
+                self.program = previous;
+                return Err(error);
+            }
+        };
+        self.state.extend(state);
+        self.state_scopes.extend(scopes);
+        self.restricted_type_instructions.extend(restricted);
+        self.reactive.cache.clear();
+        Ok(identity)
+    }
+
+    /// Finds the public function `name` of the linked library `library` for the state
+    /// slot `slot` of `module`, which holds `?callable(...)` with the expected signature.
+    /// A negative `major` asks for the function's default version.
+    fn resolve_export(
+        &self,
+        module: usize,
+        library: &str,
+        name: &str,
+        major: i64,
+        minor: i64,
+        slot: i64,
+    ) -> std::result::Result<Target, String> {
+        let expected = u64::try_from(slot)
+            .ok()
+            .and_then(|slot| self.program.modules[module].states.get(crate::limits::position(slot)))
+            .map(|state| state.initial.ty());
+        let Some(Type::Optional(inner)) = expected else {
+            return Err("invalid ResolveFromLib slot".into());
+        };
+        // A slot of a component belongs to its instances, not to the module.
+        if u64::try_from(slot).is_ok_and(|slot| self.state_scopes[module].contains_key(&slot)) {
+            return Err("invalid ResolveFromLib slot".into());
+        }
+        let Type::Reference(ReferenceType::Callable {
+            asynchronous: false,
+            signature,
+        }) = inner.as_ref()
+        else {
+            return Err("invalid ResolveFromLib slot".into());
+        };
+        let index = (1..self.program.modules.len())
+            .find(|i| {
+                matches!(self.program.module_identity(*i), Ok(ModuleIdentity::Library(path)) if path == library)
+            })
+            .ok_or_else(|| format!("library {library} is not loaded"))?;
+        let lib = &self.program.modules[index];
+        let export = lib
+            .function_exports
+            .iter()
+            .find(|e| {
+                e.name == name
+                    && if major < 0 {
+                        e.default
+                    } else {
+                        u64::try_from(major).is_ok_and(|major| e.version.major == major)
+                            && u64::try_from(minor).is_ok_and(|minor| e.version.minor == minor)
+                    }
+            })
+            .ok_or_else(|| {
+                if major < 0 {
+                    format!("library {library} has no public function {name}")
+                } else {
+                    format!("library {library} has no public function {name}@{major}.{minor}")
+                }
+            })?;
+        if export.asynchronous {
+            return Err(format!("{name} of {library} is asynchronous"));
+        }
+        if binary::qualify_signature(&export.signature, lib.identity.as_deref())? != **signature {
+            return Err(format!("{name} of {library} has another signature"));
+        }
+        let function = lib
+            .functions
+            .iter()
+            .position(|f| f.id == export.target)
+            .ok_or("missing library export target")?;
+        Ok(Target {
+            module: index,
+            function,
+        })
     }
 
     /// Invokes an exported app entry by `name` (`&str`) with `args` (`&[Value]`). Returns
@@ -3519,6 +3754,7 @@ impl Vm {
             stack_events: StackEvents::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         self.drive(task, roots)
     }
@@ -3549,7 +3785,7 @@ impl Vm {
             .and_then(|_| self.render(&mut fuel, &roots))
             .and_then(|b| self.publish(b, true, &roots));
         if result.is_err() {
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
         }
         self.reclaim_references(memory::empty);
@@ -3587,7 +3823,7 @@ impl Vm {
                 })
             });
         if let Err(e) = result {
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             return Err(e);
         }
@@ -3660,7 +3896,7 @@ impl Vm {
             .and_then(|b| self.publish(b, false, &roots));
         if let Err(e) = result {
             self.windows.remove(&handle);
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             return Err(e);
         }
@@ -3691,7 +3927,7 @@ impl Vm {
             .and_then(|b| self.publish(b, false, &roots));
         if let Err(e) = result {
             self.windows.insert(handle, component);
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             return Err(e);
         }
@@ -3805,7 +4041,7 @@ impl Vm {
             self.refresh(&old, &instances, &mut fuel, &roots)
         })();
         if let Err(e) = result {
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             if paused {
                 self.paused_windows.remove(&handle);
@@ -3855,7 +4091,7 @@ impl Vm {
             .all_hooks(phase, &mut fuel, suspended, &roots)
             .and_then(|_| self.refresh(&old, &instances, &mut fuel, &roots));
         if let Err(e) = result {
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             self.suspended = prior;
             return Err(e);
@@ -3931,6 +4167,7 @@ impl Vm {
             stack_events: StackEvents::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         let result = self.run(&mut task, roots)?;
         *fuel = task.fuel;
@@ -4053,7 +4290,7 @@ impl Vm {
             .and_then(|_| self.render(&mut fuel, &roots))
             .and_then(|b| self.publish(b, false, &roots));
         if let Err(e) = result {
-            self.state = old;
+            self.restore_state(old);
             self.instances = instances;
             return Err(e);
         }
@@ -4996,6 +5233,7 @@ impl Vm {
             stack_events: StackEvents::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         let result = self.run(&mut task, roots)?;
         *fuel = task.fuel;
@@ -6969,7 +7207,7 @@ impl Vm {
                 Ok(value)
             }
             Err(error) => {
-                self.state = t.old;
+                self.restore_state(t.old);
                 self.instances = t.old_instances;
                 self.references.rollback_turn();
                 let failure = if let Some(handle) = &t.vstack {
@@ -7190,7 +7428,7 @@ impl Vm {
     /// component instances. Returns `()`; leaves asynchronous continuations unchanged.
     fn cancel_sync(&mut self) {
         if let Some(t) = self.task.take() {
-            self.state = t.old;
+            self.restore_state(t.old);
             self.instances = t.old_instances;
             self.references.rollback_turn();
             if let Some(handle) = &t.vstack {
@@ -7569,7 +7807,7 @@ impl Vm {
                         Ok(output)
                     }
                     Err(error) => {
-                        self.state = t.old;
+                        self.restore_state(t.old);
                         self.instances = t.old_instances;
                         Err(error)
                     }
@@ -7603,7 +7841,7 @@ impl Vm {
                         Ok(output)
                     }
                     Err(error) => {
-                        self.state = t.old;
+                        self.restore_state(t.old);
                         self.instances = t.old_instances;
                         Err(error)
                     }
@@ -7621,7 +7859,7 @@ impl Vm {
                 if size > self.limits.memory.task
                     || state_size(&self.state, &self.instances) > self.limits.memory.state
                 {
-                    self.state = t.old;
+                    self.restore_state(t.old);
                     self.instances = t.old_instances;
                     return Err("logical continuation budget exceeded".into());
                 }
@@ -7637,7 +7875,7 @@ impl Vm {
                     Ok(())
                 };
                 if let Err(e) = transition.and_then(|_| self.commit_turn(&mut t, &x, roots)) {
-                    self.state = t.old;
+                    self.restore_state(t.old);
                     self.instances = t.old_instances;
                     return Err(e);
                 }
@@ -7661,14 +7899,14 @@ impl Vm {
                         Ok(())
                     };
                 if let Err(e) = transition.and_then(|_| self.commit_turn(&mut t, &x, roots)) {
-                    self.state = t.old;
+                    self.restore_state(t.old);
                     self.instances = t.old_instances;
                     return Err(e);
                 }
                 Ok(x)
             }
             Err(e) => {
-                self.state = t.old;
+                self.restore_state(t.old);
                 self.instances = t.old_instances;
                 Err(e)
             }
@@ -7780,7 +8018,7 @@ impl Vm {
                 Ok(output)
             }
             Err(error) => {
-                self.state = t.old;
+                self.restore_state(t.old);
                 self.instances = t.old_instances;
                 Err(error)
             }
@@ -9703,6 +9941,135 @@ impl Vm {
                                 if !matches!(op, CallImport(_)) {
                                     return Err("invalid native import call mode".into());
                                 }
+                                if let Some(stdlib::Builtin::Dynamic(dynamic)) = stdlib::lookup(*id) {
+                                    match dynamic {
+                                        crate::dynload::DynLibOp::Load => {
+                                            // After a provider read a file, its content lies
+                                            // above the path and the load goes on.
+                                            let loading = match t.loading.take() {
+                                                Some(mut loading) => {
+                                                    let bytes = match stack.pop() {
+                                                        Some(Value::Sequence(_, items)) => {
+                                                            file_bytes(&items)?
+                                                        }
+                                                        _ => {
+                                                            return Err(
+                                                                "missing library file content"
+                                                                    .into(),
+                                                            )
+                                                        }
+                                                    };
+                                                    loading.add(bytes).map(|()| loading)
+                                                }
+                                                None => match stack.last() {
+                                                    Some(Value::String(path)) => self
+                                                        .load_allowed(module)
+                                                        .and_then(|()| {
+                                                            crate::dynload::Loading::new(path)
+                                                        }),
+                                                    _ => {
+                                                        return Err("LoadLib expects a path".into())
+                                                    }
+                                                },
+                                            };
+                                            let outcome = match loading {
+                                                Err(error) => Err(error),
+                                                Ok(mut loading) => match self.load_library(
+                                                    &mut loading,
+                                                    fs_restricted,
+                                                    fs_denied,
+                                                )? {
+                                                    LoadOutcome::Done(outcome) => outcome,
+                                                    LoadOutcome::Read(token, args) => {
+                                                        if callback_depth.is_some()
+                                                            && t.bridge.last().is_none_or(|b| {
+                                                                Some(b.depth) != callback_depth
+                                                            })
+                                                        {
+                                                            return Err("NBP callback external provider not supported yet".into());
+                                                        }
+                                                        self.sequence = self
+                                                            .sequence
+                                                            .checked_add(1)
+                                                            .ok_or("request sequence exhausted")?;
+                                                        let read = crate::fs_contract::FsOp::ReadFile;
+                                                        t.loading = Some(loading);
+                                                        t.pending = Some((
+                                                            self.sequence,
+                                                            read.signature().result,
+                                                            false,
+                                                            PendingSource::Fs(token),
+                                                        ));
+                                                        // The answer runs this instruction again.
+                                                        frame.pc -= 1;
+                                                        return Ok(Some(Execution::AwaitingHost(
+                                                            HostRequest {
+                                                                sequence: self.sequence,
+                                                                function: read.id(),
+                                                                args,
+                                                            },
+                                                        )));
+                                                    }
+                                                },
+                                            };
+                                            pop(stack)?;
+                                            let (identity, error) = match outcome {
+                                                Ok(identity) => (identity, None),
+                                                Err(error) => (String::new(), Some(error.into())),
+                                            };
+                                            stack.push(Value::make(
+                                                Type::Tuple(
+                                                    vec![Type::String, Type::Error].into(),
+                                                ),
+                                                vec![
+                                                    Value::text(&identity)?,
+                                                    Value::Error(error),
+                                                ],
+                                            )?);
+                                        }
+                                        crate::dynload::DynLibOp::Resolve => {
+                                            let slot = pop(stack)?;
+                                            let minor = pop(stack)?;
+                                            let major = pop(stack)?;
+                                            let name = pop(stack)?;
+                                            let library = pop(stack)?;
+                                            let (
+                                                Value::String(library),
+                                                Value::String(name),
+                                                Value::Int(major),
+                                                Value::Int(minor),
+                                                Value::Int(slot),
+                                            ) = (library, name, major, minor, slot)
+                                            else {
+                                                return Err("invalid ResolveFromLib operands".into());
+                                            };
+                                            let scope = frame.scope.clone();
+                                            let error = match self.resolve_export(
+                                                module, &library, &name, major, minor, slot,
+                                            ) {
+                                                Ok(target) => {
+                                                    let callable =
+                                                        self.make_callable(target, None, t, roots)?;
+                                                    let ty = self.program.modules[module].states
+                                                        [crate::limits::position(slot as u64)]
+                                                    .initial
+                                                    .ty();
+                                                    let value = Value::make(ty, vec![callable])?;
+                                                    self.write_state(
+                                                        module,
+                                                        scope.as_ref(),
+                                                        slot as u64,
+                                                        value,
+                                                    )?;
+                                                    None
+                                                }
+                                                Err(error) => Some(error.into()),
+                                            };
+                                            t.stack.push(Value::Error(error));
+                                        }
+                                    }
+                                    continue;
+                                }
                                 if let Some(fs_op) = crate::fs_contract::FsOp::from_id(*id) {
                                     self.require_vm_feature("fs")?;
                                     #[cfg(feature = "without-fs")]
@@ -10335,6 +10702,7 @@ mod resource_budget_tests {
             stack_events: StackEvents::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         }
     }
 

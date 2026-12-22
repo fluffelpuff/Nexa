@@ -64,6 +64,11 @@ if [[ $# -eq 0 ]]; then
     arguments_id=$("$cli" exports "$work/launch.nxb" | awk '$2 == "Arguments" {print $1}')
     names_id=$("$cli" exports "$work/launch.nxb" | awk '$2 == "Names" {print $1}')
     node sdk/web/tests/events-real.mjs "$work/target/wasm32-unknown-unknown/release/nexavm.wasm" "$work/counter.nxb" "$work/launch.nxb" "$arguments_id" "$names_id"
+    "$cli" compile --library --module demo/base --out "$work/dynload-base.nxdynlb" tests/fixtures/dynload-base.nxpp
+    "$cli" compile --library --module demo/math --lib "$work/dynload-base.nxdynlb" --out "$work/dynload-math.nxdynlb" tests/fixtures/dynload-math.nxpp
+    "$cli" compile --out "$work/dynload.nxb" tests/fixtures/dynload.nxpp
+    evaluate_id=$("$cli" exports "$work/dynload.nxb" | awk '$2 == "Evaluate" {print $1}')
+    node sdk/web/tests/dynload-real.mjs "$work/target/wasm32-unknown-unknown/release/nexavm.wasm" "$work/dynload.nxb" "$work/dynload-math.nxdynlb" "$work/dynload-base.nxdynlb" "$evaluate_id"
 else
     printf '%s\n' 'Real WASM/SDK smoke test skipped (--native-only).'
 fi

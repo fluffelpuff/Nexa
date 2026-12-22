@@ -554,6 +554,7 @@ mod tests {
             stack_events: Default::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         let mut local = MemoryAccount::default();
         local.task_execution(&task).unwrap();
@@ -591,6 +592,7 @@ mod tests {
             stack_events: Default::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         let result = Execution::Completed(Some(text.clone()));
         // Both value slots count, but they point at the same immutable payload.
@@ -647,6 +649,7 @@ mod tests {
             stack_events: Default::default(),
             subscriptions: vec![],
             timer_actions: vec![],
+            loading: None,
         };
         let mut account = MemoryAccount {
             reference_roots: Some(Vec::new()),

@@ -42,6 +42,9 @@ use nexa::{linker::Program, *};
 #[cfg(feature = "compiler-cli")]
 use nexa_compiler::compiler;
 use std::{fs, path::Path};
+#[cfg(feature = "compiler-cli")]
+#[path = "project.rs"]
+mod project;
 #[cfg(any(feature = "compiler-cli", feature = "payload-cli"))]
 #[path = "standalone_elf.rs"]
 mod standalone_elf;
@@ -132,7 +135,7 @@ fn run() -> Result<()> {
         .into_iter();
     #[cfg(feature = "compiler-cli")]
     let usage =
-        "usage: nexac compile|fmt|verify|disasm|link-check|exports|std-list|bundle-list ...";
+        "usage: nexac compile|build|update|fmt|verify|disasm|link-check|exports|std-list|bundle-list ...";
     #[cfg(feature = "runtime-cli")]
     let usage = "usage: nxvm verify|run|disasm|link-check|exports|ui-preview|console|ldd|std-list|bundle-list ...";
     #[cfg(not(feature = "payload-cli"))]
@@ -141,7 +144,7 @@ fn run() -> Result<()> {
     let command = "run".to_owned();
     if matches!(command.as_str(), "--help" | "-h") {
         #[cfg(feature = "compiler-cli")]
-        println!("Nexa Compiler: NX# (.nxsh), NX++ (.nxpp) and NexaAssembly (.nxa) to NXBF (.nxb / .nxdynlb)");
+        println!("Nexa Compiler: NX# (.nxsh), NX++ (.nxpp) and NexaAssembly (.nxasm) to NXBF (.nxb / .nxdynlb) and static libraries (.nxa)");
         #[cfg(feature = "runtime-cli")]
         println!("NexaVM: native NXBF (.nxb) runtime");
         println!("{usage}");
@@ -175,14 +178,16 @@ fn run() -> Result<()> {
     #[cfg(feature = "compiler-cli")]
     let mut static_libs = std::collections::BTreeSet::new();
     #[cfg(feature = "compiler-cli")]
+    let mut static_library = false;
+    #[cfg(feature = "compiler-cli")]
     let mut standalone = false;
     #[cfg(feature = "compiler-cli")]
     let mut standalone_target: Option<String> = None;
+    #[cfg(feature = "compiler-cli")]
+    let mut locked = false;
     let mut module_path: Option<String> = None;
     #[cfg(feature = "compiler-cli")]
     let mut library_version: Option<LibraryVersion> = None;
-    #[cfg(feature = "compiler-cli")]
-    let mut export_config: Option<String> = None;
     let mut entry = "Main".to_owned();
     let mut explicit_entry = false;
     let mut values = vec![];
@@ -239,19 +244,33 @@ fn run() -> Result<()> {
             }
             #[cfg(feature = "compiler-cli")]
             "--standalone" => {
-                if command != "compile" || standalone {
-                    return Err("--standalone is only valid once for compile".into());
+                if !matches!(command.as_str(), "compile" | "build") || standalone {
+                    return Err("--standalone is only valid once for compile and build".into());
                 }
                 standalone = true;
             }
             #[cfg(feature = "compiler-cli")]
             "--target" => {
-                if command != "compile" || standalone_target.is_some() {
-                    return Err("--target is only valid once for compile".into());
+                if !matches!(command.as_str(), "compile" | "build") || standalone_target.is_some() {
+                    return Err("--target is only valid once for compile and build".into());
                 }
                 standalone_target = Some(args.next().ok_or("missing target")?);
             }
+            #[cfg(feature = "compiler-cli")]
+            "--locked" => {
+                if !matches!(command.as_str(), "build" | "update") || locked {
+                    return Err("--locked is only valid once for build".into());
+                }
+                locked = true;
+            }
             "--library" => library = true,
+            #[cfg(feature = "compiler-cli")]
+            "--static-library" => {
+                if command != "compile" || static_library {
+                    return Err("--static-library is only valid once for compile".into());
+                }
+                static_library = true;
+            }
             "--module" => {
                 if module_path.is_some() {
                     return Err("duplicate module identity".into());
@@ -265,17 +284,10 @@ fn run() -> Result<()> {
                 }
                 library_version = Some(args.next().ok_or("missing library version")?.parse()?);
             }
-            #[cfg(feature = "compiler-cli")]
-            "--export-config" => {
-                if command != "compile" || export_config.is_some() {
-                    return Err("--export-config is only valid once for compile --library".into());
-                }
-                export_config = Some(args.next().ok_or("missing export configuration path")?);
-            }
             "--disable-feature" => {
                 #[cfg(feature = "compiler-cli")]
-                if command != "compile" {
-                    return Err("--disable-feature is only valid for compile".into());
+                if !matches!(command.as_str(), "compile" | "build") {
+                    return Err("--disable-feature is only valid for compile and build".into());
                 }
                 #[cfg(feature = "runtime-cli")]
                 if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
@@ -291,8 +303,8 @@ fn run() -> Result<()> {
                     return Err("invalid or duplicate network mode".into());
                 }
                 #[cfg(feature = "compiler-cli")]
-                if command != "compile" {
-                    return Err("--net-mode requires compile".into());
+                if !matches!(command.as_str(), "compile" | "build") {
+                    return Err("--net-mode requires compile or build".into());
                 }
                 #[cfg(feature = "runtime-cli")]
                 if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
@@ -345,8 +357,8 @@ fn run() -> Result<()> {
                     return Err("invalid or duplicate filesystem mode".into());
                 }
                 #[cfg(feature = "compiler-cli")]
-                if command != "compile" {
-                    return Err("--fs-mode requires compile".into());
+                if !matches!(command.as_str(), "compile" | "build") {
+                    return Err("--fs-mode requires compile or build".into());
                 }
                 #[cfg(feature = "runtime-cli")]
                 if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
@@ -381,21 +393,28 @@ fn run() -> Result<()> {
                 #[cfg(feature = "compiler-cli")]
                 {
                     let contained = option == "--static-lib";
-                    if contained && command != "compile" {
+                    if contained && !matches!(command.as_str(), "compile") {
                         return Err("--static-lib requires compile".into());
                     }
-                    let path = args.next().ok_or("missing .nxdynlb path")?;
-                    if Path::new(&path).extension().and_then(|s| s.to_str()) != Some("nxdynlb") {
-                        return Err(format!("{option} expects a .nxdynlb file, not alias=path"));
+                    let expected = if contained { "nxa" } else { "nxdynlb" };
+                    let path = args.next().ok_or_else(|| format!("missing .{expected} path"))?;
+                    if Path::new(&path).extension().and_then(|s| s.to_str()) != Some(expected) {
+                        return Err(format!("{option} expects a .{expected} file, not alias=path"));
                     }
                     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                    let module = binary::decode(&bytes)?;
-                    if !module.library {
-                        return Err(format!("{path}: expected a library"));
-                    }
-                    let identity = module
-                        .identity
-                        .ok_or_else(|| format!("{path}: missing library identity"))?;
+                    let (identity, bytes) = if contained {
+                        nexa::static_link::decode_archive(&bytes)
+                            .map_err(|e| format!("{path}: {e}"))?
+                    } else {
+                        let module = binary::decode(&bytes)?;
+                        if !module.library {
+                            return Err(format!("{path}: expected a library"));
+                        }
+                        let identity = module
+                            .identity
+                            .ok_or_else(|| format!("{path}: missing library identity"))?;
+                        (identity, bytes)
+                    };
                     if !valid_import_path(&identity)
                         || libs.iter().any(|(name, _)| name == &identity)
                     {
@@ -618,11 +637,54 @@ fn run() -> Result<()> {
             if !positional.is_empty() {
                 return Err("std-list takes no positional arguments".into());
             }
-            for (path, name, id, sig) in stdlib::catalog() {
+            // `core` holds what system functions such as LoadLib use; it is no package.
+            for (path, name, id, sig) in stdlib::catalog().filter(|e| !e.0.starts_with("core/")) {
                 println!("{path}.{name} {id} {sig:?}");
             }
             for (path, name, id, sig) in stdlib::typed_catalog() {
                 println!("{path}.{name} {id} {sig}");
+            }
+        }
+        #[cfg(feature = "compiler-cli")]
+        "build" | "update" => {
+            if positional.len() > 1 {
+                return Err(format!("{command} takes at most one project directory"));
+            }
+            if library
+                || static_library
+                || module_path.is_some()
+                || library_version.is_some()
+                || !libs.is_empty()
+            {
+                return Err(format!(
+                    "{command} takes its libraries and settings from nexa.toml"
+                ));
+            }
+            let dir = Path::new(positional.first().map_or(".", String::as_str));
+            if command == "update" {
+                if output.is_some()
+                    || !definitions.is_empty()
+                    || !disabled_features.is_empty()
+                    || locked
+                    || standalone
+                    || standalone_target.is_some()
+                {
+                    return Err("update takes only a project directory".into());
+                }
+                project::update(dir)?;
+            } else {
+                let out = project::build(
+                    dir,
+                    &project::BuildOptions {
+                        out: output.as_deref(),
+                        definitions: &definitions,
+                        disabled: &disabled_features,
+                        locked,
+                        target: standalone_target.as_deref(),
+                        standalone,
+                    },
+                )?;
+                println!("{}", out.display());
             }
         }
         #[cfg(feature = "compiler-cli")]
@@ -631,7 +693,20 @@ fn run() -> Result<()> {
                 return Err("expected source files".into());
             }
             let out = output.ok_or("--out required")?;
-            let extension = if library { "nxdynlb" } else { "nxb" };
+            if static_library && (library || standalone || standalone_target.is_some()) {
+                return Err(
+                    "--static-library cannot be combined with --library, --standalone or --target"
+                        .into(),
+                );
+            }
+            // A static library is compiled like a library but contains no others: like
+            // an `.a` file in C, its own static libraries are only known to the compiler.
+            if static_library {
+                static_libs.clear();
+            }
+            let output_extension = if static_library { "nxa" } else { "nxdynlb" };
+            let library = library || static_library;
+            let extension = if library { output_extension } else { "nxb" };
             let wasm_target = standalone_target.as_deref() == Some("wasm32-unknown-unknown");
             if (standalone && (wasm_target || standalone_target.is_none() || library))
                 || (!standalone && standalone_target.is_some() && !wasm_target)
@@ -646,31 +721,33 @@ fn run() -> Result<()> {
                 return Err(format!("output must end in .{extension}"));
             }
             if library && module_path.is_none() {
-                return Err("--library requires --module LIBRARY_PATH".into());
+                return Err("--library and --static-library require --module LIBRARY_PATH".into());
             }
             if !library && library_version.is_some() {
                 return Err("--library-version requires --library".into());
-            }
-            if !library && export_config.is_some() {
-                return Err("--export-config requires --library".into());
             }
             let mut sources = vec![];
             let mut language = None;
             let mut assembly = None;
             for p in &positional {
                 let source_extension = Path::new(p).extension().and_then(|s| s.to_str());
-                let is_assembly = source_extension == Some("nxa");
+                let is_assembly = source_extension == Some("nxasm");
                 if assembly.is_some_and(|previous| previous != is_assembly) {
                     return Err("cannot mix NexaAssembly and NX source files in one module".into());
                 }
                 assembly = Some(is_assembly);
                 let profile = match source_extension {
-                    Some("nxpp" | "nxa") => Language::PlusPlus,
+                    Some("nxpp" | "nxasm") => Language::PlusPlus,
                     Some("nxsh") => Language::Sharp,
                     Some("nxb" | "nxdynlb") => {
                         return Err("NXBF binary files are not Nexa sources".into())
                     }
-                    _ => return Err(format!("{p}: source must end in .nxsh or .nxpp or .nxa")),
+                    Some("nxa") => {
+                        return Err(format!(
+                            "{p}: a static library is no source; give it with --static-lib"
+                        ))
+                    }
+                    _ => return Err(format!("{p}: source must end in .nxsh or .nxpp or .nxasm")),
                 };
                 if language.is_some_and(|previous| previous != profile) {
                     return Err("cannot mix NX# and NX++ source files in one module".into());
@@ -707,11 +784,6 @@ fn run() -> Result<()> {
                 )
                 .map_err(|e| compiler::name_sources(&e, &positional))?;
                 m.execution.disabled_features = disabled;
-                if let Some(path) = export_config {
-                    let text = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-                    nexa_compiler::export_config::apply(&mut m, &text)
-                        .map_err(|e| format!("{path}: {e}"))?;
-                }
                 m
             } else {
                 let directories = positional
@@ -723,10 +795,6 @@ fn run() -> Result<()> {
                             .to_path_buf()
                     })
                     .collect::<Vec<_>>();
-                let config = export_config
-                    .as_ref()
-                    .map(|path| fs::read_to_string(path).map_err(|e| format!("{path}: {e}")))
-                    .transpose()?;
                 let compiled = if wasm_target {
                     compiler::compile_for_wasm(
                         &refs,
@@ -736,7 +804,6 @@ fn run() -> Result<()> {
                         &registry,
                         language,
                         library_version,
-                        config.as_deref(),
                         &definitions,
                         &directories,
                         &checked_features,
@@ -760,7 +827,6 @@ fn run() -> Result<()> {
                         &registry,
                         language,
                         library_version,
-                        config.as_deref(),
                         &definitions,
                         &directories,
                         &checked_features,
@@ -770,7 +836,9 @@ fn run() -> Result<()> {
             };
             // Assembly already carries the whole profile.
             m.execution.disabled_features = compiler::compiler_profile(&disabled_features)?;
-            let bytes = if static_libs.is_empty() {
+            let bytes = if static_library {
+                nexa::static_link::encode_archive(&m)?
+            } else if static_libs.is_empty() {
                 binary::nxbf::encode_module(&m)?
             } else {
                 nexa::static_link::link(&m, &libs, &static_libs)?

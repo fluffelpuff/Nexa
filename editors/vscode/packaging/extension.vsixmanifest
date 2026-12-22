@@ -4,7 +4,7 @@
     <Identity Language="en-US" Id="nexa-languages" Version="1.0.2" Publisher="nexa-local" />
     <DisplayName>Nexa Languages (NX++ / NX# / NexaAssembly)</DisplayName>
     <Description xml:space="preserve">Language support for Nexa 1.0.0: NX++, NX# and NexaAssembly syntax highlighting, snippets, code completion and NX formatting.</Description>
-    <Tags>nxpp,nxsh,nxa,nexa</Tags>
+    <Tags>nxpp,nxsh,nxasm,nexa</Tags>
     <Categories>Programming Languages,Snippets</Categories>
     <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.75.0" /><Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" /><Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" /><Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="" /></Properties>
     <License>extension/LICENSE.txt</License>

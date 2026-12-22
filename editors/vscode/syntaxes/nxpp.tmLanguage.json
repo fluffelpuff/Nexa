@@ -15,6 +15,9 @@
       "include": "#compiler-directive"
     },
     {
+      "include": "#export-version"
+    },
+    {
       "include": "#unsupported-directive"
     },
     {
@@ -137,8 +140,12 @@
     "eventDeclaration": {
       "match": "\\b(event|onevent)\\s+((?:[A-Za-z_][A-Za-z0-9_]*::)?[A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
       "captures": {
-        "1": { "name": "keyword.control.nexa" },
-        "2": { "name": "entity.name.function.nexa" }
+        "1": {
+          "name": "keyword.control.nexa"
+        },
+        "2": {
+          "name": "entity.name.function.nexa"
+        }
       }
     },
     "declaration": {
@@ -185,7 +192,7 @@
       "name": "entity.name.function.call.nexa"
     },
     "compiler-directive": {
-      "match": "^\\s*(#(?:define|undef|if|elif|else|ifdef|ifndef|end|assert|error|warning|message|diagnostic|switch|case|default|opcode|opcodel|registry|registryl|embed|embedl)\\b)",
+      "match": "^\\s*(#(?:define|undef|if|elif|else|ifdef|ifndef|end|assert|error|warning|message|diagnostic|switch|case|default|opcode|opcodel|registry|registryl|dynlib|dynlibl|embed|embedl)\\b)",
       "captures": {
         "1": {
           "name": "keyword.control.directive.nexa"
@@ -223,7 +230,7 @@
           "include": "#comment"
         },
         {
-          "include": "source.nxa"
+          "include": "source.nxasm"
         }
       ]
     },
@@ -238,9 +245,26 @@
       },
       "patterns": [
         {
-          "include": "source.nxa"
+          "include": "source.nxasm"
         }
       ]
+    },
+    "export-version": {
+      "match": "^\\s*(\\[)\\s*(version|variants)\\b([^\\]\\n]*)(\\])",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.attribute.nexa"
+        },
+        "2": {
+          "name": "keyword.other.attribute.nexa"
+        },
+        "3": {
+          "name": "meta.attribute.arguments.nexa"
+        },
+        "4": {
+          "name": "punctuation.definition.attribute.nexa"
+        }
+      }
     }
   }
 }

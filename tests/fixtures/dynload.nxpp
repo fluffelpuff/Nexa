@@ -1,0 +1,17 @@
+#dynlib
+	Add (int, int) -> int = ADD
+#end
+
+fn Main() {}
+
+export fn Evaluate(string path) int {
+	string lib, error err = LoadLib(path);
+	if err != nil {
+		return -1;
+	}
+	err = ResolveFromLib(lib, ADD);
+	if err != nil {
+		return -2;
+	}
+	return ADD(20, 2);
+}

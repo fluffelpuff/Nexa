@@ -440,6 +440,16 @@ fn library_versions_checked_on_every_dependency_edge() {
     }
 }
 
+/// Compiles the NX# library `src` as `identity` with an optional release `version`.
+fn library(
+    src: &str,
+    identity: &str,
+    r: &contracts::Registry,
+    version: Option<LibraryVersion>,
+) -> Result<Module> {
+    nexa_compiler::compiler::compile_versioned_for_language(&[src], true, Some(identity), &[], r, Language::Sharp, version)
+}
+
 /// A new default export must not silently redirect previously compiled callers.
 #[test]
 fn exact_function_versions_and_default_exports() {
@@ -452,24 +462,20 @@ fn exact_function_versions_and_default_exports() {
     );
     let src = "@use math \"math\"\nexport fn Evaluate() int {\n\treturn math::Answer();\n}\n";
     let old_app = build(src, None, &[("math".into(), old_lib)], &r);
-    let mut updated = binary::decode(&build(
-        "export fn AnswerOld() int {\n\treturn 42;\n}\nexport fn Answer() int {\n\treturn 84;\n}\n",
-        Some("math"),
-        &[],
+    let mut updated = library(
+        "[version Answer@1.0]\nexport fn AnswerOld() int {\n\treturn 42;\n}\n[version Answer@2.0 default]\nexport fn Answer() int {\n\treturn 84;\n}\n",
+        "math",
         &r,
-    ))
-    .unwrap();
-    updated.library_version = Some("1.1.0".parse().unwrap());
-    let v2 = SymbolVersion { major: 2, minor: 0 };
-    nexa_compiler::export_config::apply(
-        &mut updated,
-        "Answer 1.0 AnswerOld\nAnswer 2.0 Answer default",
+        Some("1.1.0".parse().unwrap()),
     )
     .unwrap();
+    let v2 = SymbolVersion { major: 2, minor: 0 };
     let bytes = binary::encode(&updated).unwrap();
     let (_, _, metadata) = binary::read_linking_metadata(&bytes).unwrap();
     assert_eq!(metadata.function_exports, updated.function_exports);
-    assert_eq!(binary::decode(&bytes).unwrap(), updated);
+    let mut expected = updated.clone();
+    expected.language = Language::PlusPlus;
+    assert_eq!(binary::decode(&bytes).unwrap(), expected);
     let mut libs = vec![("math".into(), bytes)];
     let new_app = build(src, None, &libs, &r);
     assert_eq!(
@@ -523,29 +529,19 @@ fn exact_function_versions_and_default_exports() {
 #[test]
 fn type_and_component_versions_are_exact() {
     let r = contracts::parse(include_str!("fixtures/ui.rows")).unwrap();
-    let src = "export struct Pair {\n\tint a;\n\tint b;\n}\nexport component Counter(int n) {\n\tviewnml {\n\t\t<text>{n}</text>\n\t}\n}\n";
-    let mut libs = vec![("widget".into(), build(src, Some("widget"), &[], &r))];
+    let pair = "export struct Pair {\n\tint a;\n\tint b;\n}\n";
+    let counter = "export component Counter(int n) {\n\tviewnml {\n\t\t<text>{n}</text>\n\t}\n}\n";
+    let src = format!("{pair}{counter}");
+    let mut libs = vec![("widget".into(), build(&src, Some("widget"), &[], &r))];
     let source = "@use widget \"widget\"\ncomponent Main() {\n\tviewnml {\n\t\t<widget::Counter n={42}/>\n\t}\n}\n";
     let app = build(source, None, &libs, &r);
-    let compile = |config| {
-        nexa_compiler::compiler::compile_configured_for_language(
-            &[src],
-            true,
-            Some("widget"),
-            &[],
-            &r,
-            Language::Sharp,
-            None,
-            config,
-        )
-        .unwrap()
-    };
-    libs[0].1 = binary::encode(&compile("type Pair 2.0 Pair default")).unwrap();
+    let compile = |src: String| binary::encode(&library(&src, "widget", &r, None).unwrap()).unwrap();
+    libs[0].1 = compile(format!("[version 2.0]\n{pair}{counter}"));
     assert!(Program::link_with_registry(&app, &libs, &r)
         .err()
         .unwrap()
         .contains("type contract mismatch"));
-    libs[0].1 = binary::encode(&compile("component Counter 2.0 Counter default")).unwrap();
+    libs[0].1 = compile(format!("{pair}[version 2.0]\n{counter}"));
     assert!(Program::link_with_registry(&app, &libs, &r)
         .err()
         .unwrap()
@@ -554,64 +550,54 @@ fn type_and_component_versions_are_exact() {
     assert!(Program::link_with_registry(&fresh, &libs, &r).is_ok());
 }
 
+/// `[version ...]` lines are checked in the source; a wrong one stops compilation.
 #[test]
-fn export_configuration_validation_is_atomic() {
+fn version_lines_in_source() {
     let r = contracts::Registry::default();
-    let source = "export fn Old() int {\n\treturn 1;\n}\nexport fn New() int {\n\treturn 2;\n}\nexport fn Other() int {\n\treturn 3;\n}\nfn Private() int {\n\treturn 4;\n}\n";
-    let mut lib = binary::decode(&build(source, Some("math"), &[], &r)).unwrap();
-    let original = lib.clone();
-    for config in [
-        "Answer 1.0 Missing default",
-        "Answer 1.0 Private default",
-        "Answer 1.0.0 Old",
-        "Answer 01.0 Old",
-        "Answer -1.0 Old",
-        "Answer 18446744073709551616.0 Old",
-        "Answer 1.0 Old typo",
-        "Answer 1.0 Old\nAnswer 1.0 New default",
-        "Answer 1.0 Old default\nAnswer 2.0 New default",
-        "Other 1.0 Old default",
-        "Answer 1.0 Old\ninvalid",
+    let old = "export fn Old() int {\n\treturn 1;\n}\n";
+    let new = "export fn New() int {\n\treturn 2;\n}\n";
+    let other = "export fn Other() int {\n\treturn 3;\n}\n";
+    let private = "fn Private() int {\n\treturn 4;\n}\n";
+    for (source, error) in [
+        (format!("[version Answer@1.0]\n{private}"), "above an exported declaration"),
+        (format!("[version Answer@1.0.0]\n{old}"), "expected `]`"),
+        (format!("[version Answer@01.0]\n{old}"), "invalid version"),
+        (format!("[version Answer@18446744073709551616.0]\n{old}"), "invalid version"),
+        (format!("[version Answer@1.0 typo]\n{old}"), "expected `]`"),
+        (format!("[version Answer@1.0]\n{old}[version Answer@1.0 default]\n{new}"), "exported twice"),
+        (format!("[version Answer@1.0 default]\n{old}[version Answer@2.0 default]\n{new}"), "exactly one"),
+        (format!("[version Answer@1.0]\n{old}[version Answer@2.0]\n{new}"), "exactly one"),
+        (format!("[version Other@2.0]\n{old}{other}"), "without [version]"),
+        (format!("[version Answer@1.0]\n\n{old}"), "directly above"),
+        (format!("[version 1.0]\n[version 2.0]\n{old}"), "only one [version]"),
+        (format!("[variants Old]\n{old}"), "[variants] belongs above an exported interface"),
+        (format!("[release 1.0]\n{old}"), "expected [version ...]"),
+        (format!("{old}[version 2.0]\n"), "above an exported declaration"),
     ] {
-        assert!(
-            nexa_compiler::export_config::apply(&mut lib, config).is_err(),
-            "{config}"
-        );
-        assert_eq!(lib, original);
+        let err = library(&source, "math", &r, None).err().unwrap_or_default();
+        assert!(err.contains(error), "{source}: {err}");
     }
-    nexa_compiler::export_config::apply(
-        &mut lib,
-        "# exports\nAnswer 1.0 Old # old\nAnswer 2.0 New default\n",
+    let app = compiler::compile_named(&[&format!("[version 2.0]\n{old}")], false, None, &[], &r);
+    assert!(app.err().unwrap().contains("only valid in libraries"));
+    let lib = library(
+        &format!("[version Answer@1.0]\n{old}[version Answer@2.0 default]\n{new}{other}"),
+        "math",
+        &r,
+        None,
     )
     .unwrap();
     assert!(lib.default_function_export("Old").is_none());
     assert!(lib.default_function_export("New").is_none());
-    assert_eq!(
-        lib.default_function_export("Other"),
-        original.default_function_export("Other")
-    );
+    assert_eq!(lib.default_function_export("Other").unwrap().version, SymbolVersion::INITIAL);
     assert_eq!(
         lib.default_function_export("Answer").unwrap().version,
         SymbolVersion { major: 2, minor: 0 }
     );
-    let bytes = binary::encode(&lib).unwrap();
-    let mut expected = lib.clone();
-    expected.language = if expected.ui.is_some() {
-        Language::Sharp
-    } else {
-        Language::PlusPlus
-    };
-    assert_eq!(binary::decode(&bytes).unwrap(), expected);
-    let mut app = binary::decode(&build(
-        "export fn Evaluate() int {\n\treturn 1;\n}\n",
-        None,
-        &[],
-        &r,
-    ))
-    .unwrap();
-    assert!(
-        nexa_compiler::export_config::apply(&mut app, "Evaluate 1.0 Evaluate default").is_err()
-    );
+    let single = library(&format!("[version 3.1]\n{old}"), "math", &r, None).unwrap();
+    let export = single.default_function_export("Old").unwrap();
+    assert_eq!(export.version, SymbolVersion { major: 3, minor: 1 });
+    assert_eq!(nexa_compiler::compiler::formatter::format(&format!("[version Answer@2.0 default]\n{old}")).unwrap(),
+        format!("[version Answer@2.0 default]\n{old}"));
 }
 
 /// The two public versions retain separate nominal identities and component IDs.
@@ -634,12 +620,14 @@ export component Counter(int n) {
 	}
 }
 "#;
-    let updated = r#"export struct MeterOld {
+    let updated = r#"[version Meter@1.0]
+export struct MeterOld {
 	int value;
 }
 export fn MeterOld::Read(self) int {
 	return self.value;
 }
+[version Meter@2.0 default]
 export struct MeterNew {
 	int value;
 	int extra;
@@ -647,31 +635,30 @@ export struct MeterNew {
 export fn MeterNew::Read(self) int {
 	return self.value + self.extra;
 }
+[version Reader@1.0]
+[variants MeterOld]
 export interface ReaderOld {
 	Read() int;
 }
+[version Reader@2.0 default]
+[variants MeterNew]
 export interface ReaderNew {
 	Read() int;
 }
+[version Counter@1.0]
 export component CounterOld(int n) {
 	viewnml {
 		<text>{n}</text>
 	}
 }
+[version Counter@2.0 default]
 export component CounterNew(int n, int extra) {
 	viewnml {
 		<text>{n}</text>
 	}
 }
 "#;
-    let config = "type Meter 1.0 MeterOld\n\
-                  type Meter 2.0 MeterNew default\n\
-                  type Reader 1.0 ReaderOld\n\
-                  type Reader 2.0 ReaderNew default\n\
-                  interface-variants ReaderOld MeterOld\n\
-                  interface-variants ReaderNew MeterNew\n\
-                  component Counter 1.0 CounterOld\n\
-                  component Counter 2.0 CounterNew default\n";
+    assert_eq!(nexa_compiler::compiler::formatter::format(updated).unwrap(), updated);
     let mut libs = vec![("widget".into(), build(old, Some("widget"), &[], &r))];
     let old_source = r#"@use widget "widget"
 export fn Evaluate() int {
@@ -685,19 +672,15 @@ component Main() {
 }
 "#;
     let old_app = build(old_source, None, &libs, &r);
-    let lib = nexa_compiler::compiler::compile_configured_for_language(
-        &[updated],
-        true,
-        Some("widget"),
-        &[],
+    let lib = library(
+        updated,
+        "widget",
         &r,
-        Language::Sharp,
         Some(LibraryVersion {
             major: 1,
             minor: 1,
             patch: 0,
         }),
-        config,
     )
     .unwrap();
     assert_eq!(lib.type_exports.len(), 4);
@@ -743,53 +726,24 @@ component Main() {
 }
 
 #[test]
-fn contract_export_configuration_rejects_invalid_bindings() {
+fn version_lines_reject_invalid_type_and_component_bindings() {
     let r = contracts::parse(include_str!("fixtures/ui.rows")).unwrap();
-    let source = r#"export struct First {
-	int value;
-}
-export struct Second {
-	int value;
-}
-struct Private {
-	int value;
-}
-export component One() {
-	viewnml {
-		<text>one</text>
-	}
-}
-export component Two() {
-	viewnml {
-		<text>two</text>
-	}
-}
-"#;
-    for config in [
-        "type Item 1.0 First default\ntype Item 1.0 Second",
-        "type Item 1.0 First default\ntype Item 2.0 Second default",
-        "type Item 1.0 Private default",
-        "type Private 1.0 First default",
-        "type Item 1.0 First\ntype Alias 2.0 First default",
-        "component Item 1.0 One default\ncomponent Item 1.0 Two",
-        "component Item 1.0 One default\ncomponent Item 2.0 Two default",
-        "component Item 1.0 Missing default",
-        "type Item 1.0 First default\ninterface-variants First Second",
+    let first = "export struct First {\n\tint value;\n}\n";
+    let second = "export struct Second {\n\tint value;\n}\n";
+    let one = "export component One() {\n\tviewnml {\n\t\t<text>one</text>\n\t}\n}\n";
+    let two = "export component Two() {\n\tviewnml {\n\t\t<text>two</text>\n\t}\n}\n";
+    let reader = "export interface Reader {\n\tRead() int;\n}\n";
+    for source in [
+        format!("[version Item@1.0 default]\n{first}[version Item@1.0]\n{second}"),
+        format!("[version Item@1.0 default]\n{first}[version Item@2.0 default]\n{second}"),
+        format!("[version Item@1.0]\nstruct Private {{\n\tint value;\n}}\n"),
+        format!("[version Second@1.0]\n{first}{second}"),
+        format!("[version Item@1.0 default]\n{one}[version Item@1.0]\n{two}"),
+        format!("[version Item@1.0 default]\n{one}[version Item@2.0 default]\n{two}"),
+        format!("[variants First]\n{first}"),
+        format!("[variants Missing]\n{reader}"),
     ] {
-        assert!(
-            nexa_compiler::compiler::compile_configured_for_language(
-                &[source],
-                true,
-                Some("widget"),
-                &[],
-                &r,
-                Language::Sharp,
-                None,
-                config
-            )
-            .is_err(),
-            "accepted {config}"
-        );
+        assert!(library(&source, "widget", &r, None).is_err(), "accepted {source}");
     }
 }
 

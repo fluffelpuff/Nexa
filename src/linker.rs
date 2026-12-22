@@ -157,8 +157,12 @@ impl Libraries {
                 "library {path} is part of the program and also of {source}"
             )),
             Some(known) if *known == module => Ok(()),
+            // Libraries keep only the parts of a static library they need, so two of
+            // them may hold different parts of it.
             Some(_) => Err(format!(
-                "library {path} in {source} differs from the {path} of another library"
+                "library {path} in {source} differs from the {path} of another library: \
+                 each holds the parts it needs or another version; give {path} to them \
+                 with --lib instead, or link all of them into the program as static libraries"
             )),
         }
     }
@@ -444,6 +448,99 @@ impl Program {
         Self::resolve(app, libs, None, None).map(|_| ())
     }
 
+    /// Identities of the libraries this program has linked.
+    #[cfg(feature = "runtime")]
+    pub(crate) fn library_identities(&self) -> BTreeSet<String> {
+        self.module_identities
+            .iter()
+            .filter_map(|m| match m {
+                ModuleIdentity::Library(path) => Some(path.clone()),
+                ModuleIdentity::Application => None,
+            })
+            .collect()
+    }
+
+    /// Links library files into a copy of this running program. `files` holds identity
+    /// and NXBF bytes, the library asked for first. A library the program already has is
+    /// used as it is, and must have the version a file brings. Returns the new program, or
+    /// `None` if the library asked for is already linked, and the library's position. The
+    /// positions of all modules the program had stay as they are.
+    #[cfg(feature = "runtime")]
+    pub(crate) fn extend(&self, files: &[(String, Vec<u8>)]) -> Result<(Option<Self>, usize)> {
+        let (path, _) = files.first().ok_or("missing library")?;
+        let path = path.clone();
+        let mut libraries = Libraries::collect(Vec::new(), files)?;
+        let mut aliases = BTreeMap::new();
+        for (index, identity) in self.module_identities.iter().enumerate() {
+            let ModuleIdentity::Library(identity) = identity else {
+                continue;
+            };
+            let linked = &self.modules[index];
+            if let Some(copy) = libraries.modules.get(identity) {
+                if copy.library_version != linked.library_version {
+                    return Err(format!(
+                        "library {identity} is already loaded in another version"
+                    ));
+                }
+            }
+            aliases.insert(identity.clone(), index);
+            libraries.modules.insert(identity.clone(), linked.clone());
+        }
+        if let Some(index) = aliases.get(&path) {
+            return Ok((None, *index));
+        }
+        let root = libraries.modules.remove(&path).ok_or("missing library")?;
+        let roots: Vec<String> = root
+            .dependencies
+            .iter()
+            .chain(libraries.modules.values().flat_map(|m| &m.dependencies))
+            .cloned()
+            .collect();
+        embedded::complete(&mut libraries.modules, &roots)?;
+        let order = dependency_order(&root, &libraries.modules)?;
+        features::require_compiler_feature(&self.modules[0].execution.disabled_features, "dynlibs")?;
+        let linked = self.modules.len();
+        let mut modules = self.modules.clone();
+        let mut module_identities = self.module_identities.clone();
+        let mut external = self.external.clone();
+        let mut root = Some(root);
+        for name in order.iter().chain(std::iter::once(&path)) {
+            if aliases.contains_key(name) {
+                continue;
+            }
+            let module = if *name == path {
+                root.take().ok_or("missing library")?
+            } else {
+                libraries.modules.remove(name).ok_or("missing library")?
+            };
+            // A library of the program holds only what the program needs.
+            if let Some(needed) = module
+                .dependencies
+                .iter()
+                .find(|d| aliases.get(*d).is_some_and(|i| *i < linked && !self.external[*i]))
+            {
+                return Err(format!(
+                    "dynamic library {name} cannot use the statically linked library {needed}"
+                ));
+            }
+            aliases.insert(name.clone(), modules.len());
+            module_identities.push(ModuleIdentity::Library(name.clone()));
+            external.push(true);
+            modules.push(module);
+        }
+        let index = *aliases.get(&path).ok_or("missing library")?;
+        let program = Self::finish(
+            modules,
+            module_identities,
+            &aliases,
+            external,
+            Some(&self.registry),
+            None,
+            linked,
+        )?;
+        Ok((Some(program), index))
+    }
+
     fn resolve(
         app: &[u8],
         libs: &[(String, Vec<u8>)],
@@ -477,6 +574,29 @@ impl Program {
             module_identities.push(ModuleIdentity::Library(path.clone()));
             modules.push(supplied.remove(&path).ok_or("missing library")?);
         }
+        Self::finish(
+            modules,
+            module_identities,
+            &aliases,
+            #[cfg(feature = "runtime")]
+            external,
+            registry,
+            adapter,
+            0,
+        )
+    }
+
+    /// Links `modules`. Their first `linked` entries were linked and qualified before,
+    /// as part of a running program; `aliases` gives the position of each library.
+    fn finish(
+        mut modules: Vec<Module>,
+        module_identities: Vec<ModuleIdentity>,
+        aliases: &BTreeMap<String, usize>,
+        #[cfg(feature = "runtime")] external: Vec<bool>,
+        registry: Option<&contracts::Registry>,
+        adapter: Option<&mut dyn FnMut(crate::foreign::ForeignLanguage) -> Result<()>>,
+        linked: usize,
+    ) -> Result<Self> {
         // Bind foreign contracts to their defining module, never to an import
         // alias chosen by the caller. Reject cross-module ID claims.
         let mut foreign_owners = BTreeMap::new();
@@ -861,7 +981,7 @@ impl Program {
         // verification and link checks, normalize only runtime copies to the
         // defining library's identity. Live values never need rebasing.
         if registry.is_some() {
-            for m in &mut modules {
+            for m in modules.iter_mut().skip(linked) {
                 let Some(path) = m.identity.as_deref() else {
                     continue;
                 };

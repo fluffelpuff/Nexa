@@ -688,7 +688,6 @@ fn ui_range_obeys_compiler_and_vm_feature_profiles() {
         &r,
         Language::Sharp,
         None,
-        None,
         &[],
         &[],
         &disabled

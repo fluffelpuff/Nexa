@@ -1,40 +1,40 @@
 {
   "name": "NexaAssembly",
-  "scopeName": "source.nxa",
+  "scopeName": "source.nxasm",
   "patterns": [
     {
-      "name": "comment.line.double-slash.nxa",
+      "name": "comment.line.double-slash.nxasm",
       "match": "//.*$"
     },
     {
-      "name": "string.quoted.double.nxa",
+      "name": "string.quoted.double.nxasm",
       "begin": "\"",
       "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.nxa",
+          "name": "constant.character.escape.nxasm",
           "match": "\\\\."
         }
       ]
     },
     {
-      "name": "keyword.control.nxa",
+      "name": "keyword.control.nxasm",
       "match": "\\b(?:fn|export|import|async|locals|registry|event|state|struct|type|context|vstack|slot|entry|member|public|private|TRAP|SKIP)\\b"
     },
     {
-      "name": "support.function.opcode.nxa",
+      "name": "support.function.opcode.nxasm",
       "match": "\\b(?:Const|LoadLocal|StoreLocal|LoadState|StoreState|Add|Sub|Mul|Div|Rem|Neg|Eq|Lt|Le|Not|And|Or|Call|CallImport|Jump|JumpFalse|Pop|Return|CallHost|ToText|Concat|Make|Field|SetField|Index|Len|Append|SetIndex|RemoveKey|IsSome|UnwrapOr|Unwrap|Slice|AwaitCall|AwaitHost|AwaitImport|DeferCall|DeferImport|ErrorNew|ErrorMessage|Convert|RangeKey|RangeValue|LoopEnter|LoopBack|Emit|ScheduleTimer|CancelTimer|CancelTask|ContextCreate|ContextLoad|ContextStore|RefEqual|FunctionRef|FunctionRefImport|ContextFunctionRef|CallIndirect|AwaitIndirect|CallContext|AwaitContext|VStackCreate|VStackSetBudget|VStackStart|VStackStatus|VStackCancel|VStackYield|VStackSuspend|VStackResume|VStackJoin|VStackFunctionRef|SubscribeHost|UnsubscribeHost|CallNSI|AwaitNSI|SubscribeNSI|UnsubscribeNSI|Feature|RestrictOpcode|JumpFalseBlock|Info)\\b"
     },
     {
-      "name": "storage.type.nxa",
+      "name": "storage.type.nxasm",
       "match": "\\b(?:int|byte|float64|bool|string|error|void|map|any|numeric|comparable|callable|HostSubscription|NsiSubscription)\\b"
     },
     {
-      "name": "constant.language.nxa",
+      "name": "constant.language.nxasm",
       "match": "\\b(?:true|false|nil)\\b"
     },
     {
-      "name": "constant.numeric.nxa",
+      "name": "constant.numeric.nxasm",
       "match": "\\b(?:0x[0-9a-fA-F]+|[0-9]+(?:\\.[0-9]+)?)\\b"
     }
   ]

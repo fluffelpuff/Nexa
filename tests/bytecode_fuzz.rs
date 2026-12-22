@@ -652,7 +652,7 @@ fn assembly_corpus() -> Vec<String> {
         .filter_map(|rest| rest.split_once("\"#").map(|(source, _)| source.into()))
         .collect();
     let guide = include_str!("../docs/ASSEMBLY.md");
-    let example = guide.split_once("```nxa\n").unwrap().1;
+    let example = guide.split_once("```nxasm\n").unwrap().1;
     sources.push(example.split_once("\n```").unwrap().0.into());
     sources
 }
