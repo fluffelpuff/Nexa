@@ -352,7 +352,7 @@ impl Providers {
         contracts::check_args(&request.function.signature.args, &request.args)?;
         let mut bytes = vec![];
         for value in &request.args {
-            binary::append_value(&mut bytes, value);
+            binary::append_native_value(&mut bytes, value);
         }
         let library = &self.libraries[endpoint.library];
         let result = library
@@ -370,7 +370,7 @@ impl Providers {
         Ok((index, result?))
     }
     fn decode_response(&self, index: usize, bytes: &[u8]) -> Result<Option<Value>> {
-        let mut values = binary::read_values(bytes)?;
+        let mut values = binary::read_native_values(bytes)?;
         match (
             self.functions[index].contract.signature.result.as_ref(),
             values.len(),
@@ -588,7 +588,7 @@ impl Providers {
                 if let Some(bytes) =
                     self.libraries[s.library].invoke(POLL_EVENT, s.token, &s.row, &[])?
                 {
-                    let args = binary::read_values(&bytes)?;
+                    let args = binary::read_native_values(&bytes)?;
                     vm.enqueue_system_event(&s.handle, &s.event, &args)?;
                 }
             }

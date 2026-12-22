@@ -1,6 +1,6 @@
 # Standard library
 
-565 functions in 63 packages, plus 28 `info` functions. `nexac std-list` prints the raw list.
+573 functions in 65 packages, plus 28 `info` functions. `nexac std-list` prints the raw list.
 
 ## Using a package
 
@@ -38,7 +38,9 @@ fn Main() {
 Functions with a single result cannot report an error this way. If they fail, as
 file and network functions can, the execution stops.
 
-Lists, texts and archives hold at most 65,535 items or bytes.
+Lists and texts have no fixed maximum size. A function whose result does not fit the
+memory budget of the host stops with `memory budget exceeded`. The ZIP functions write
+the classic format, which holds up to 65,534 files of less than 4 GiB each.
 
 ## Text input and output
 
@@ -56,6 +58,8 @@ Lists, texts and archives hold at most 65,535 items or bytes.
 | [`encoding`](#encoding-text-encodings-of-bytes) | Text encodings of bytes | 16 |
 | [`bytes`](#bytes-byte-lists) | Byte lists | 5 |
 | [`time`](#time-calendar) | Calendar | 11 |
+| [`args`](#args-program-arguments) | Program arguments | 3 |
+| [`env`](#env-environment-variables) | Environment variables | 5 |
 | [`privacy`](#privacy-screen-privacy-state) | Screen privacy state | 4 |
 | [`format`](#format-formatting-for-people) | Formatting for people | 15 |
 | [`json`](#json-json) | JSON | 11 |
@@ -244,6 +248,70 @@ A timestamp is in seconds since 1970-01-01 UTC, years 1 to 9999. There are no ti
 | `Weekday(int timestamp)` | `(int, error)` | 1 = Monday to 7 = Sunday. |
 | `AddDays(int timestamp, int days)` | `(int, error)` | Add days of 86,400 seconds. |
 | `DayOfYear(int timestamp)` | `(int, error)` | Starting at 1. |
+
+## args: Program arguments
+
+`@use args`
+
+The list the program was started with. It does not change while the program runs.
+How a host passes it: [HOSTING.md](HOSTING.md#arguments-and-environment-variables).
+
+| Function | Result | |
+|---|---|---|
+| `Count()` | `int` | Number of entries, the program name included. Always at least 1. |
+| `Get(int index)` | `(string, error)` | One entry, starting at 0. Any other index is an error. |
+| `All()` | `string[]` | The whole list. |
+
+Index 0 names the program: the path of the `.nxb` file under `nxvm`, the path of
+the executable for a standalone executable, `web://` and the file name in the
+browser. It is empty if the host sets no name.
+
+```nexa
+@use(
+	args,
+	text,
+)
+
+fn Main() {
+	for int i, string argument = range args::All() {
+		text::PrintLine(argument);
+	}
+}
+```
+
+```bash
+nxvm run app.nxb -- first "second with spaces"
+```
+
+These functions may be used in a view.
+
+## env: Environment variables
+
+`@use env`
+
+| Function | Result | |
+|---|---|---|
+| `Get(string name)` | `(string, error)` | The value. A variable that is not set is an error, an empty one is `""`. |
+| `Has(string name)` | `bool` | Whether the variable is set. |
+| `Names()` | `string[]` | All names in ascending order. |
+| `Set(string name, string value)` | `error` | Set or replace a variable. |
+| `Remove(string name)` | `error` | Remove a variable. Not an error if it is not set. |
+
+`Set` and `Remove` change only what this program sees. The shell, the host process
+and other VMs keep their values.
+
+A name must not be empty and must not contain `=` or a zero character, a value no
+zero character. A refused change leaves everything as it was. Names and values
+together are limited to 16 MiB. On Windows, `nxvm` treats upper and lower case in
+names as equal.
+
+`nxvm` shows the program every variable of its process unless told otherwise, see
+[HOSTING.md](HOSTING.md#arguments-and-environment-variables). A variable whose name
+or value is not valid UTF-8 or too long for a `string` counts as not set.
+
+A view cannot call these functions, because it would not notice a change. Read the
+variable in a handler or in `on mount` and keep it in a `state`. `Set` and `Remove`
+are not allowed in lifecycle hooks.
 
 ## privacy: Screen privacy state
 
@@ -695,7 +763,7 @@ A row is `[section, key, value]`. Lines starting with `;` or `#` are comments.
 
 | Function | Result | |
 |---|---|---|
-| `Bytes(int length)` | `(byte[], error)` | 1 to 65,535 bytes from the system's secure random source. |
+| `Bytes(int length)` | `(byte[], error)` | At least 1 byte from the system's secure random source. |
 
 ## crypto/ecc: Elliptic curves
 

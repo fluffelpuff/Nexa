@@ -331,7 +331,7 @@ impl State {
 }
 
 struct Element {
-    parent: Option<u16>,
+    parent: Option<u64>,
     text: Option<String>,
     event: Option<Id>,
 }
@@ -340,8 +340,8 @@ struct Element {
 #[derive(Default)]
 struct Shadow {
     generation: u64,
-    order: Vec<u16>,
-    elements: BTreeMap<u16, Element>,
+    order: Vec<u64>,
+    elements: BTreeMap<u64, Element>,
 }
 
 impl Shadow {
@@ -402,10 +402,10 @@ impl Shadow {
                         .position(|&n| n == node)
                         .ok_or_else(|| bad("no node"))?;
                     self.order.remove(from);
-                    if usize::from(index) > self.order.len() {
+                    if (index as usize) > self.order.len() {
                         return Err(bad("index out of range"));
                     }
-                    self.order.insert(usize::from(index), node);
+                    self.order.insert(index as usize, node);
                 }
             }
         }
@@ -414,7 +414,7 @@ impl Shadow {
 
     /// Compares with the expected tree; parents must come before their children.
     fn matches(&self, expected: &[Shown]) -> Result<(), String> {
-        let mut ancestors: Vec<u16> = vec![];
+        let mut ancestors: Vec<u64> = vec![];
         let mut shown = vec![];
         for &node in &self.order {
             let element = &self.elements[&node];

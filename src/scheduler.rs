@@ -115,7 +115,7 @@ impl SubscriptionAction {
 pub(crate) enum Job {
     Event {
         generation: u64,
-        node: u16,
+        node: u64,
         event: Id,
         args: Vec<Value>,
     },

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use super::uint::{read_index, write_index};
 
 pub(super) const TYPE_TABLE_REF: u8 = 0x28;
-// Bound repeated type/signature expansion before allocating decoded descriptors.
+#[cfg(test)]
 pub(super) use crate::limits::NXBC_TABLE_EXPANSION_BUDGET as MAX_TABLE_EXPANSION;
 
 pub(super) fn inline_type(tag: u8) -> bool {
@@ -124,7 +124,7 @@ pub(super) struct ReadTables<'a> {
 }
 
 pub(super) fn decode_type(bytes: &[u8]) -> Result<Type> {
-    let mut r = Reader::raw(bytes);
+    let mut r = Reader::descriptor(bytes);
     let tag = r.byte()?;
     let ty = r.ty_tag(tag)?;
     if r.pos != bytes.len() {

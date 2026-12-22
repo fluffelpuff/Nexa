@@ -26,6 +26,10 @@ import { toValue } from './values';
 export class NexaViewComponent {
     /** The compiled program, or the URL of a `.nxb` file with a view. */
     readonly program = input.required<App | string>();
+    /** Arguments for this program instead of those in `provideNexa`. **/
+    readonly args = input<readonly string[]>();
+    /** Environment variables for this program instead of those in `provideNexa`. **/
+    readonly env = input<Readonly<Record<string, string>>>();
     /** Emitted when the program cannot be started or stops with an error. */
     readonly failed = output<Error>();
 
@@ -73,7 +77,8 @@ export class NexaViewComponent {
             if (typeof program === 'string') {
                 const response = await fetch(program);
                 if (!response.ok) throw Error(`cannot load ${program}: ${response.status}`);
-                app = { binary: new Uint8Array(await response.arrayBuffer()), profile: 0x53 };
+                const name = decodeURIComponent(new URL(program, document.baseURI).pathname.split('/').pop()!);
+                app = { binary: new Uint8Array(await response.arrayBuffer()), profile: 0x53, name };
             } else {
                 app = program;
             }
@@ -84,6 +89,7 @@ export class NexaViewComponent {
                 app,
                 batch => { if (instance) apply(batch); else pending.push(batch); },
                 reason => { if (this.instance === instance) this.failed.emit(reason); },
+                { args: this.args(), env: this.env() },
             );
             if (run !== this.run) return this.nexa.release(instance);
             pending.forEach(apply);

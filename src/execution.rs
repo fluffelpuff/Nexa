@@ -2,7 +2,7 @@
 //! Descriptors are not runtime handles or executable capabilities.
 use crate::{
     stdlib, valid_name, DescriptorRef, Function, Id, Module, Op, ReferenceType, Result, Signature,
-    SymbolVersion, Type, FORMAT_COUNT,
+    SymbolVersion, Type,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -195,9 +195,9 @@ impl LoopKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopRegion {
     pub function: Id,
-    pub entry: u16,
+    pub entry: u64,
     /// Exclusive end of the source loop region, including its backedge.
-    pub end: u16,
+    pub end: u64,
     pub kind: LoopKind,
 }
 
@@ -420,9 +420,6 @@ pub fn descriptor_exports(m: &Module) -> Result<Vec<DescriptorContract>> {
 
 fn verify_imports(m: &Module) -> Result<()> {
     let mut keys = BTreeSet::new();
-    if m.execution.imports.len() > FORMAT_COUNT {
-        return Err("execution contract count overflow".into());
-    }
     for c in &m.execution.imports {
         let path = c
             .identity
@@ -435,10 +432,7 @@ fn verify_imports(m: &Module) -> Result<()> {
         {
             return Err("invalid or duplicate execution descriptor import".into());
         }
-        if c.slots.len() > FORMAT_COUNT
-            || c.members.len() > FORMAT_COUNT
-            || (c.entry.is_some() && !c.slots.is_empty())
-        {
+        if c.entry.is_some() && !c.slots.is_empty() {
             return Err("invalid execution descriptor contract shape".into());
         }
         let mut names = BTreeSet::new();
@@ -450,10 +444,7 @@ fn verify_imports(m: &Module) -> Result<()> {
         }
         let mut members = BTreeSet::new();
         for member in &c.members {
-            if stdlib::reserved_id(member.target)
-                || !members.insert(member.target)
-                || member.signature.args.len() > crate::MAX_LOCALS
-            {
+            if stdlib::reserved_id(member.target) || !members.insert(member.target) {
                 return Err("invalid execution contract member".into());
             }
             for ty in member
@@ -531,18 +522,22 @@ fn slot_type(
     m: &Module,
     caller: &Function,
     receiver: &Type,
-    index: u16,
+    index: u64,
     write: bool,
 ) -> Result<Type> {
     let (slot, authorized) = if let Some(c) = external_contract(m, receiver, false) {
         (
-            c.slots.get(index as usize).ok_or("context slot index")?,
+            c.slots
+                .get(crate::limits::position(index))
+                .ok_or("context slot index")?,
             false,
         )
     } else {
         let d = context_for_type(m, receiver)?;
         (
-            d.slots.get(index as usize).ok_or("context slot index")?,
+            d.slots
+                .get(crate::limits::position(index))
+                .ok_or("context slot index")?,
             scope_contains(&d.members, caller),
         )
     };
@@ -884,9 +879,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
     if declarations.is_empty() {
         return Ok(());
     }
-    if declarations.contexts.len() > FORMAT_COUNT || declarations.vstacks.len() > FORMAT_COUNT {
-        return Err("execution descriptor count overflow".into());
-    }
     let functions_by_id: BTreeMap<_, _> = m.functions.iter().map(|f| (f.id, f)).collect();
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
@@ -909,9 +901,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         {
             return Err("invalid or duplicate execution descriptor".into());
         }
-        if functions.len() > FORMAT_COUNT {
-            return Err("execution member count overflow".into());
-        }
         for member in functions {
             let f = functions_by_id
                 .get(&member.target)
@@ -922,9 +911,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         }
     }
     for d in &declarations.contexts {
-        if d.slots.len() > FORMAT_COUNT {
-            return Err("context slot count overflow".into());
-        }
         let mut slots = BTreeSet::new();
         for member in &d.members {
             let f = function(m, member.target)?;
@@ -946,9 +932,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
             return Err("invalid virtual stack entry".into());
         }
     }
-    if declarations.events.len() > FORMAT_COUNT {
-        return Err("module event count overflow".into());
-    }
     let mut event_names = BTreeSet::new();
     let mut event_handlers = BTreeSet::new();
     for event in &declarations.events {
@@ -961,8 +944,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
                 .source
                 .as_ref()
                 .is_some_and(|path| event.exported || !m.dependencies.contains(path))
-            || event.args.len() > crate::MAX_LOCALS
-            || event.handlers.len() > FORMAT_COUNT
             || m.ui.as_ref().is_some_and(|view| {
                 view.components
                     .iter()
@@ -990,9 +971,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         }
     }
     // Instance events are declarations only, never module-event dispatch targets.
-    if declarations.struct_events.len() > FORMAT_COUNT {
-        return Err("struct event owner count overflow".into());
-    }
     let mut owners = BTreeSet::new();
     for group in &declarations.struct_events {
         let Type::Struct(owner, fields) = &group.owner else {
@@ -1000,10 +978,7 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         };
         declarations.verify_type(&group.owner)?;
         let imported = struct_event_group_import(m, group);
-        if !owners.insert(owner.as_str())
-            || (group.events.is_empty() && imported.is_none())
-            || group.events.len() > FORMAT_COUNT
-        {
+        if !owners.insert(owner.as_str()) || (group.events.is_empty() && imported.is_none()) {
             return Err("invalid or duplicate struct event owner".into());
         }
         // Imported groups carry only the public event contracts. The linker
@@ -1028,7 +1003,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         }
         if let Some(specialization) = &group.specialization {
             if specialization.args.is_empty()
-                || specialization.args.len() > crate::MAX_LOCALS
                 || (!public && imported.is_none())
                 || (public && imported.is_some())
             {
@@ -1047,7 +1021,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
                 || event.name.starts_with("_nexa_")
                 || !event_names.insert(event.name.as_str())
                 || fields.iter().any(|(name, _)| name == &event.name)
-                || event.args.len() > crate::MAX_LOCALS
             {
                 return Err("invalid, duplicate or conflicting struct event".into());
             }

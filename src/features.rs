@@ -65,24 +65,54 @@ pub(crate) fn is_struct_instance(id: u16) -> bool {
     )
 }
 
+/// Encodes the operands that [`instance_operands`] reads.
+pub fn encode_instance_operands(
+    owner: u64,
+    event: Option<u64>,
+    handler: Option<crate::Id>,
+) -> Vec<u8> {
+    let indices = [Some(owner), event];
+    let wide = indices.iter().flatten().any(|i| u16::try_from(*i).is_err());
+    let mut bytes = Vec::new();
+    for index in indices.into_iter().flatten() {
+        bytes.extend_from_slice(&index.to_le_bytes()[..if wide { 8 } else { 2 }]);
+    }
+    if let Some(handler) = handler {
+        bytes.extend(handler.bytes());
+    }
+    bytes
+}
+
 pub(crate) fn instance_operands(
     id: u16,
     bytes: &[u8],
 ) -> Result<(usize, Option<usize>, Option<crate::Id>)> {
-    let size = match id {
-        STRUCT_INSTANCE_CREATE | STRUCT_INSTANCE_READ | STRUCT_INSTANCE_WRITE => 2,
-        STRUCT_INSTANCE_EMIT => 4,
-        STRUCT_INSTANCE_SUBSCRIBE => 20,
+    let (indices, id_bytes) = match id {
+        STRUCT_INSTANCE_CREATE | STRUCT_INSTANCE_READ | STRUCT_INSTANCE_WRITE => (1, 0),
+        STRUCT_INSTANCE_EMIT => (2, 0),
+        STRUCT_INSTANCE_SUBSCRIBE => (2, 16),
         _ => return Err("unknown struct instance feature".into()),
     };
-    if bytes.len() != size {
-        return Err("invalid struct instance feature operands".into());
+    // The length tells apart 16-bit and 64-bit indices.
+    let width = match bytes.len().checked_sub(id_bytes) {
+        Some(n) if n == indices * 2 => 2,
+        Some(n) if n == indices * 8 => 8,
+        _ => return Err("invalid struct instance feature operands".into()),
+    };
+    let index = |i: usize| {
+        let mut wide = [0; 8];
+        wide[..width].copy_from_slice(&bytes[i * width..(i + 1) * width]);
+        u64::from_le_bytes(wide)
+    };
+    let largest = (0..indices).map(index).max().unwrap_or_default();
+    if width == 8 && u16::try_from(largest).is_ok() {
+        return Err("nonminimal struct instance feature operands".into());
     }
-    let owner = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
-    let event = (size >= 4).then(|| u16::from_le_bytes([bytes[2], bytes[3]]) as usize);
-    let handler = if size == 20 {
+    let owner = crate::limits::position(index(0));
+    let event = (indices == 2).then(|| crate::limits::position(index(1)));
+    let handler = if id_bytes != 0 {
         Some(crate::Id::new(u128::from_le_bytes(
-            bytes[4..]
+            bytes[indices * width..]
                 .try_into()
                 .map_err(|_| "invalid instance handler ID")?,
         ))?)
@@ -380,9 +410,6 @@ impl CapabilityQuery<'_> {
                 bytes.extend_from_slice(name.as_bytes());
             }
         }
-        if bytes.len() > crate::FORMAT_COUNT {
-            return Err("feature query operand limit".into());
-        }
         capability_query(&bytes)?;
         Ok(bytes)
     }
@@ -568,7 +595,7 @@ pub(crate) fn loop_regions(
     let last = regions.partition_point(|r| r.function <= f.id);
     let declared: BTreeMap<_, _> = regions[first..last]
         .iter()
-        .map(|r| (r.entry as usize, r))
+        .map(|r| (crate::limits::position(r.entry), r))
         .collect();
     let ends: BTreeMap<_, _> = f
         .code
@@ -576,7 +603,7 @@ pub(crate) fn loop_regions(
         .enumerate()
         .filter_map(|(pc, op)| {
             if let crate::Op::LoopBack(entry) = op {
-                Some((*entry as usize, pc + 1))
+                Some((crate::limits::position(*entry), pc + 1))
             } else {
                 None
             }
@@ -590,7 +617,7 @@ pub(crate) fn loop_regions(
                 return None;
             }
             Some(if let Some(region) = declared.get(&pc) {
-                (pc, region.end as usize, Some(region.kind))
+                (pc, crate::limits::position(region.end), Some(region.kind))
             } else {
                 (pc, ends.get(&pc).copied().unwrap_or(pc + 1), None)
             })

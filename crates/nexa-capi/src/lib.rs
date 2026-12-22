@@ -222,6 +222,36 @@ pub unsafe extern "C" fn nexa_set_limits(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nexa_set_load_budget(handle: *mut Instance, bytes: u64) -> c_int {
+    enter(handle, |s| s.set_load_budget(bytes))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexa_set_arguments(
+    handle: *mut Instance,
+    program: *const c_char,
+    arguments: *const *const c_char,
+    count: usize,
+) -> c_int {
+    enter(handle, |s| {
+        let list = slice(arguments, count)?
+            .iter()
+            .map(|a| text(*a).map(str::to_owned))
+            .collect::<nexa::Result<Vec<_>>>()?;
+        s.set_arguments(text(program)?, list)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nexa_set_environment(
+    handle: *mut Instance,
+    name: *const c_char,
+    value: *const c_char,
+) -> c_int {
+    enter(handle, |s| s.set_environment(text(name)?, text(value)?))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nexa_link(handle: *mut Instance) -> c_int {
     enter(handle, Session::link)
 }
@@ -276,7 +306,7 @@ pub unsafe extern "C" fn nexa_unmount(handle: *mut Instance) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn nexa_dispatch(
     handle: *mut Instance,
-    node: u32,
+    node: u64,
     event: *const c_char,
     args: *const NexaValue,
     count: usize,
@@ -465,6 +495,44 @@ fn Main() {
             assert_eq!(nexa_emit(vm.0, c"app::Other".as_ptr(), null(), 0), FAILED);
             assert_eq!(nexa_mount(vm.0), FAILED);
             assert_eq!(nexa_load(std::ptr::null_mut(), null(), 0), FAILED);
+        }
+    }
+
+    #[test]
+    fn arguments_and_variables_reach_the_program() {
+        unsafe {
+            let program = include_str!("../../../tests/fixtures/launch.nxpp");
+            let module = compiler::compile_named_for_language(
+                &[program],
+                false,
+                None,
+                &[],
+                &Default::default(),
+                nexa::Language::PlusPlus,
+            )
+            .unwrap();
+            let bytes = nexa::binary::nxbf::encode_module(&module).unwrap();
+            let vm = Handle(nexa_new());
+            assert_eq!(nexa_load(vm.0, bytes.as_ptr(), bytes.len()), OK);
+            let arguments = [c"a b".as_ptr(), c"".as_ptr()];
+            let (name, city) = (c"demo.nxb".as_ptr(), c"CITY".as_ptr());
+            assert_eq!(nexa_set_arguments(vm.0, name, arguments.as_ptr(), 2), OK);
+            assert_eq!(nexa_set_environment(vm.0, city, c"Köln".as_ptr()), OK);
+            assert_eq!(
+                nexa_set_environment(vm.0, c"A=B".as_ptr(), c"".as_ptr()),
+                FAILED
+            );
+            assert_eq!(nexa_link(vm.0), OK, "{}", message(&vm));
+            assert_eq!(nexa_set_arguments(vm.0, name, null(), 0), FAILED);
+            assert_eq!(nexa_set_environment(vm.0, city, city), FAILED);
+            let read = |function: &CStr| {
+                let mut result = std::mem::zeroed::<NexaValue>();
+                let status = nexa_call(vm.0, function.as_ptr(), null(), 0, &mut result);
+                assert_eq!(status, OK, "{}", message(&vm));
+                CStr::from_ptr(result.text).to_str().unwrap().to_owned()
+            };
+            assert_eq!(read(c"Arguments"), "demo.nxb|a b|");
+            assert_eq!(read(c"Names"), "CITY");
         }
     }
 }

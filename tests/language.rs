@@ -632,3 +632,57 @@ fn only_event_methods_change_their_receiver() {
     let source = "struct C {\n\tint value;\n\tevent Changed(int value);\n}\nfn C::Put(self, int n) {\n\tself.value = n;\n}\nfn C::PutAndRaise(self, int n) {\n\tself.value = n;\n\temit self.Changed(n);\n}\nexport fn Evaluate() bool {\n\tC a;\n\ta.Put(5);\n\tint first = a.value;\n\ta.PutAndRaise(6);\n\tC b = a;\n\tb.PutAndRaise(8);\n\treturn first == 0 && a.value == 6 && b.value == 8;\n}\n";
     assert_eq!(run(source, "Evaluate").unwrap(), Some(Value::Bool(true)));
 }
+
+#[test]
+fn else_if_takes_the_first_true_condition() {
+    let source = "export fn Pick(int n) int {\n\tif n < 0 {\n\t\treturn 1;\n\t} else if n == 0 {\n\t\treturn 2;\n\t} else if n < 10 {\n\t\tint small = n;\n\t\treturn small;\n\t} else {\n\t\treturn 100;\n\t}\n}\nexport fn NoElse(int n) int {\n\tint out = 0;\n\tfor int i = 0; i < 4; i++ {\n\t\tif i == n {\n\t\t\tout = out + 1;\n\t\t} else if i == 3 {\n\t\t\tout = out + 10;\n\t\t}\n\t}\n\treturn out;\n}\n";
+    let source = format!("fn Main() {{}}\n{source}");
+    let module = |source: &str| {
+        let registry = nexa::contracts::Registry::default();
+        nexa_compiler::compiler::compile_named_for_language(
+            &[source],
+            false,
+            None,
+            &[],
+            &registry,
+            Language::PlusPlus,
+        )
+        .unwrap()
+    };
+    let bytes = binary::encode(&module(&source)).unwrap();
+    let program = Program::link(&bytes, &[]).unwrap();
+    let mut vm = Vm::new(program, Limits::default()).unwrap();
+    for (n, expected) in [(-5, 1), (0, 2), (7, 7), (10, 100)] {
+        assert_eq!(
+            vm.invoke("Pick", &[Value::Int(n)]).unwrap(),
+            Some(Value::Int(expected))
+        );
+    }
+    for (n, expected) in [(0, 11), (3, 1), (9, 10)] {
+        assert_eq!(
+            vm.invoke("NoElse", &[Value::Int(n)]).unwrap(),
+            Some(Value::Int(expected))
+        );
+    }
+    // The same instructions as the nested form.
+    let nested = "fn Main() {}\nexport fn F(int n) int {\n\tif n == 0 {\n\t\treturn 1;\n\t} else {\n\t\tif n == 1 {\n\t\t\treturn 2;\n\t\t}\n\t}\n\treturn 3;\n}\n";
+    let flat = "fn Main() {}\nexport fn F(int n) int {\n\tif n == 0 {\n\t\treturn 1;\n\t} else if n == 1 {\n\t\treturn 2;\n\t}\n\treturn 3;\n}\n";
+    assert_eq!(module(nested).functions, module(flat).functions);
+    let short = flat.replace("else if", "elseif");
+    assert_eq!(module(&short).functions, module(flat).functions);
+}
+
+#[test]
+fn elseif_means_else_if() {
+    use nexa_compiler::compiler::formatter::{check, format};
+    let canonical = "fn Main() {\n\tif true {\n\t} else if false {\n\t\tstring s = \"} elseif x {\";\n\t} else if true {\n\t}\n}\n";
+    for source in [
+        canonical.replace("} else if false", "} elseif false"),
+        canonical.replace("} else if", "}\n\telseif"),
+        canonical.replace("} else if", "}elseif"),
+    ] {
+        assert_eq!(format(&source).unwrap(), canonical, "{source}");
+        assert_eq!(check(&source).is_ok(), source.contains("} elseif false"));
+    }
+    assert_eq!(format(canonical).unwrap(), canonical);
+}

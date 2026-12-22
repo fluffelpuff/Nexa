@@ -164,7 +164,7 @@
       }
     },
     "keywords": {
-      "match": "\\b(?:if|else|for|range|switch|case|default|break|continue|return|defer|await|event)\\b",
+      "match": "\\b(?:if|else|elseif|for|range|switch|case|default|break|continue|return|defer|await|event)\\b",
       "name": "keyword.control.nexa"
     },
     "storage": {

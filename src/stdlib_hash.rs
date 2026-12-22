@@ -10,10 +10,7 @@ pub(super) fn sha256(raw: &[u8]) -> [u8; 32] {
 
 #[cfg(feature = "backend-hash")]
 pub(super) fn shake(raw: &[u8], length: i64, wide: bool) -> Result<Vec<u8>> {
-    if !(0..=crate::data::MAX_COLLECTION as i64).contains(&length) {
-        return Err("hash output limit".into());
-    }
-    let mut out = vec![0; length as usize];
+    let mut out = crate::limits::zeros(crate::limits::length(length)?)?;
     if wide {
         let mut h = sha3::Shake256::default();
         h.update(raw);

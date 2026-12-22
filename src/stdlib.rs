@@ -397,6 +397,7 @@ pub enum Builtin {
     BytesLen,
     IsLeapYear,
     DaysInMonth,
+    Launch(crate::launch::LaunchOp),
     PrivacyProvider,
     PrivacyFocused,
     PrivacyVisible,
@@ -842,6 +843,7 @@ pub enum Builtin {
     TimeDifference,
     TimeWeekday,
 }
+use crate::launch::LaunchOp;
 use Builtin::*;
 /// Stable standard-library registration associating a wire ID with a public name and implementation.
 #[derive(Clone, Copy)]
@@ -856,7 +858,7 @@ struct Entry {
     op: Builtin,
 }
 macro_rules! entries {
-    ($(($number: literal, $path: literal, $name: literal, $op: ident)), * $(,)?) => {
+    ($(($number: literal, $path: literal, $name: literal, $op: expr)), * $(,)?) => {
         &[$(Entry {
             number: $number,
             path: $path,
@@ -903,6 +905,14 @@ const ENTRIES: &[Entry] = entries![
     (702, "std/privacy", "Focused", PrivacyFocused),
     (703, "std/privacy", "Visible", PrivacyVisible),
     (704, "std/privacy", "ScreenLocked", PrivacyLocked),
+    (6101, "std/args", "Count", Launch(LaunchOp::ArgCount)),
+    (6102, "std/args", "Get", Launch(LaunchOp::ArgGet)),
+    (6103, "std/args", "All", Launch(LaunchOp::ArgAll)),
+    (6201, "std/env", "Get", Launch(LaunchOp::EnvGet)),
+    (6202, "std/env", "Has", Launch(LaunchOp::EnvHas)),
+    (6203, "std/env", "Names", Launch(LaunchOp::EnvNames)),
+    (6204, "std/env", "Set", Launch(LaunchOp::EnvSet)),
+    (6205, "std/env", "Remove", Launch(LaunchOp::EnvRemove)),
     (12, "std/strings", "Repeat", Repeat),
     (13, "std/strings", "Index", StringIndex),
     (107, "std/math", "FloatAbs", FloatAbs),
@@ -2048,6 +2058,13 @@ impl Builtin {
             UuidIsNil => (vec![String], Bool),
             UuidCompare => (vec![String, String], outcome(Int)),
             UuidTimestamp => (vec![String], outcome(Int)),
+            Launch(LaunchOp::ArgCount) => (vec![], Int),
+            Launch(LaunchOp::ArgGet) => (vec![Int], outcome(String)),
+            Launch(LaunchOp::ArgAll | LaunchOp::EnvNames) => (vec![], slice(String)),
+            Launch(LaunchOp::EnvGet) => (vec![String], outcome(String)),
+            Launch(LaunchOp::EnvHas) => (vec![String], Bool),
+            Launch(LaunchOp::EnvSet) => (vec![String, String], Type::Error),
+            Launch(LaunchOp::EnvRemove) => (vec![String], Type::Error),
             PrivacyProvider => (vec![], Bool),
             PrivacyFocused | PrivacyVisible | PrivacyLocked => (vec![], Int),
             Upper | Lower | Trim => (vec![String], String),
@@ -2539,13 +2556,11 @@ fn secret_pair((public, private): pqc::SecretPair) -> Result<Value> {
 /// Constructs a guest byte slice from `v` (`&[u8]`). Returns `Result<Value>`; rejects
 /// excessive collection length and invalid aggregate construction.
 fn bytes(v: &[u8]) -> Result<Value> {
-    if v.len() > data::MAX_COLLECTION {
-        return Err("collection limit".into());
-    }
-    Value::make(
-        slice(Type::Byte),
-        v.iter().copied().map(Value::Byte).collect(),
-    )
+    // A byte in a collection counts as much as any other value.
+    limits::admit(v.len(), 64)?;
+    let mut items = limits::room(v.len())?;
+    items.extend(v.iter().copied().map(Value::Byte));
+    Value::make(slice(Type::Byte), items)
 }
 
 /// Constructs a guest string from `s` (`&str`). Returns `Result<Value>`, propagating guest
@@ -2557,9 +2572,7 @@ fn checked_text(s: &str) -> Result<Value> {
 /// Appends `s` (`&str`) to `out` (`&mut String`) only if the resulting byte length fits the
 /// text limit. Returns `Result<()>`; on a size error, the buffer is unchanged.
 fn append(out: &mut String, s: &str) -> Result<()> {
-    if out.len() + s.len() > MAX_TEXT {
-        return Err("string size limit".into());
-    }
+    limits::admit(out.len().saturating_add(s.len()), 1)?;
     out.push_str(s);
     Ok(())
 }
@@ -2797,16 +2810,22 @@ impl Builtin {
     }
 }
 
-/// Executes a builtin with default privacy state.
+/// Executes a builtin with default privacy state, without arguments or environment.
 pub fn execute(id: Id, stack: &mut Vec<Value>) -> Result<()> {
-    execute_with_privacy(id, stack, privacy::PrivacyState::default())
+    execute_in_vm(
+        id,
+        stack,
+        privacy::PrivacyState::default(),
+        &mut crate::launch::Launch::new()?,
+    )
 }
 
 /// Validates arguments and results without charging native execution costs.
-pub(crate) fn execute_with_privacy(
+pub(crate) fn execute_in_vm(
     id: Id,
     stack: &mut Vec<Value>,
     state: privacy::PrivacyState,
+    launch: &mut crate::launch::Launch,
 ) -> Result<()> {
     let op = lookup(id).ok_or("unknown standard function ID")?;
     let sig = op.signature();
@@ -2835,6 +2854,12 @@ pub(crate) fn execute_with_privacy(
         PrivacyVisible => Value::Int(state.visible as i64),
         #[cfg(not(feature = "without-int"))]
         PrivacyLocked => Value::Int(state.screen_locked as i64),
+        Launch(op) => match (launch.run(op, args)?, &sig.result) {
+            (Ok(v), Some(Type::Tuple(types))) => result(types[0].clone(), Ok(v))?,
+            (Err(e), Some(Type::Tuple(types))) => result(types[0].clone(), Err(e))?,
+            (Err(e), Some(Type::Error)) => Value::Error(Some(e.into())),
+            (outcome, _) => outcome?,
+        },
         _ => op.run(args)?,
     };
     v.validate()?;
@@ -4485,6 +4510,7 @@ impl Builtin {
                 feature = "backend-uuid"
             ))]
             UuidTimestamp => result(Type::Int, (|| uuid_ops::timestamp(s(0)?).map(Value::Int))()),
+            Launch(_) => Err("arguments and environment require VM context".into()),
             #[cfg(any(not(feature = "without-bool"), not(feature = "without-int")))]
             PrivacyProvider | PrivacyFocused | PrivacyVisible | PrivacyLocked => {
                 Err("privacy requires VM context".into())
@@ -4521,9 +4547,6 @@ impl Builtin {
             Split => {
                 let mut items = Vec::new();
                 for p in s(0)?.split(s(1)?) {
-                    if items.len() >= data::MAX_COLLECTION {
-                        return Err("collection limit".into());
-                    }
                     items.push(checked_text(p)?);
                 }
                 Value::make(slice(Type::String), items)
@@ -4713,7 +4736,7 @@ impl Builtin {
                 slice(Type::Byte),
                 (|| {
                     let source = s(0)?.as_bytes();
-                    if source.len() % 2 != 0 || source.len() / 2 > data::MAX_COLLECTION {
+                    if source.len() % 2 != 0 {
                         return Err("invalid hex length".into());
                     }
                     let mut out = Vec::new();
@@ -4833,9 +4856,6 @@ impl Builtin {
                 (|| {
                     let mut b = byte_values(&a[0])?;
                     let second = byte_values(&a[1])?;
-                    if b.len() + second.len() > data::MAX_COLLECTION {
-                        return Err("collection limit".into());
-                    }
                     b.extend(second);
                     bytes(&b)
                 })(),
@@ -4863,12 +4883,14 @@ impl Builtin {
                     if s.is_empty() {
                         return checked_text("");
                     }
-                    let count = usize::try_from(count).map_err(|_| "string size limit")?;
+                    let count = usize::try_from(count).map_err(|_| "out of memory")?;
                     // Check the expanded byte count before allocating the repeated string.
-                    if s.len().checked_mul(count).is_none_or(|n| n > MAX_TEXT) {
-                        return Err("string size limit".into());
-                    }
-                    checked_text(&s.repeat(count))
+                    limits::admit(s.len(), count)?;
+                    let mut text = String::new();
+                    text.try_reserve_exact(s.len() * count)
+                        .map_err(|_| "out of memory")?;
+                    text.extend(std::iter::repeat_n(s, count));
+                    checked_text(&text)
                 })(),
             ),
             #[cfg(all(not(feature = "without-int"), not(feature = "without-string")))]
@@ -8755,11 +8777,18 @@ pub(crate) fn execute_typed_with_storage_budget(
     Ok(())
 }
 
+/// Whether the function changes the environment, which a hook must not do: a render
+/// that is thrown away afterwards could not take the change back.
+pub(crate) fn changes_environment(id: Id) -> bool {
+    matches!(lookup(id), Some(Builtin::Launch(op)) if op.writes())
+}
+
 // Keep experimental wallet and asymmetric cryptography out of reactive caches.
 // This also rejects entropy-consuming calls through forged bytecode or aliases.
 pub(crate) fn reactive_safe(id: Id) -> bool {
     crate::fs_contract::FsOp::from_id(id).is_none()
         && crate::network_contract::NetOp::from_id(id).is_none()
+        && !matches!(lookup(id), Some(Builtin::Launch(op)) if !op.reactive_safe())
         && !matches!(
             lookup(id),
             Some(

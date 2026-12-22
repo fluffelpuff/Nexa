@@ -45,7 +45,10 @@ All `compile` options are listed in
 | `--share-resources VIRTUAL` | all | Mount the files the program embedded. |
 | `--net-mode full\|restricted\|disabled` | all | Network access. Default `restricted`. |
 | `--allow-connect SCHEME://HOST:PORT` | all | Permit a destination. Repeatable. |
+| `--env-mode full\|restricted\|disabled` | all | Environment variables the program sees. Default `full`. |
+| `--env NAME` | all | With `--env-mode restricted`: show this variable. Repeatable. |
 | `--disable-feature NAME` | all | Switch off a VM feature. |
+| `-- ARGUMENTS` | all | Everything after `--` goes to the program, which reads it with [`args`](STDLIB.md#args-program-arguments). Must come last. |
 | `--no-text-input` | all | Refuse `text::ReadLine`, `ReadChar`, `ReadKey`. |
 | `--no-text-output` | all | Refuse `text::Print`, `PrintLine`. |
 | `--trust-source-metadata` | all | Treat what the module says about its source as true. Only for modules you built yourself. |
@@ -55,6 +58,9 @@ All `compile` options are listed in
 | `--event NODE:EVENT_ID` | ui-preview | After mounting, send one event to a node. |
 
 ### Argument options
+
+These are the typed parameters of a function named with `--entry`, not the
+arguments after `--`.
 
 Arguments are passed in the order they are written.
 
@@ -136,7 +142,9 @@ program, not from the current folder.
 4. Each folder of `NEXA_LIBRARY_PATH`.
 5. The `libs` folder next to `nxvm`.
 
-Library `demo/math` is the file `demo/math.nxdynlb` in one of these folders.
+Library `demo/math` is the file `demo/math.nxdynlb` in one of these folders. A library
+that the program or one of its libraries
+[contains](COMPILING.md#libraries-inside-the-output) needs no file.
 
 ### Display library for NX# windows
 
@@ -165,7 +173,16 @@ native service module. Its interface is
 nxldd --verbose app.nxb
 ```
 
-`--verbose` adds versions, symbol matches and required components.
+`--verbose` adds versions, symbol matches and required components. The place of each
+library follows its name:
+
+| Text | Meaning |
+|---|---|
+| a path | File that was found. |
+| `static` | Inside the program. |
+| `static, inside another library` | Inside one of the libraries found. |
+| `embedded` | Built into the VM. |
+| `not found` | Missing. |
 
 | Exit status | Meaning |
 |---|---|

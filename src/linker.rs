@@ -23,6 +23,9 @@ pub struct Program {
     pub(crate) modules: Vec<Module>,
     // Principals assigned from verified launch inputs, not guest aliases.
     module_identities: Vec<ModuleIdentity>,
+    /// Whether each module is a library that came from outside the application binary.
+    #[cfg(feature = "runtime")]
+    pub(crate) external: Vec<bool>,
     /// Per-module mapping from import IDs to executable targets.
     #[cfg(feature = "runtime")]
     pub(crate) imports: Vec<BTreeMap<Id, ImportTarget>>,
@@ -98,6 +101,97 @@ pub fn dependency_order(root: &Module, libs: &BTreeMap<String, Module>) -> Resul
                 active.remove(&finished);
                 done.insert(finished.clone());
                 out.push(finished);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Libraries by identity, as an application or library binary and separate library
+/// files bring them along.
+#[derive(Default)]
+pub(crate) struct Libraries {
+    pub modules: BTreeMap<String, Module>,
+    /// Identities the root binary contains.
+    pub contained: BTreeSet<String>,
+}
+
+impl Libraries {
+    /// `contained` comes with the root, `files` are library binaries by identity, which
+    /// may contain further libraries. Files may share a library if their copies are equal.
+    pub fn collect(contained: Vec<(String, Module)>, files: &[(String, Vec<u8>)]) -> Result<Self> {
+        let mut out = Self::default();
+        for (path, module) in contained {
+            out.contained.insert(path.clone());
+            out.add(path, module, "the program")?;
+        }
+        let mut named = BTreeSet::new();
+        for (path, bytes) in files {
+            let (module, inner) = binary::nxbf::decode_with_libraries(bytes)?;
+            if !module.library
+                || module.identity.as_deref() != Some(path.as_str())
+                || !named.insert(path)
+            {
+                return Err(format!("invalid or duplicate library: {path}"));
+            }
+            out.add(path.clone(), module, path)?;
+            for (name, module) in inner {
+                out.add(name, module, path)?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn add(&mut self, path: String, module: Module, source: &str) -> Result<()> {
+        if !valid_import_path(&path) || stdlib::reserved_path(&path) || embedded::contains(&path) {
+            return Err(format!("invalid library path: {path}"));
+        }
+        match self.modules.get(&path) {
+            None => {
+                self.modules.insert(path, module);
+                Ok(())
+            }
+            // Every library exists once per program, so that all its users share its
+            // state and types. A copy in a program may lack functions others need.
+            Some(_) if self.contained.contains(&path) => Err(format!(
+                "library {path} is part of the program and also of {source}"
+            )),
+            Some(known) if *known == module => Ok(()),
+            Some(_) => Err(format!(
+                "library {path} in {source} differs from the {path} of another library"
+            )),
+        }
+    }
+
+    /// Checks the rules between contained and external libraries. `order` lists every
+    /// library `root` needs.
+    fn check(&self, root: &Module, order: &[String]) -> Result<()> {
+        if let Some(path) = self.contained.iter().find(|path| !order.contains(path)) {
+            return Err(format!("contained library is not used: {path}"));
+        }
+        for path in order.iter().filter(|path| !self.contained.contains(*path)) {
+            features::require_compiler_feature(&root.execution.disabled_features, "dynlibs")?;
+            let module = self.modules.get(path).ok_or("missing library")?;
+            let mut needed = module.dependencies.iter();
+            // Only a program leaves out unused functions, which this library may expect.
+            if let Some(needed) = needed.find(|d| !root.library && self.contained.contains(*d)) {
+                return Err(format!(
+                    "dynamic library {path} cannot use the statically linked library {needed}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `files` followed by the libraries they contain, for a compiler that needs every
+/// library by its identity.
+pub fn with_contained(files: &[(String, Vec<u8>)]) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut out = files.to_vec();
+    for (_, bytes) in files {
+        for (path, bytes) in binary::nxbf::contained_libraries(bytes)? {
+            if !out.iter().any(|(known, _)| *known == path) {
+                out.push((path, bytes));
             }
         }
     }
@@ -268,11 +362,8 @@ impl Program {
     /// `link_with_registry`. Returns the declarations or a decoding or conflict error.
     pub fn requirements(app: &[u8], libs: &[(String, Vec<u8>)]) -> Result<contracts::Registry> {
         let mut required = contracts::Registry::default();
-        let root = binary::decode(app)?;
-        let mut modules = BTreeMap::new();
-        for (path, bytes) in libs {
-            modules.insert(path.clone(), binary::decode(bytes)?);
-        }
+        let (root, contained) = binary::nxbf::decode_with_libraries(app)?;
+        let mut modules = Libraries::collect(contained, libs)?.modules;
         // Libraries built into this toolchain take part like supplied ones.
         let roots: Vec<String> = root
             .dependencies
@@ -359,26 +450,25 @@ impl Program {
         registry: Option<&contracts::Registry>,
         adapter: Option<&mut dyn FnMut(crate::foreign::ForeignLanguage) -> Result<()>>,
     ) -> Result<Self> {
-        let root = binary::decode(app)?;
+        let (root, included) = binary::nxbf::decode_with_libraries(app)?;
         if root.library && registry.is_some() {
             return Err("root must be an app".into());
         }
-        let mut supplied = BTreeMap::new();
-        for (path, bytes) in libs {
-            if !valid_import_path(path) || stdlib::reserved_path(path) || embedded::contains(path) {
-                return Err("invalid library path".into());
-            }
-            let lib = binary::decode(bytes)?;
-            if !lib.library
-                || lib.identity.as_deref() != Some(path.as_str())
-                || supplied.insert(path.clone(), lib).is_some()
-            {
-                return Err("invalid/duplicate library".into());
-            }
-        }
-        embedded::complete(&mut supplied, &root.dependencies)?;
+        let mut libraries = Libraries::collect(included, libs)?;
+        embedded::complete(&mut libraries.modules, &root.dependencies)?;
         // Resolve only libraries reachable from the declared dependency graph.
-        let order = dependency_order(&root, &supplied)?;
+        let order = dependency_order(&root, &libraries.modules)?;
+        libraries.check(&root, &order)?;
+        let Libraries {
+            modules: mut supplied,
+            contained,
+        } = libraries;
+        #[cfg(not(feature = "runtime"))]
+        drop(contained);
+        #[cfg(feature = "runtime")]
+        let external = std::iter::once(false)
+            .chain(order.iter().map(|path| !contained.contains(path)))
+            .collect();
         let mut modules = vec![root];
         let mut module_identities = vec![ModuleIdentity::Application];
         let mut aliases = BTreeMap::new();
@@ -753,8 +843,8 @@ impl Program {
                             || c.props.len() != actual.props.len()
                             || c.props.iter().zip(&actual.props).any(|(a, b)| {
                                 a.id != b.id
-                                    || m.states[a.state as usize].initial.ty()
-                                        != lib.states[b.state as usize].initial.ty()
+                                    || m.states[crate::limits::position(a.state)].initial.ty()
+                                        != lib.states[crate::limits::position(b.state)].initial.ty()
                             })
                         {
                             return Err("library component contract mismatch".into());
@@ -827,6 +917,8 @@ impl Program {
         Ok(Self {
             modules,
             module_identities,
+            #[cfg(feature = "runtime")]
+            external,
             #[cfg(feature = "runtime")]
             imports,
             #[cfg(feature = "runtime")]

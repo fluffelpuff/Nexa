@@ -95,6 +95,9 @@ export interface Batch {
     patches: readonly Patch[];
 }
 
+/** Stands for the missing parent of a root. */
+const noParent = (1n << 64n) - 1n;
+
 /**
  * Decodes a bounded batch of guest UI patches.
  * @param data - Encoded patch batch (Uint8Array).
@@ -102,7 +105,8 @@ export interface Batch {
  * @throws Error for malformed data, unknown patch tags, invalid parent/slot pairs or excessive patch count.
  */
 export function decodeBatch(data: Uint8Array): Batch {
-    const r = new Reader(data), generation = r.uint(8), n = r.u16(), patches: Patch[] = [];
+    const r = new Reader(data), generation = r.uint(8), n = r.index(), patches: Patch[] = [];
+    check(n <= r.remaining, 'invalid patch count');
     for (let i = 0; i < n; i++) {
         const t = r.u8();
         switch (t) {
@@ -110,28 +114,28 @@ export function decodeBatch(data: Uint8Array): Batch {
                 patches.push({ kind: 'clear' });
                 break;
             case 1: {
-                const node = r.u16(), component = r.id(), p = r.u16(), s = r.uint(16);
-                check(node < 65535 && (p === 65535) === (s === 0n), 'invalid parent/slot');
-                patches.push({ kind: 'create', node, component, parent: p === 65535 ? null : p, slot: s === 0n ? null : s, sensitive: r.bool() });
+                const node = r.index(), component = r.id(), p = r.uint(8), s = r.uint(16);
+                check((p === noParent) === (s === 0n) && (s === 0n || p <= BigInt(Number.MAX_SAFE_INTEGER)), 'invalid parent/slot');
+                patches.push({ kind: 'create', node, component, parent: s === 0n ? null : Number(p), slot: s === 0n ? null : s, sensitive: r.bool() });
                 break;
             }
             case 2: {
-                const node = r.u16(), property = r.id(), v = getValue(r);
+                const node = r.index(), property = r.id(), v = getValue(r);
                 check(isScalar(v.type), 'non-scalar UI value');
                 patches.push({ kind: 'set', node, property, value: v });
                 break;
             }
             case 3:
-                patches.push({ kind: 'listen', node: r.u16(), event: r.id() });
+                patches.push({ kind: 'listen', node: r.index(), event: r.id() });
                 break;
             case 6:
-                patches.push({ kind: 'unlisten', node: r.u16(), event: r.id() });
+                patches.push({ kind: 'unlisten', node: r.index(), event: r.id() });
                 break;
             case 4:
-                patches.push({ kind: 'remove', node: r.u16() });
+                patches.push({ kind: 'remove', node: r.index() });
                 break;
             case 5:
-                patches.push({ kind: 'move', node: r.u16(), index: r.u16() });
+                patches.push({ kind: 'move', node: r.index(), index: r.index() });
                 break;
             default: throw Error('invalid patch tag');
         }
@@ -216,7 +220,6 @@ export class PatchState {
      * @remarks Commits node, listener, ordering and generation changes only after all checks succeed.
      */
     apply(batch: Batch) {
-        check(batch.patches.length <= 65535, 'patch count exceeds wire format');
         const structural = batch.patches.some(
             p => ['create', 'remove', 'move', 'listen', 'unlisten'].includes(p.kind));
         check(batch.generation === (structural ? this.gen + 1n : this.gen), 'invalid patch generation');
@@ -236,8 +239,21 @@ export class PatchState {
         };
         let nextIdentity = this.nextIdentity, nextListener = this.nextListener;
         const patches: HostPatch[] = [];
+        // Removed nodes leave the order together, and children are counted once, so that
+        // removing a large view does not search it again for every node.
+        const removed = new Set<number>();
+        const flush = () => {
+            if (!removed.size) return;
+            const kept = order.filter(id => !removed.has(id));
+            order.length = 0;
+            for (const id of kept) order.push(id);
+            removed.clear();
+        };
+        const children = new Map<number, number>();
+        for (const { parent } of nodes.values())
+            if (parent !== null) children.set(parent, (children.get(parent) ?? 0) + 1);
         for (const p of batch.patches) {
-            if (p.kind !== 'clear') check(Number.isInteger(p.node) && p.node >= 0 && p.node < 65535, 'invalid node ID');
+            if (p.kind !== 'clear') check(Number.isSafeInteger(p.node) && p.node >= 0, 'invalid node ID');
             // Resolve removals against the old node, before a later create can reuse its handle.
             const previous = p.kind === 'clear' || p.kind === 'create' ? undefined : node(p.node);
             let route: EventRoute | undefined;
@@ -251,6 +267,7 @@ export class PatchState {
                     break;
                 case 'create': {
                     check(!nodes.has(p.node), 'duplicate node');
+                    if (removed.has(p.node)) flush();
 
                     this.registry.component(p.component);
                     if (p.parent !== null) {
@@ -263,6 +280,7 @@ export class PatchState {
                     const identity = Object.freeze({ vmInstanceId: this.vmInstanceId, instanceId: ++nextIdentity,
                         componentTypeId: p.component, node: p.node });
                     nodes.set(p.node, { identity, component: p.component, parent: p.parent, sensitive: p.sensitive, listeners: new Map() });
+                    if (p.parent !== null) children.set(p.parent, (children.get(p.parent) ?? 0) + 1);
                     order.push(p.node);
                     break;
                 }
@@ -287,17 +305,18 @@ export class PatchState {
                     check(route && previous!.listeners.delete(p.event), 'unknown listener removal');
 
                     break;
-                case 'remove':
-                    node(p.node);
+                case 'remove': {
+                    const { parent } = node(p.node);
                     // Require child removal first to prevent orphaned nodes.
-                    check(![...nodes.values()].some(
-                        n => n.parent === p.node), 'parent removed before child');
-
+                    check(!children.get(p.node), 'parent removed before child');
+                    if (parent !== null) children.set(parent, children.get(parent)! - 1);
                     nodes.delete(p.node);
-                    order.splice(order.indexOf(p.node), 1);
+                    removed.add(p.node);
                     break;
+                }
                 case 'move':
                     node(p.node);
+                    flush();
                     check(p.index < order.length, 'move index');
                     order.splice(order.indexOf(p.node), 1);
                     order.splice(p.index, 0, p.node);
@@ -314,6 +333,7 @@ export class PatchState {
             }
         }
 
+        flush();
         // Validate preorder traversal by tracking the active ancestor chain.
         const ancestors: number[] = [];
         for (const id of order) {
@@ -365,6 +385,6 @@ export class PatchState {
             e => e.id === event);
         check(e, 'unknown event');
         matchValues(e.args, args);
-        return encodeValues(args, new Writer().uint(generation, 8).u16(node).id(event));
+        return encodeValues(args, new Writer().uint(generation, 8).uint(BigInt(node), 8).id(event));
     }
 }

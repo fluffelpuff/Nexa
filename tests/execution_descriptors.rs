@@ -230,7 +230,7 @@ fn local_context_types_and_stack_effects() {
         .find(|f| f.name == "Evaluate")
         .unwrap();
     f.locals.push(ty.clone());
-    let slot = (f.locals.len() - 1) as u16;
+    let slot = (f.locals.len() - 1) as u64;
     f.code = vec![
         Op::Const(Value::Int(1)),
         Op::ContextCreate(descriptor),
@@ -288,7 +288,7 @@ fn virtual_stack_control_stack_effects() {
         .unwrap();
     f.asynchronous = true;
     f.locals.push(reference("Worker", true));
-    let slot = (f.locals.len() - 1) as u16;
+    let slot = (f.locals.len() - 1) as u64;
     f.code = vec![
         Op::VStackCreate(descriptor),
         Op::StoreLocal(slot),
@@ -852,7 +852,7 @@ fn data_context_fixture() -> Module {
         }],
         members: vec![],
     });
-    let state = m.states.len() as u16;
+    let state = m.states.len() as u64;
     m.states.push(nexa::State {
         name: "counter".into(),
         initial: Value::zero(ty.clone()),
@@ -1333,7 +1333,7 @@ fn cross_module_null_literals_and_library_state_use_canonical_types() {
     let (mut app, mut lib) = cross_context_fixture();
     let local = reference("Counter", false);
     let ty = Type::Slice(Arc::new(local.clone()));
-    let state = lib.states.len() as u16;
+    let state = lib.states.len() as u64;
     lib.states.push(nexa::State {
         name: "saved".into(),
         initial: Value::zero(local.clone()),
@@ -1482,7 +1482,7 @@ fn unstarted_stack_fixture() -> Module {
             visibility: Visibility::Public,
         }],
     });
-    let state = m.states.len() as u16;
+    let state = m.states.len() as u64;
     m.states.push(nexa::State {
         name: "worker".into(),
         initial: Value::zero(ty.clone()),
@@ -1618,13 +1618,13 @@ fn started_stack_fixture() -> Module {
             visibility: Visibility::Public,
         }],
     });
-    let worker = m.states.len() as u16;
+    let worker = m.states.len() as u64;
     m.states.push(nexa::State {
         name: "worker".into(),
         initial: Value::zero(reference("Worker", true)),
         storage: nexa::Storage::State,
     });
-    let seen = m.states.len() as u16;
+    let seen = m.states.len() as u64;
     m.states.push(nexa::State {
         name: "seen".into(),
         initial: Value::Int(0),
@@ -1883,7 +1883,7 @@ fn stack_quantum_pause_preserves_frames_and_cancel_rolls_back() {
 fn stack_member_capture_does_not_start_or_mutate_target_frames() {
     let mut m = started_stack_fixture();
     let entry = m.execution.vstacks[0].entry;
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
     m.functions
         .iter_mut()
         .find(|f| f.name == "Read")
@@ -1905,7 +1905,7 @@ fn stack_member_capture_does_not_start_or_mutate_target_frames() {
 
 fn yielding_stack_fixture() -> Module {
     let mut m = started_stack_fixture();
-    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u16;
+    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u64;
     let entry = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     entry.asynchronous = true;
     // Append the argument to the shared log, yield, and append it again.
@@ -2033,7 +2033,7 @@ fn suspended_yield_keeps_frames_and_budget() {
 #[test]
 fn async_stack_self_suspends_at_commit_and_resumes_after_instruction() {
     let mut m = yielding_stack_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
     let f = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     let index = f
         .code
@@ -2063,7 +2063,7 @@ fn suspended_host_wait_preserves_response_and_resume_order() {
     let registry = nexa::contracts::parse("function - demo Echo int int").unwrap();
     let host = nexa::contracts::function_id("demo", "Echo");
     m.hosts.push(registry.function(host).unwrap().clone());
-    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u16;
+    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u64;
     let f = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     f.asynchronous = true;
     f.code = vec![
@@ -2117,7 +2117,7 @@ fn suspended_host_wait_preserves_response_and_resume_order() {
 
 fn joining_stack_fixture() -> Module {
     let mut m = started_stack_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
     let f = m.functions.iter_mut().find(|f| f.name == "Read").unwrap();
     f.asynchronous = true;
     f.code = vec![Op::LoadState(worker), Op::VStackJoin, Op::Return];
@@ -2200,7 +2200,7 @@ fn join_propagates_cancelled_and_failed_target() {
 #[test]
 fn self_join_fails_instead_of_waiting() {
     let mut m = started_stack_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
     let entry = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     entry.asynchronous = true;
     entry.code = vec![Op::LoadState(worker), Op::VStackJoin, Op::Return];
@@ -2216,8 +2216,8 @@ fn self_join_fails_instead_of_waiting() {
 // A and B have independent frames and choose one another via the argument.
 fn two_joiners_fixture() -> Module {
     let mut m = started_stack_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
-    let other = m.states.len() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
+    let other = m.states.len() as u64;
     m.states.push(nexa::State {
         name: "other".into(),
         initial: Value::zero(reference("Worker", true)),
@@ -2276,7 +2276,7 @@ fn cyclic_join_through_suspended_waiter_is_rejected() {
 fn suspended_join_resumes_with_successful_result() {
     use nexa::vm::Execution;
     let mut m = two_joiners_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
     let entry = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     entry.code.truncate(7);
     entry.code.extend([Op::LoadLocal(0), Op::Return]);
@@ -2460,8 +2460,8 @@ fn local_opcode_restriction_survives_yield_suspend_and_attempted_weakening() {
 fn failed_nested_start_rolls_back_guest_state_but_not_security_inheritance() {
     use nexa::{RestrictionMode, RestrictionTarget};
     let mut m = started_stack_fixture();
-    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u16;
-    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u16;
+    let worker = m.states.iter().position(|s| s.name == "worker").unwrap() as u64;
+    let seen = m.states.iter().position(|s| s.name == "seen").unwrap() as u64;
     let entry = m.functions.iter_mut().find(|f| f.name == "Entry").unwrap();
     let leaf = entry.code.clone();
     let tag = binary::opcode_tag(&Op::Add(Type::Int));

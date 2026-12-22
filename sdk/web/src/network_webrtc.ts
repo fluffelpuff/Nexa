@@ -14,7 +14,7 @@ export interface WebRtcProvider {
     webrtcClosePeer(token: bigint, context: NetworkContext): void;
     webrtcRelease(token: bigint): void;
 }
-import { FORMAT_COUNT as LIMIT, NETWORK_QUEUE_ENTRIES } from './limits.js';
+import { NETWORK_MESSAGE_BYTES as LIMIT, NETWORK_QUEUE_ENTRIES } from './limits.js';
 const TIMEOUT = 30000;
 type Peer = { pc: RTCPeerConnection; offered: boolean; answered: boolean; children: Set<bigint> };
 type Channel = { parent: bigint; dc: RTCDataChannel; queue: Uint8Array[]; size: number; receiving: boolean; failure?: Error; wake?: () => void };

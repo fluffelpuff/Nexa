@@ -201,8 +201,8 @@ export fn StdHelpers() bool {
 	if decErr != nil || decoded != "a+b /ö" {
 		return false;
 	}
-	string _, error repeatErr = strings::Repeat("x", 4294967296);
-	return repeatErr != nil && errorMessage(repeatErr) == "string size limit";
+	string _, error repeatErr = strings::Repeat("x", 9223372036854775807);
+	return repeatErr != nil && errorMessage(repeatErr) == "out of memory";
 }
 
 export fn StdMathExtras() bool {

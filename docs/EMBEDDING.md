@@ -182,11 +182,13 @@ The order of use:
 1. `nexa_new`, `nexa_load`, and `nexa_add_library` for each library.
 2. `nexa_provide_function`, `nexa_provide_event`, `nexa_provide_component`.
    `nexa_requirements` lists what the program declares.
-3. `nexa_on_output` to receive printed text, `nexa_on_patch` to show a view.
-4. `nexa_set_limits`, then `nexa_link`.
-5. `nexa_call`, `nexa_emit` with `nexa_run_pending`, `nexa_mount`, `nexa_dispatch`,
+3. Optional: `nexa_set_arguments`, `nexa_set_environment` for the packages `args` and
+   `env`, see [HOSTING.md](HOSTING.md#arguments-and-environment-variables).
+4. `nexa_on_output` to receive printed text, `nexa_on_patch` to show a view.
+5. `nexa_set_limits`, then `nexa_link`.
+6. `nexa_call`, `nexa_emit` with `nexa_run_pending`, `nexa_mount`, `nexa_dispatch`,
    `nexa_advance_time`.
-6. `nexa_free`.
+7. `nexa_free`.
 
 ## Go
 
@@ -231,7 +233,8 @@ Two things to set up yourself:
 * **Run time.** Without `max_quanta` in `nexa_set_limits`, a program with an endless
   loop never returns. One quantum is 100,000 instructions.
 * **Memory.** There is no cap unless you set one with `nexa_set_limits`. The
-  budgets count logical bytes, not the memory of your process.
+  budgets count logical bytes, not the memory of your process. `nexa_set_load_budget`
+  does the same for reading and linking a program you did not build yourself.
 
 ## Timers
 

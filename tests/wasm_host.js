@@ -95,6 +95,13 @@
                 });
         };
 
+        // Counts and lengths use the smallest unsigned width that holds them.
+        const uintTags = [0x0b, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27];
+        function uint(n) {
+            const kind = n <= 0xff ? 0 : n <= 0xffff ? 1 : n <= 0xffffffff ? 2 : 3;
+            return join(bytes(uintTags[kind]), le(n, 2 ** kind));
+        }
+
         /**
          * Encodes an IEEE 754 double in little-endian byte order.
          * @param {number} x - Floating-point value.
@@ -129,7 +136,7 @@
          * @param {Uint8Array} a - Fixture payload.
          * @returns {Uint8Array} Slice encoding.
          */
-        const byteSlice = a => join(bytes(5, 11), le(a.length, 2), a);
+        const byteSlice = a => join(bytes(5, 11), uint(a.length), a);
         /**
          * Encodes a UTF-8 string with its 16-bit byte length.
          * @param {string} s - Fixture text.
@@ -137,7 +144,7 @@
          */
         const text = s => {
             const b = new TextEncoder().encode(s);
-            return join(bytes(3), le(b.length, 2), b);
+            return join(bytes(3), uint(b.length), b);
         };
 
         /**
@@ -239,7 +246,7 @@
             assert(equal(op('nexa_language'), bytes(profile)), 'loaded execution profile');
             for (const [alias, b] of libs) {
                 const a = new TextEncoder().encode(alias);
-                input(join(le(a.length, 2), a, typeof b === 'string' ? decode(b) : b));
+                input(join(le(a.length, 8), a, typeof b === 'string' ? decode(b) : b));
                 if (libraryFailure) {
                     assert(e.nexa_add_library() !== 0, 'invalid library accepted');
                     assert(new TextDecoder().decode(output()).includes(libraryFailure), 'unexpected library load error');
@@ -367,13 +374,13 @@
         const ui = await instance(UI_APP, UI_CONTRACT);
         ui.op('nexa_ui_mount');
         const initial = ui.op('nexa_ui_take');
-        assert(new DataView(initial.buffer).getUint16(8, true) > 0, 'initial UI patches');
-        ui.input(join(initial.slice(0, 8), le(3, 2), le(CLICK, 16)));
+        assert(new DataView(initial.buffer).getBigUint64(8, true) > 0n, 'initial UI patches');
+        ui.input(join(initial.slice(0, 8), le(3, 8), le(CLICK, 16)));
         assert(equal(ui.op('nexa_ui_dispatch'), bytes(0)), 'UI event status');
         const patches = ui.op('nexa_ui_take');
-        assert(new DataView(patches.buffer).getUint16(8, true) === 2, 'reactive patch count');
+        assert(new DataView(patches.buffer).getBigUint64(8, true) === 2n, 'reactive patch count');
         ui.op('nexa_ui_unmount');
-        assert(ui.op('nexa_ui_take')[10] === 0, 'clear UI');
+        assert(ui.op('nexa_ui_take')[16] === 0, 'clear UI');
         // The same 4,500-slot fixture must obey the same state budget in WASM.
         const smallSlots = await instance(COMPONENT_SLOT_BUDGET, UI_CONTRACT, [], null, null, 2000000, null, 64 * 1024);
         for (let i = 0; i < 2; i++) {
@@ -381,23 +388,23 @@
             try { smallSlots.op('nexa_ui_mount'); }
             catch (err) { rejected = String(err).includes('logical state budget exceeded'); }
             assert(rejected, 'component slot memory admission failed');
-            assert(new DataView(smallSlots.op('nexa_ui_take').buffer).getUint16(8, true) === 0, 'failed mount published patches');
+            assert(new DataView(smallSlots.op('nexa_ui_take').buffer).getBigUint64(8, true) === 0n, 'failed mount published patches');
         }
         const largeSlots = await instance(COMPONENT_SLOT_BUDGET, UI_CONTRACT, [], null, null, 2000000, null, 1024 * 1024);
         largeSlots.op('nexa_ui_mount');
         const slotBatch = largeSlots.op('nexa_ui_take');
-        assert(new DataView(slotBatch.buffer).getUint16(8, true) >= 302, 'component slots above former count limit');
+        assert(new DataView(slotBatch.buffer).getBigUint64(8, true) >= 302n, 'component slots above former count limit');
         // The Grow button is the first child of the initial column (handle 1).
-        largeSlots.input(join(slotBatch.slice(0, 8), le(1, 2), le(CLICK, 16)));
+        largeSlots.input(join(slotBatch.slice(0, 8), le(1, 8), le(CLICK, 16)));
         let oversizedProps = false;
         try { largeSlots.op('nexa_ui_dispatch'); }
         catch (err) { oversizedProps = String(err).includes('logical state budget exceeded'); }
         assert(oversizedProps, 'oversized prop update accepted');
-        assert(new DataView(largeSlots.op('nexa_ui_take').buffer).getUint16(8, true) === 0, 'failed update published patches');
+        assert(new DataView(largeSlots.op('nexa_ui_take').buffer).getBigUint64(8, true) === 0n, 'failed update published patches');
         largeSlots.op('nexa_ui_unmount');
         largeSlots.op('nexa_ui_take');
         largeSlots.op('nexa_ui_mount');
-        assert(new DataView(largeSlots.op('nexa_ui_take').buffer).getUint16(8, true) >= 302, 'component slots not released');
+        assert(new DataView(largeSlots.op('nexa_ui_take').buffer).getBigUint64(8, true) >= 302n, 'component slots not released');
         // Privacy is metadata, not a required host callback or a WASM import.
         const priv = await instance(PRIVACY_APP, UI_CONTRACT);
         assert(equal(priv.op('nexa_privacy_get'), bytes(0, 0, 0, 0)), 'default unknown state');
@@ -449,7 +456,7 @@
          * @param {Object} n - Renderer node.
          * @returns {boolean} Whether the label matches.
          */ n => n.label.textContent === name).id;
-            priv.input(join(privacyBatch.slice(0, 8), le(node, 2), le(CLICK, 16)));
+            priv.input(join(privacyBatch.slice(0, 8), le(node, 8), le(CLICK, 16)));
             priv.op('nexa_ui_dispatch');
             privacyBatch = priv.op('nexa_ui_take');
             renderer.apply(privacyBatch);
@@ -490,7 +497,7 @@
      * @param {Object} n - Renderer node.
      * @returns {boolean} Whether its label is Increment.
      */ n => n.label.textContent === 'Increment').id;
-        store.input(join(sb.slice(0, 8), le(firstButton, 2), le(CLICK, 16)));
+        store.input(join(sb.slice(0, 8), le(firstButton, 8), le(CLICK, 16)));
         store.op('nexa_ui_dispatch');
         sb = store.op('nexa_ui_take');
         storeRenderer.apply(sb);
@@ -544,7 +551,7 @@
          * @param {Object} n - Renderer node.
          * @returns {boolean} Whether its label matches.
          */ n => n.label.textContent === label).id;
-            evm.input(join(eb.slice(0, 8), le(node, 2), le(CLICK, 16)));
+            evm.input(join(eb.slice(0, 8), le(node, 8), le(CLICK, 16)));
             evm.op("nexa_ui_dispatch");
             eb = evm.op("nexa_ui_take");
             evRenderer.apply(eb);
@@ -569,12 +576,20 @@
             assert(shown.includes(label), `missing library UI: ${label}`);
         ext.op("nexa_clock_advance", 1000);
         assert(equal(ext.op("nexa_poll"), bytes(0)), "library timer event");
-        assert(new DataView(ext.op("nexa_ui_take").buffer).getUint16(8, true) > 0, "library timer patch");
+        assert(new DataView(ext.op("nexa_ui_take").buffer).getBigUint64(8, true) > 0n, "library timer patch");
         const transitive = await instance(TRANSITIVE_APP, UI_CONTRACT, [["demo/widgets", WIDGETS], ["demo/models", MODELS]]);
         assert(equal(transitive.invoke(ids.Evaluate), completed(int(42))), "transitive call");
         await instance(TRANSITIVE_APP, UI_CONTRACT, [["demo/widgets", WIDGETS]], "missing library: demo/models");
+        // Libraries inside the program or inside another library need no file of their own.
+        await instance(TRANSITIVE_APP, UI_CONTRACT, [["demo/widgets", WIDGETS_STATIC]]);
+        for (const [app, libraries] of [[EXPORT_STATIC, []], [EXPORT_APP, [["demo/widgets", WIDGETS_STATIC]]]]) {
+            const inside = await instance(app, UI_CONTRACT, libraries);
+            for (const name of ["CheckExports", "CheckTransitively", "CheckInterface", "CheckConstraint"])
+                assert(equal(inside.invoke(ids[name]), completed(int(42))), `contained library: ${name}`);
+            inside.op("nexa_ui_mount");
+            assert(equal(inside.op("nexa_ui_take"), tree), "contained library UI");
+        }
         // Locate named NXBF sections only for fixture mutations. Production decoding stays in Rust.
-        const uintTags = [0x0b, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27];
         function readUInt(raw, pos) {
             const kind = uintTags.indexOf(raw[pos++]);
             assert(kind >= 0, 'fixture UINT tag');
@@ -584,10 +599,6 @@
             for (let i = width - 1; i >= 0; i--) n = n * 256n + BigInt(raw[pos + i]);
             assert(n <= BigInt(Number.MAX_SAFE_INTEGER), 'fixture UINT capacity');
             return [Number(n), pos + width];
-        }
-        function uint(n) {
-            const kind = n <= 0xff ? 0 : n <= 0xffff ? 1 : n <= 0xffffffff ? 2 : 3;
-            return join(bytes(uintTags[kind]), le(n, 2 ** kind));
         }
         function sections(raw) {
             assert(equal(raw.slice(0, 4), bytes(0x4e, 0x58, 0x42, 0x46)), 'fixture NXBF magic');
@@ -712,7 +723,7 @@
              * @remarks Writes guest input, dispatches and refreshes; ABI errors propagate.
              */
             function dispatch(node, event, args = new Uint8Array()) {
-                vm.input(join(batch.slice(0, 8), le(node, 2), le(event, 16), args));
+                vm.input(join(batch.slice(0, 8), le(node, 8), le(event, 16), args));
                 vm.op('nexa_ui_dispatch');
                 update();
             }
@@ -813,13 +824,13 @@
         const window2 = multi.vm.op('nexa_view_open');
         multi.update();
         assert(!equal(window1, window2), 'independent window handles');
-        assert(equal(multi.vm.op('nexa_view_roots').slice(0, 2), le(3, 2)), 'three roots one VM');
+        assert(equal(multi.vm.op('nexa_view_roots').slice(0, 8), le(3, 8)), 'three roots one VM');
         multi.click('Increase');
         assert(multi.root.textContent.includes('Shared: 1') && multi.root.textContent.includes('Local: 2') && multi.root.textContent.includes('Local: 1'), 'shared store and independent window state');
         // A paused root rejects its own events while the other root remains usable.
         const roots = multi.vm.op('nexa_view_roots');
         const view = new DataView(roots.buffer);
-        const firstRoot = view.getUint16(2 + 10 + 8, true), secondRoot = view.getUint16(2 + 20 + 8, true);
+        const firstRoot = Number(view.getBigUint64(8 + 16 + 8, true)), secondRoot = Number(view.getBigUint64(8 + 32 + 8, true));
         multi.vm.input(window1);
         multi.vm.op('nexa_view_suspend');
         multi.update();
@@ -841,7 +852,7 @@
         multi.vm.input(window1);
         multi.vm.op('nexa_view_close');
         multi.update();
-        assert(equal(multi.vm.op('nexa_view_roots').slice(0, 2), le(2, 2)), 'closed one root');
+        assert(equal(multi.vm.op('nexa_view_roots').slice(0, 8), le(2, 8)), 'closed one root');
         multi.close();
         const cancel = await instance(TASK_CANCEL, TASK_CANCEL_CONTRACT);
         cancel.op('nexa_ui_mount');
@@ -851,18 +862,18 @@
          * @param {number} node - Target node identifier.
          * @returns {Uint8Array} Generation, node and click event bytes.
          */
-        const eventInput = node => join(cancelBatch.slice(0, 8), le(node, 2), le(CLICK, 16));
+        const eventInput = node => join(cancelBatch.slice(0, 8), le(node, 8), le(CLICK, 16));
         cancel.input(eventInput(1));
         const task = cancel.op('nexa_ui_dispatch');
         assert(task[0] === 1, 'async callback pending');
         cancel.op('nexa_ui_take');
         cancel.input(eventInput(3));
         assert(cancel.e.nexa_ui_dispatch() !== 0, 'failed cancellation rolls back');
-        assert(equal(cancel.op('nexa_pending_requests').slice(0, 2), le(1, 2)), 'failed cancellation preserves task');
+        assert(equal(cancel.op('nexa_pending_requests').slice(0, 8), le(1, 8)), 'failed cancellation preserves task');
         cancel.input(eventInput(2));
         cancel.op('nexa_ui_dispatch');
         cancel.op('nexa_ui_take');
-        assert(equal(cancel.op('nexa_pending_requests'), le(0, 2)), 'guest cancellation removes task');
+        assert(equal(cancel.op('nexa_pending_requests'), le(0, 8)), 'guest cancellation removes task');
         cancel.input(join(task.slice(1, 9), int(42)));
         assert(cancel.e.nexa_resume() !== 0, 'guest-cancelled task rejects late response');
         const generic = await example(GENERIC_LIBRARY, [['demo/math', GENERIC_MATH]]);
@@ -891,6 +902,9 @@
      * @returns {boolean} Whether the line should be retained.
      */ l => !l.startsWith('library-host')).join('\n'));
         await instance(GRANTED_APP, noGrant, [['demo/bridge', GRANTED_LIB]], 'library host function not granted');
+        await instance(GRANTED_STATIC, noGrant, [], 'library host function not granted');
+        const grantedInside = await instance(GRANTED_STATIC, AGGREGATE_CONTRACT);
+        assert(grantedInside.invoke(ids.Evaluate)[0] === 1, 'contained library request');
         // A fresh instance can grow beyond the former 128 MiB ceiling.
         const { exports: growth } = await WebAssembly.instantiate(mod, {});
         const memoryPages = growth.memory.buffer.byteLength / 65536;

@@ -361,13 +361,13 @@ fn constant(rng: &mut Rng, value: &Value) -> Value {
 }
 
 /// An index near the old one, or anywhere.
-fn index(rng: &mut Rng, old: u16, length: usize) -> u16 {
+fn index(rng: &mut Rng, old: u64, length: usize) -> u64 {
     match rng.below(5) {
         0 => old.wrapping_add(1),
         1 => old.wrapping_sub(1),
-        2 => u16::MAX,
-        3 => length as u16,
-        _ => rng.below(length.max(1)) as u16,
+        2 => u64::MAX,
+        3 => length as u64,
+        _ => rng.below(length.max(1)) as u64,
     }
 }
 

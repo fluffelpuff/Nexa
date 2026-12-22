@@ -1,5 +1,4 @@
 //! Bounded immutable, strongly typed aggregate values. Collection updates return a new value.
-pub use crate::limits::{MAX_COLLECTION, MAX_VALUE_BYTES};
 use crate::*;
 use std::{cmp::Ordering, collections::BTreeSet, sync::Arc};
 /// Nominal reference to a versioned execution descriptor. `None` denotes this module.
@@ -84,7 +83,7 @@ pub enum Type {
     /// Fixed ordered sequence of member types.
     Tuple(Arc<[Type]>),
     /// Fixed element count and shared element type.
-    Array(u16, Arc<Type>),
+    Array(u64, Arc<Type>),
     /// Variable-length sequence of one element type.
     Slice(Arc<Type>),
     /// Ordered collection with a key type and a value type.
@@ -125,7 +124,7 @@ impl Type {
                 | Type::String
                 | Type::Error => {}
                 Type::Enum(name, base, members) => {
-                    if !valid_name(name) || members.is_empty() || members.len() > MAX_LOCALS {
+                    if !valid_name(name) || members.is_empty() {
                         return Err("invalid enum type".into());
                     }
                     let mut names = BTreeSet::new();
@@ -169,14 +168,11 @@ impl Type {
                     pending.push(owner);
                 }
                 Type::Reference(ReferenceType::Callable { signature, .. }) => {
-                    if signature.args.len() > MAX_LOCALS {
-                        return Err("callable parameter count overflow".into());
-                    }
                     pending.extend(signature.result.iter());
                     pending.extend(signature.args.iter().rev());
                 }
                 Type::Tuple(ts) => {
-                    if ts.len() < 2 || ts.len() > MAX_LOCALS {
+                    if ts.len() < 2 {
                         return Err("tuple arity".into());
                     }
                     pending.extend(ts.iter().rev());
@@ -192,7 +188,7 @@ impl Type {
                     pending.push(key);
                 }
                 Type::Struct(name, fields) => {
-                    if !valid_name(name) || fields.len() > MAX_LOCALS {
+                    if !valid_name(name) {
                         return Err("invalid struct type".into());
                     }
                     let mut names = BTreeSet::new();
@@ -241,9 +237,10 @@ impl Type {
             total = total.saturating_add(64usize.saturating_mul(multiple));
             match ty {
                 Type::Float(w) => total = total.saturating_add(w.bytes().saturating_mul(multiple)),
-                Type::Array(len, element) => {
-                    pending.push((element, multiple.saturating_mul(*len as usize)))
-                }
+                Type::Array(len, element) => pending.push((
+                    element,
+                    multiple.saturating_mul(crate::limits::position(*len)),
+                )),
                 Type::Tuple(items) => pending.extend(items.iter().map(|t| (t, multiple))),
                 Type::Struct(_, fields) => {
                     pending.extend(fields.iter().map(|(_, t)| (t, multiple)))
@@ -268,16 +265,19 @@ impl Type {
 
     /// Retrieves the type of a tuple member or struct field by position.
     ///
-    /// `index` (`u16`) is the zero-based member index. Returns its cloned `Type`.
+    /// `index` (`u64`) is the zero-based member index. Returns its cloned `Type`.
     ///
     /// # Errors
     ///
     /// Rejects out-of-range indices and non-tuple/non-struct types.
-    pub fn field(&self, index: u16) -> Result<Type> {
+    pub fn field(&self, index: u64) -> Result<Type> {
         match self {
-            Self::Tuple(ts) => ts.get(index as usize).cloned().ok_or("tuple index".into()),
+            Self::Tuple(ts) => ts
+                .get(crate::limits::position(index))
+                .cloned()
+                .ok_or("tuple index".into()),
             Self::Struct(_, f) => f
-                .get(index as usize)
+                .get(crate::limits::position(index))
                 .map(|(_, t)| t.clone())
                 .ok_or("field index".into()),
             _ => Err("expected struct".into()),
@@ -369,13 +369,10 @@ impl Value {
     ///
     /// # Errors
     ///
-    /// Rejects strings whose UTF-8 byte length exceeds `MAX_TEXT`.
+    /// Rejects text that the memory budget of the running library function does not cover.
     pub fn text(s: &str) -> Result<Self> {
-        if s.len() > MAX_TEXT {
-            Err("string size limit".into())
-        } else {
-            Ok(Self::String(s.into()))
-        }
+        crate::limits::admit(s.len(), 1)?;
+        Ok(Self::String(s.into()))
     }
 
     /// Estimates the logical memory cost (`usize`) of this value.
@@ -498,7 +495,7 @@ impl Value {
     pub(crate) fn try_zero_with_storage_budget(t: Type, remaining: &mut usize) -> Result<Self> {
         enum Finish {
             Tuple,
-            Array(u16),
+            Array(u64),
             Struct,
         }
         enum Step {
@@ -548,7 +545,16 @@ impl Value {
                         }
                         Finish::Array(len) => {
                             let element = children.into_iter().next().expect("array zero element");
-                            Self::Sequence(ty, vec![element; len as usize].into())
+                            let len = crate::limits::position(len);
+                            if len
+                                .checked_mul(element.logical_size())
+                                .is_none_or(|bytes| bytes > *remaining)
+                            {
+                                return Err("memory budget exceeded".into());
+                            }
+                            let mut items = crate::limits::room(len)?;
+                            items.resize(len, element);
+                            Self::Sequence(ty, items.into())
                         }
                     });
                 }
@@ -615,7 +621,6 @@ impl Value {
         mut pending: Vec<(&'a Value, Option<&'a Type>)>,
         literal: bool,
     ) -> Result<()> {
-        let mut remaining_bytes = MAX_VALUE_BYTES;
         while let Some((value, expected)) = pending.pop() {
             if expected.is_some_and(|ty| !value.has_type(ty)) {
                 return Err("aggregate member type mismatch".into());
@@ -647,21 +652,17 @@ impl Value {
                         return Err("noncanonical float".into());
                     }
                 }
-                Value::Error(Some(text)) | Value::String(text) => {
-                    if text.len() > MAX_TEXT || text.len() > remaining_bytes {
-                        return Err("string/value size limit".into());
-                    }
-                    remaining_bytes -= text.len();
-                }
+                Value::Error(Some(_)) | Value::String(_) => {}
                 Value::Sequence(ty, items) => {
                     check(ty)?;
                     let element = match ty {
-                        Type::Array(len, element) if items.len() == *len as usize => {
+                        Type::Array(len, element)
+                            if items.len() == crate::limits::position(*len) =>
+                        {
                             element.as_ref()
                         }
-                        Type::Slice(element) if items.len() <= MAX_COLLECTION => element.as_ref(),
+                        Type::Slice(element) => element.as_ref(),
                         Type::Array(..) => return Err("array size".into()),
-                        Type::Slice(..) => return Err("slice limit".into()),
                         _ => return Err("invalid value representation".into()),
                     };
                     pending.extend(items.iter().rev().map(|item| (item, Some(element))));
@@ -696,9 +697,6 @@ impl Value {
                     let Type::Map(key_ty, value_ty) = ty else {
                         return Err("invalid value representation".into());
                     };
-                    if items.len() > MAX_COLLECTION {
-                        return Err("map limit".into());
-                    }
                     for (i, (key, _)) in items.iter().enumerate().skip(1) {
                         if key_cmp(&items[i - 1].0, key) != Some(Ordering::Less) {
                             return Err("duplicate or unordered map key".into());

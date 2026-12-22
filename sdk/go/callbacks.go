@@ -43,9 +43,9 @@ func nexaGoPatch(user C.uintptr_t, patch *C.nexa_patch) {
 	defer func() { _ = recover() }()
 	change := Patch{
 		Kind:      PatchKind(patch.kind),
-		Node:      uint32(patch.node),
-		Parent:    int32(patch.parent),
-		Index:     uint32(patch.index),
+		Node:      uint64(patch.node),
+		Parent:    int64(patch.parent),
+		Index:     uint64(patch.index),
 		Sensitive: patch.sensitive != 0,
 		Value:     readValue(&patch.value),
 	}

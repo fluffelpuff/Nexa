@@ -46,9 +46,6 @@ pub(super) fn html(s: &str) -> Result<String> {
     struct Bounded(Vec<u8>);
     impl std::io::Write for Bounded {
         fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            if self.0.len().saturating_add(data.len()) > crate::MAX_TEXT {
-                return Err(std::io::Error::other("Markdown output limit"));
-            }
             self.0.extend_from_slice(data);
             Ok(data.len())
         }
@@ -90,8 +87,6 @@ pub(super) fn escape(s: &str) -> Result<String> {
     output(out)
 }
 
-// MAX_VALUE_BYTES is currently unlimited; keep the guard for a finite limit.
-#[allow(clippy::absurd_extreme_comparisons)]
 pub(super) fn extract(s: &str, kind: u8) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let mut heading: Option<String> = None;
@@ -110,9 +105,6 @@ pub(super) fn extract(s: &str, kind: u8) -> Result<Vec<String>> {
             }
             _ => {}
         }
-    }
-    if out.iter().map(String::len).sum::<usize>() > crate::data::MAX_VALUE_BYTES {
-        return Err("Markdown output limit".into());
     }
     Ok(out)
 }

@@ -110,6 +110,34 @@ for inspector in standalone runtime; do
 done
 mv -f "$work/math-original.nxdynlb" "$work/math.nxdynlb"
 
+# Libraries inside a program or another library need no file of their own.
+mkdir -p "$work/static/libs/demo"
+printf 'export fn Double(int n) int {\n\treturn n * 2;\n}\n' > "$work/static/Base.nxpp"
+printf '@use demo::base\nexport fn Four(int n) int {\n\treturn base::Double(base::Double(n));\n}\n' > "$work/static/Middle.nxpp"
+printf '@use demo::middle\n@use demo::base\nfn Main() {}\nexport fn Evaluate() int {\n\treturn middle::Four(10) + base::Double(1);\n}\n' > "$work/static/Main.nxpp"
+"$cli" compile --library --module demo/base --out "$work/static/base.nxdynlb" "$work/static/Base.nxpp"
+"$cli" compile --library --module demo/middle --static-lib "$work/static/base.nxdynlb" --out "$work/static/libs/demo/middle.nxdynlb" "$work/static/Middle.nxpp"
+"$cli" compile --lib "$work/static/libs/demo/middle.nxdynlb" --out "$work/static/dynamic.nxb" "$work/static/Main.nxpp"
+"$cli" compile --static-lib "$work/static/libs/demo/middle.nxdynlb" --disable-feature dynlibs --out "$work/static/static.nxb" "$work/static/Main.nxpp"
+"$cli" verify "$work/static/static.nxb" | grep -F '2 contained libraries' > /dev/null
+check_result 42 --entry Evaluate "$work/static/dynamic.nxb"
+"$ldd" "$work/static/dynamic.nxb" > "$work/static/dynamic-ldd.txt"
+grep -Fxq '    demo/base => static, inside another library' "$work/static/dynamic-ldd.txt"
+if "$vm" run --entry Evaluate --disable-feature dynlibs "$work/static/dynamic.nxb"; then
+  echo 'Disabled dynamic library was accepted' >&2; exit 1
+fi
+rm -r "$work/static/libs" "$work/static/base.nxdynlb"
+check_result 42 --entry Evaluate "$work/static/static.nxb"
+check_result 42 --entry Evaluate --disable-feature dynlibs "$work/static/static.nxb"
+"$ldd" "$work/static/static.nxb" > "$work/static/static-ldd.txt"
+grep -Fxq '    demo/middle => static' "$work/static/static-ldd.txt"
+if "$vm" run "$work/static/dynamic.nxb"; then
+  echo 'Missing library was accepted' >&2; exit 1
+fi
+if "$vm" run --static-lib "$work/math.nxdynlb" "$work/app.nxb"; then
+  echo 'Runtime unexpectedly accepts static linking' >&2; exit 1
+fi
+
 # Compile two generations of a function export and run both consumers against the update.
 mkdir -p "$work/versions"
 printf 'export fn Answer() int {\n\treturn 42;\n}\n' > "$work/versions/Old.nxsh"
@@ -657,6 +685,26 @@ grep -Fq 'demo/widgets.nxdynlb =>' "$work/example-ldd.txt"
 "$vm" ui-preview "$work/generic-library.nxb" > "$work/generic-library.txt"
 "$vm" ui-preview "$work/task-cancel.nxb" > "$work/task-cancel.txt"
 "$vm" ui-preview "$work/event-arguments.nxb" > "$work/event-arguments.txt"
+
+# Program arguments follow `--`; options of the VM stay invisible to the program.
+"$cli" compile --out "$work/launch.nxb" tests/fixtures/launch.nxpp
+[[ "$("$vm" run "$work/launch.nxb")" == "$work/launch.nxb" ]]
+[[ "$("$vm" run --fs-mode disabled "$work/launch.nxb" -- 'a b' '' --fs-mode 'Grüße')" == "$work/launch.nxb|a b||--fs-mode|Grüße" ]]
+export NEXA_TEST_SHOWN='x y' NEXA_TEST_EMPTY=
+check_result '"x y"' --entry Get --string NEXA_TEST_SHOWN "$work/launch.nxb"
+check_result '""' --entry Get --string NEXA_TEST_EMPTY "$work/launch.nxb"
+check_result '"NEXA_TEST_SHOWN"' --entry Names --env-mode restricted --env NEXA_TEST_SHOWN --env NEXA_TEST_MISSING "$work/launch.nxb"
+check_result '"environment disabled"' --entry Get --string PATH --env-mode disabled "$work/launch.nxb"
+unset NEXA_TEST_SHOWN NEXA_TEST_EMPTY
+if "$vm" run --env PATH "$work/launch.nxb" 2>/dev/null || "$cli" compile --out "$work/x.nxb" tests/fixtures/launch.nxpp -- a 2>/dev/null; then
+  echo 'Misplaced launch option accepted' >&2; exit 1
+fi
+if [[ "$cli" != *.exe ]]; then
+  if "$vm" run "$work/launch.nxb" -- $'\xff' > "$work/utf8.txt" 2>&1; then
+    echo 'Invalid UTF-8 argument accepted' >&2; exit 1
+  fi
+  grep -Fq 'argument is not valid UTF-8' "$work/utf8.txt"
+fi
 
 # Text I/O is default-enabled, independently revocable and does not mount a view.
 "$cli" compile --out "$work/text-host.nxb" tests/fixtures/text-host.nxsh tests/fixtures/logic.host.nxsh

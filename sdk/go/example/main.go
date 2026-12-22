@@ -32,7 +32,7 @@ func main() {
 	check(vm.ProvideFunction("app::Double", func(args []any) (any, error) {
 		return args[0].(int64) * 2, nil
 	}))
-	var buttons []uint32
+	var buttons []uint64
 	check(vm.OnPatch(func(p nexa.Patch) {
 		switch p.Kind {
 		case nexa.Create:

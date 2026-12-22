@@ -147,7 +147,7 @@ fn persistent_snapshot_above_eight_mib() {
         &r,
     )
     .unwrap();
-    let text = "x".repeat(MAX_TEXT);
+    let text = "x".repeat(65_536);
     for field in &mut m.states {
         if field.initial.ty() == Type::String {
             field.initial = Value::text(&text).unwrap();

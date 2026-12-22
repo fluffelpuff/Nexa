@@ -10,6 +10,8 @@ import type { App } from '@nexa/web';
         <nexa-view program="app.nxb" (failed)="error.set($event.message)" />
         <button type="button" id="outside" (click)="add()">Add 10 from Angular</button>
         @if (linked(); as app) { <nexa-view [program]="app" (failed)="error.set($event.message)" /> }
+        <nexa-view program="static.nxb" (failed)="error.set($event.message)" />
+        <nexa-view program="launch.nxb" [args]="args" [env]="env" (failed)="error.set($event.message)" />
         <nexa-view program="blocked.nxb" (failed)="blocked.set($event.message)" />
         @if (blocked()) { <p id="blocked">Stopped: {{ blocked() }}</p> }
         @if (error()) { <p role="alert">{{ error() }}</p> }
@@ -19,6 +21,8 @@ export class AppComponent {
     private readonly nexa = inject(NexaService);
     readonly error = signal('');
     readonly blocked = signal('');
+    readonly args = ['first', 'second'];
+    readonly env = { CITY: 'Köln' };
     /** A program that links a library needs the object form of `program`. **/
     readonly linked = signal<App | undefined>(undefined);
 

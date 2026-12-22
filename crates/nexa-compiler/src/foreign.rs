@@ -3,9 +3,7 @@
 use super::*;
 use std::{io::Read, path::Path};
 
-use nexa::limits::{
-    add_size, count16, size32, MAX_FOREIGN_CONTRACTS as MAX_CONTRACTS, MAX_FOREIGN_FILE_BYTES,
-};
+use nexa::limits::{add_size, size32, MAX_FOREIGN_FILE_BYTES};
 
 use nexa::foreign::relative;
 pub use nexa::foreign::{ForeignBinding, ForeignContract, ForeignLanguage};
@@ -78,7 +76,6 @@ fn insert(files: &mut BTreeMap<String, Vec<u8>>, path: String, data: Vec<u8>) ->
     }) {
         return Err(format!("conflicting foreign file path {path}"));
     }
-    count16(add_size(files.len(), 1)?).map_err(|_| "foreign file count overflow")?;
     size32(data.len()).map_err(|_| "foreign file size overflow")?;
     files.insert(path, data);
     Ok(())
@@ -148,7 +145,7 @@ fn export(text: &str, disabled: &[String]) -> Result<ForeignContract> {
     let name = p.name()?;
     let params = p.params()?;
     let mut names = BTreeSet::new();
-    if params.len() > MAX_CONTRACTS || params.iter().any(|(n, _)| !names.insert(n.clone())) {
+    if params.iter().any(|(n, _)| !names.insert(n.clone())) {
         return Err("invalid foreign parameter list".into());
     }
     let result = if p.peek() == &Tok::Sym(";") || p.word("void") {
@@ -197,7 +194,7 @@ pub(super) fn parse(
         if !p.sym(")") {
             loop {
                 let n = p.name()?;
-                if callbacks.contains(&n) || callbacks.len() >= MAX_CONTRACTS {
+                if callbacks.contains(&n) {
                     return Err("invalid foreign callback list".into());
                 }
                 callbacks.push(n);
@@ -236,7 +233,7 @@ pub(super) fn parse(
         match word {
             "#export" => {
                 let c = export(rest.trim(), disabled)?;
-                if exports.iter().any(|x| x.name == c.name) || exports.len() >= MAX_CONTRACTS {
+                if exports.iter().any(|x| x.name == c.name) {
                     return Err("invalid foreign export list".into());
                 }
                 exports.push(c);
@@ -467,9 +464,6 @@ pub(super) fn finalize(bindings: &mut [ForeignBinding], module: &Module) -> Resu
                 .ok_or_else(|| format!("unknown foreign callback {}", callback.name))?;
             if module.execution.vstacks.iter().any(|d| d.entry == f.id) {
                 return Err("foreign callback cannot be a V-Stack entry".into());
-            }
-            if f.signature.args.len() > MAX_CONTRACTS {
-                return Err("foreign callback argument limit".into());
             }
             callback.signature = f.signature.clone();
             callback.asynchronous = f.asynchronous;

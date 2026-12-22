@@ -75,7 +75,7 @@ fn values(types: &[Type], text: &str) -> Result<Vec<Value>> {
             Type::Slice(e) if **e == Type::Byte => {
                 let b = s.as_bytes();
                 // Check the decoded size before allocating a byte collection.
-                if b.len() % 2 != 0 || b.len() / 2 > data::MAX_COLLECTION {
+                if b.len() % 2 != 0 {
                     return Err("expected bounded hex byte sequence".into());
                 }
                 let vals = b

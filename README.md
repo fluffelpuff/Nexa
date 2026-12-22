@@ -3,6 +3,12 @@
 Nexa is a small language family with its own bytecode and virtual machine, written
 in Rust. This is version 1.0.0 Beta 1.
 
+> **Beta: the interfaces are not stable yet.** The WebAssembly ABI, the Rust, C and Go
+> interfaces, the Web and Angular SDKs and the protocols for native and display
+> libraries can change without a new version number; they stay at 1.0.0 during the beta.
+> Use the VM, the SDK and the headers from the same release, and rebuild your hosts and
+> native libraries when you update.
+
 * **NX++** (`.nxpp`): programs without a user interface.
 * **NX#** (`.nxsh`): components and reactive views.
 * **NexaAssembly** (`.nxa`): bytecode written by hand.
@@ -38,7 +44,8 @@ target/release/nxvm run hello.nxb
 ```
 
 > `nxvm run` gives a program full access to your files. Run programs you do not
-> trust with `--fs-mode disabled` or `--fs-mode restricted`.
+> trust with `--fs-mode disabled` or `--fs-mode restricted`. It also shows a program
+> all your environment variables; `--env-mode disabled` prevents that.
 
 ## What you can build
 

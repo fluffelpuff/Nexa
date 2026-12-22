@@ -141,7 +141,9 @@ pub(crate) fn layout_of(ty: &Type) -> Result<TypeLayout> {
                     steps.extend(members.iter().rev().map(|(_, ty)| Step::Visit(ty)));
                 }
                 Type::Array(count, element) => {
-                    steps.push(Step::Array(usize::from(*count)));
+                    steps.push(Step::Array(
+                        usize::try_from(*count).map_err(|_| "native array layout overflow")?,
+                    ));
                     steps.push(Step::Visit(element.as_ref()));
                 }
                 Type::Optional(element) => {
@@ -327,7 +329,7 @@ mod tests {
     fn overflow_and_invalid_types_are_rejected() {
         let mut ty = Type::Int;
         for _ in 0..8 {
-            ty = Type::Array(u16::MAX, Arc::new(ty));
+            ty = Type::Array(u64::from(u16::MAX), Arc::new(ty));
         }
         assert!(type_layout(&ty).is_err());
         assert!(type_layout(&Type::Tuple(vec![Type::Int].into())).is_err());

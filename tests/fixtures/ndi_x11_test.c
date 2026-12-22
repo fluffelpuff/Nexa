@@ -12,12 +12,12 @@ static uint8_t packet[256];
 static size_t n;
 static void b(unsigned x) { assert(n<sizeof(packet)); packet[n++]=(uint8_t)x; }
 static void le(unsigned x,unsigned count) { while(count--) { b(x); x >>= 8; } }
-static void batch(unsigned generation,unsigned count) { n=0; le(generation,8); le(count,2); }
-static void node(unsigned tag) { b(tag); le(7,2); }
-static void text(const char *s) { node(2); le(30006,16); b(3); le((unsigned)strlen(s),2); while(*s) b((unsigned char)*s++); }
+static void batch(unsigned generation,unsigned count) { n=0; le(generation,8); le(count,8); }
+static void node(unsigned tag) { b(tag); le(7,8); }
+static void text(const char *s) { node(2); le(30006,16); b(3); b(0x0b); b((unsigned)strlen(s)); while(*s) b((unsigned char)*s++); }
 static void disabled(unsigned value) { node(2); le(30007,16); b(2); b(value); }
 static void apply(void) { assert(nexa_ndi_v1(NEXA_NDI_APPLY,packet,n,&out,&size)==0 && !size); }
-static void roots(unsigned generation,int present) { n=0; le(generation,8); if(present) { le(0,8); le(7,2); } assert(nexa_ndi_v1(NEXA_NDI_ROOTS,packet,n,&out,&size)==0 && !size); }
+static void roots(unsigned generation,int present) { n=0; le(generation,8); if(present) { le(0,8); le(7,8); } assert(nexa_ndi_v1(NEXA_NDI_ROOTS,packet,n,&out,&size)==0 && !size); }
 static int poll(void) { return nexa_ndi_v1(NEXA_NDI_POLL,NULL,0,&out,&size); }
 static Window find_window(Display *d) {
     Window root,parent,*children=NULL; unsigned count=0; Window found=0;
@@ -42,11 +42,11 @@ static unsigned long image_hash(Display *d,Window w) {
 }
 int main(void) {
     assert(nexa_ndi_v1(NEXA_NDI_MANIFEST,NULL,0,&out,&size)==0 && size);
-    batch(1,3); node(1); le(30005,16); le(65535,2); le(0,17); text("before"); node(3); le(30008,16); apply(); roots(1,1);
+    batch(1,3); node(1); le(30005,16); for(int i=0;i<8;++i) b(0xff); le(0,17); text("before"); node(3); le(30008,16); apply(); roots(1,1);
     Display *d=XOpenDisplay(NULL); assert(d); Window w=find_window(d); assert(w);
     assert(poll()==NEXA_NDI_IDLE); XSync(d,False);
     unsigned long before=image_hash(d,w);
-    click(d,w); assert(poll()==0 && size==27 && out[0]==NEXA_NDI_EVENT && out[1]==1 && out[9]==7 && out[11]==(30008&255) && out[12]==(30008>>8));
+    click(d,w); assert(poll()==0 && size==33 && out[0]==NEXA_NDI_EVENT && out[1]==1 && out[9]==7 && out[17]==(30008&255) && out[18]==(30008>>8));
     batch(2,1); text("after"); apply(); roots(2,1); assert(poll()==NEXA_NDI_IDLE); XSync(d,False);
     assert(image_hash(d,w)!=before);
     click(d,w); batch(3,1); disabled(1); apply(); roots(3,1); assert(poll()==NEXA_NDI_IDLE);

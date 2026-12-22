@@ -384,3 +384,50 @@ fn wasm_rejects_transitive_nxbf_foreign_dynlib() {
     );
     assert!(!out.exists());
 }
+
+#[test]
+#[cfg(not(any(feature = "without-dynlibs", feature = "without-int")))]
+fn static_libraries_are_checked_like_external_ones() {
+    let scratch = Scratch::new();
+    let math = scratch.file(
+        "Math.nxpp",
+        "export fn Answer() int {\n\treturn 42;\n}\nexport fn Other() int {\n\treturn 1;\n}\n",
+    );
+    let library = scratch.0.join("math.nxdynlb");
+    compile(&math, &library, &["--library", "--module", "demo/math"]);
+    let library = library.to_str().unwrap();
+    let main = scratch.file(
+        "Main.nxpp",
+        "@use demo::math\nfn Main() {\n\tint n = math::Answer();\n}\n",
+    );
+    let app = compile(
+        &main,
+        &scratch.0.join("app.nxb"),
+        &["--static-lib", library],
+    );
+    let (_, contained) = nxbf::decode_with_libraries(&app).unwrap();
+    assert_eq!(contained[0].0, "demo/math");
+    assert_eq!(contained[0].1.functions.len(), 1);
+    let refuse = |options: &[&str], expected: &str| {
+        let output = command()
+            .arg("compile")
+            .args(options)
+            .arg("--out")
+            .arg(scratch.0.join("refused.nxb"))
+            .arg(&main)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(text.contains(expected), "{text}");
+    };
+    refuse(&["--static-lib", library, "--lib", library], "duplicate");
+    refuse(
+        &["--static-lib", scratch.0.join("app.nxb").to_str().unwrap()],
+        "nxdynlb",
+    );
+    refuse(
+        &["--lib", library, "--disable-feature", "dynlibs"],
+        "dynlibs",
+    );
+}

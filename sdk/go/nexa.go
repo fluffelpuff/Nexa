@@ -44,9 +44,9 @@ const (
 // Patch is one change of the view, see nexa_patch in include/nexa/nexa.h.
 type Patch struct {
 	Kind      PatchKind
-	Node      uint32
-	Parent    int32
-	Index     uint32
+	Node      uint64
+	Parent    int64
+	Index     uint64
 	Sensitive bool
 	Component string
 	// Name is the property, event or slot.
@@ -218,6 +218,40 @@ func (vm *VM) SetLimits(stateBytes, taskBytes uint, maxQuanta uint32) error {
 	})
 }
 
+// SetLoadBudget bounds the logical bytes that Requirements and Link may each use to read
+// the program and its libraries. Zero means unlimited. Call it before them.
+func (vm *VM) SetLoadBudget(bytes uint64) error {
+	return vm.do(func(raw *C.nexa_vm) C.int {
+		return C.nexa_set_load_budget(raw, C.uint64_t(bytes))
+	})
+}
+
+// SetArguments sets what the program reads with the package args: program at
+// index 0, then the arguments. Call it before Link.
+func (vm *VM) SetArguments(program string, arguments ...string) error {
+	size := C.size_t(unsafe.Sizeof(uintptr(0)))
+	list := (**C.char)(C.calloc(C.size_t(len(arguments)+1), size))
+	defer C.free(unsafe.Pointer(list))
+	items := unsafe.Slice(list, len(arguments))
+	for i, argument := range arguments {
+		items[i] = C.CString(argument)
+		defer C.free(unsafe.Pointer(items[i]))
+	}
+	return vm.named(program, func(raw *C.nexa_vm, name *C.char) C.int {
+		return C.nexa_set_arguments(raw, name, list, C.size_t(len(arguments)))
+	})
+}
+
+// SetEnvironment sets one variable the program reads with the package env. The
+// program never sees the environment of the host process. Call it before Link.
+func (vm *VM) SetEnvironment(name, value string) error {
+	text := C.CString(value)
+	defer C.free(unsafe.Pointer(text))
+	return vm.named(name, func(raw *C.nexa_vm, name *C.char) C.int {
+		return C.nexa_set_environment(raw, name, text)
+	})
+}
+
 // Link checks the program against what was provided.
 func (vm *VM) Link() error {
 	return vm.do(func(raw *C.nexa_vm) C.int { return C.nexa_link(raw) })
@@ -283,13 +317,13 @@ func (vm *VM) Unmount() error {
 }
 
 // Dispatch delivers a component event of a node, such as "click".
-func (vm *VM) Dispatch(node uint32, event string, args ...any) error {
+func (vm *VM) Dispatch(node uint64, event string, args ...any) error {
 	values, count, release, err := writeValues(args)
 	if err != nil {
 		return err
 	}
 	defer release()
 	return vm.named(event, func(raw *C.nexa_vm, name *C.char) C.int {
-		return C.nexa_dispatch(raw, C.uint32_t(node), name, values, count)
+		return C.nexa_dispatch(raw, C.uint64_t(node), name, values, count)
 	})
 }

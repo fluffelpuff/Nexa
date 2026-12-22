@@ -151,9 +151,7 @@ fn name(s: &str) -> Result<&str> {
 }
 
 fn push(out: &mut String, s: &str) -> Result<()> {
-    if out.len().saturating_add(s.len()) > crate::MAX_TEXT {
-        return Err("XML output limit".into());
-    }
+    crate::limits::admit(out.len().saturating_add(s.len()), 1)?;
     out.push_str(s);
     Ok(())
 }
@@ -171,8 +169,6 @@ fn emit(v: &J, out: &mut String, depth: usize, mode: u8) -> Result<()> {
         match step {
             Work::Indent(level) => {
                 push(out, "\n")?;
-                // The encoded document is capped by MAX_TEXT; avoid an unbounded
-                // intermediate allocation for pretty-print indentation.
                 for _ in 0..level {
                     push(out, "  ")?;
                 }

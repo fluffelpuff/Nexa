@@ -6,11 +6,12 @@ use nexa::{
     stdlib, valid_import_path, Language, Module, Result,
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     env, fs,
-    io::ErrorKind,
     path::{Path, PathBuf},
 };
+#[cfg(not(feature = "without-dynlibs"))]
+use std::{collections::VecDeque, io::ErrorKind};
 
 pub(super) type Header = (Language, bool, LinkingMetadata);
 pub(super) type Libraries = Vec<(String, Vec<u8>)>;
@@ -71,34 +72,111 @@ fn library_header(name: &str, bytes: &[u8]) -> Result<Header> {
     Ok(header)
 }
 
+fn add_contained(
+    found: &mut BTreeMap<String, Found>,
+    libraries: &Libraries,
+    location: &str,
+) -> Result<()> {
+    for (name, bytes) in libraries {
+        library_file(name)?;
+        let header = library_header(name, bytes)?;
+        let location = location.into();
+        found.insert(name.clone(), Found { location, header });
+    }
+    Ok(())
+}
+
 /// Preserve explicitly supplied libraries, then search for missing dependencies.
 /// The first existing candidate wins; malformed/incompatible files fail closed.
 #[cfg(feature = "without-dynlibs")]
-pub(super) fn resolve(root_path: &Path, root: &Header, explicit: Libraries) -> Result<Resolution> {
-    if !explicit.is_empty() || !root.2.dependencies.is_empty() {
+pub(super) fn resolve(
+    _: &Path,
+    root: &Header,
+    contained: &Libraries,
+    explicit: Libraries,
+) -> Result<Resolution> {
+    let mut found = BTreeMap::new();
+    add_contained(&mut found, contained, "static")?;
+    if !explicit.is_empty()
+        || root
+            .2
+            .dependencies
+            .iter()
+            .any(|path| !found.contains_key(path))
+        || found.values().any(|f: &Found| {
+            f.header
+                .2
+                .dependencies
+                .iter()
+                .any(|path| !found.contains_key(path))
+        })
+    {
         return Err("feature disabled by VM profile: dynlibs".into());
     }
     Ok(Resolution {
         libraries: explicit,
-        found: BTreeMap::new(),
+        found,
         missing: BTreeMap::new(),
         errors: vec![],
     })
 }
 #[cfg(not(feature = "without-dynlibs"))]
-pub(super) fn resolve(root_path: &Path, root: &Header, explicit: Libraries) -> Result<Resolution> {
+pub(super) fn resolve(
+    root_path: &Path,
+    root: &Header,
+    contained: &Libraries,
+    explicit: Libraries,
+) -> Result<Resolution> {
+    // Libraries that come inside others are only known once those are read. A search
+    // that went for a file of its own before starts again.
+    let mut inside = Libraries::new();
+    loop {
+        let known = inside.len();
+        let result = search(root_path, root, contained, &explicit, &mut inside)?;
+        let searched = result.libraries.iter().skip(explicit.len());
+        let again = searched
+            .map(|(name, _)| name)
+            .chain(result.missing.keys())
+            .any(|name| inside.iter().any(|(path, _)| path == name));
+        if inside.len() == known || !again {
+            return Ok(result);
+        }
+    }
+}
+
+#[cfg(not(feature = "without-dynlibs"))]
+fn remember(inside: &mut Libraries, bytes: &[u8]) -> Result<()> {
+    for (name, bytes) in binary::nxbf::contained_libraries(bytes)? {
+        if !inside.iter().any(|(path, _)| *path == name) {
+            inside.push((name, bytes));
+        }
+    }
+    Ok(())
+}
+
+/// One pass over the graph. Adds what the files it reads contain to `inside`.
+#[cfg(not(feature = "without-dynlibs"))]
+fn search(
+    root_path: &Path,
+    root: &Header,
+    contained: &Libraries,
+    explicit: &Libraries,
+    inside: &mut Libraries,
+) -> Result<Resolution> {
     let paths = search_paths(root_path)?;
     let mut result = Resolution {
-        libraries: explicit,
+        libraries: explicit.clone(),
         found: BTreeMap::new(),
         missing: BTreeMap::new(),
         errors: vec![],
     };
+    add_contained(&mut result.found, contained, "static")?;
     for (name, bytes) in &result.libraries {
         library_file(name)?;
         if embedded::contains(name) || result.found.contains_key(name) {
             return Err(format!("invalid/duplicate library: {name}"));
         }
+        remember(inside, bytes)?;
         result.found.insert(
             name.clone(),
             Found {
@@ -107,6 +185,7 @@ pub(super) fn resolve(root_path: &Path, root: &Header, explicit: Libraries) -> R
             },
         );
     }
+    let known = inside.clone();
     let mut pending = VecDeque::from([root.clone()]);
     let mut visited = std::collections::BTreeSet::new();
     // Iterate the graph without recursive filesystem calls or a new depth limit.
@@ -132,6 +211,10 @@ pub(super) fn resolve(root_path: &Path, root: &Header, explicit: Libraries) -> R
                             None,
                         )));
                     }
+                    if let Some((_, bytes)) = known.iter().find(|(path, _)| path == name) {
+                        let location = "static, inside another library".into();
+                        return Ok(Some((location, library_header(name, bytes)?, None)));
+                    }
                     for dir in &paths {
                         let path = dir.join(&file);
                         match fs::metadata(&path) {
@@ -156,6 +239,7 @@ pub(super) fn resolve(root_path: &Path, root: &Header, explicit: Libraries) -> R
                 match load() {
                     Ok(Some((location, header, bytes))) => {
                         if let Some(bytes) = bytes {
+                            remember(inside, &bytes)?;
                             result.libraries.push((name.clone(), bytes));
                         }
                         result
@@ -328,16 +412,17 @@ pub fn ldd(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         .and_then(|bytes| {
             let module = binary::decode(&bytes)?;
             let header = binary::read_linking_metadata(&bytes)?;
-            Ok((bytes, module, header))
+            let contained = binary::nxbf::contained_libraries(&bytes)?;
+            Ok((bytes, module, header, contained))
         });
-    let (bytes, module, header) = match input {
+    let (bytes, module, header, contained) = match input {
         Ok(input) => input,
         Err(e) => {
             eprintln!("{}: {e}", path.display());
             return 2;
         }
     };
-    let result = match resolve(&path, &header, vec![]) {
+    let result = match resolve(&path, &header, &contained, vec![]) {
         Ok(result) => result,
         Err(e) => {
             eprintln!("{}: {e}", path.display());
@@ -346,14 +431,20 @@ pub fn ldd(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
     };
     println!("{}:", path.display());
     for (name, found) in &result.found {
+        // Only a library of its own has a file.
+        let suffix = if found.location.starts_with("static") {
+            ""
+        } else {
+            ".nxdynlb"
+        };
         if verbose {
             println!(
-                "    {name}.nxdynlb ({}) => {}",
+                "    {name}{suffix} ({}) => {}",
                 found.header.2.library_version.unwrap(),
                 found.location
             );
         } else {
-            println!("    {name}.nxdynlb => {}", found.location);
+            println!("    {name}{suffix} => {}", found.location);
         }
     }
     for (name, reason) in &result.missing {
@@ -371,6 +462,7 @@ pub fn ldd(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             let bytes = result
                 .libraries
                 .iter()
+                .chain(&contained)
                 .find(|(p, _)| p == name)
                 .map(|(_, b)| b.as_slice())
                 .or_else(|| {

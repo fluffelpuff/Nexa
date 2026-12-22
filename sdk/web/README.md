@@ -69,7 +69,12 @@ Nothing is granted unless the host passes it:
 | `registerNetworkProvider`, `allowConnection` | Network access |
 | `nsiModules`, `nsiImports`, `nsiGrants` | Native service modules |
 
-`fuel`, `sharedFuel` and `memory` limit resources. `disabledFeatures` switches VM
+`args` and `env` are the arguments and environment variables the program reads with
+the packages `args` and `env`; the environment is empty without `env`. The `name` of
+the program, for example `app.nxb`, makes argument 0 `web://app.nxb`.
+
+`fuel`, `sharedFuel` and `memory` limit resources; `memory.load` is the budget for
+reading and linking a program. `disabledFeatures` switches VM
 features off before any guest code runs.
 
 ## Instance methods

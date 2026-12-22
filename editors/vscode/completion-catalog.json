@@ -10,6 +10,11 @@
     "ZipEncodeCompressed",
     "ZipEncodeTree"
   ],
+  "std/args": [
+    "All",
+    "Count",
+    "Get"
+  ],
   "std/bigint": [
     "Abs",
     "Add",
@@ -359,6 +364,13 @@
     "HexEncode",
     "Utf8Decode",
     "Utf8Encode"
+  ],
+  "std/env": [
+    "Get",
+    "Has",
+    "Names",
+    "Remove",
+    "Set"
   ],
   "std/format": [
     "Binary",

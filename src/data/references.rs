@@ -35,7 +35,7 @@ enum StackControl {
 struct StructInstance {
     storage: Arc<Storage>,
     stack: Option<u64>,
-    handlers: Vec<(u16, Target)>,
+    handlers: Vec<(u64, Target)>,
 }
 
 #[derive(Clone)]
@@ -484,7 +484,7 @@ impl ReferenceArena {
     pub(crate) fn subscribe_struct_instance(
         &mut self,
         value: &Value,
-        event: u16,
+        event: u64,
         target: Target,
         stack: Option<&Value>,
     ) -> Result<()> {
@@ -569,7 +569,7 @@ impl ReferenceArena {
     pub(crate) fn struct_instance_handlers(
         &self,
         value: &Value,
-        event: u16,
+        event: u64,
         stack: Option<&Value>,
     ) -> Result<Vec<Target>> {
         let (_, entry) = self.instance_entry(value, stack)?;

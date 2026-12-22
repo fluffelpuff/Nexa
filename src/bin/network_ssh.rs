@@ -142,11 +142,10 @@ impl Sockets {
         match (op, rest) {
             (NetOp::SshSend, [Value::Sequence(_, bytes)]) => {
                 let bytes = bytes.iter().map(|v| match v { Value::Byte(n) => Ok(*n), _ => Err("invalid SSH byte".to_owned()) }).collect::<Result<Vec<_>>>()?;
-                if bytes.len() > nexa::limits::FORMAT_COUNT { return Err("SSH send limit".into()); }
                 Ok(Value::Int(channel.write(&bytes).map_err(error)? as i64))
             },
-            (NetOp::SshReceive | NetOp::SshReceiveError, [Value::Int(max)]) if (1..=nexa::limits::FORMAT_COUNT as i64).contains(max) => {
-                let mut bytes = vec![0; *max as usize];
+            (NetOp::SshReceive | NetOp::SshReceiveError, [Value::Int(max)]) if *max > 0 => {
+                let mut bytes = vec![0; (*max as usize).min(nexa::limits::NETWORK_CHUNK_BYTES)];
                 let n = if op == NetOp::SshReceiveError { channel.stderr().read(&mut bytes) } else { channel.read(&mut bytes) }.map_err(error)?;
                 bytes.truncate(n);
                 Value::make(Type::Slice(Arc::new(Type::Byte)), bytes.into_iter().map(Value::Byte).collect())

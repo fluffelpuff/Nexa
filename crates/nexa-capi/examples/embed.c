@@ -31,16 +31,16 @@ static void on_patch(void *user, const nexa_patch *patch) {
     (void)user;
     switch (patch->kind) {
     case NEXA_CREATE:
-        printf("create %u %s\n", patch->node, patch->component);
+        printf("create %" PRIu64 " %s\n", patch->node, patch->component);
         if (strcmp(patch->component, "button") == 0 && button_count < 8)
             buttons[button_count++] = patch->node;
         break;
     case NEXA_SET:
-        printf("set %u %s = %.*s\n", patch->node, patch->name,
+        printf("set %" PRIu64 " %s = %.*s\n", patch->node, patch->name,
                (int)patch->value.length, patch->value.text);
         break;
     case NEXA_REMOVE:
-        printf("remove %u\n", patch->node);
+        printf("remove %" PRIu64 "\n", patch->node);
         break;
     default:
         break;

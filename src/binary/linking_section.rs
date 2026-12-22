@@ -6,7 +6,7 @@ use super::*;
 /// Start collecting the module-wide tables and indexed linking metadata.
 /// Other section writers must keep using these same tables until `finish`.
 pub(super) fn write(m: &Module) -> Result<Writer> {
-    let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+    let mut w = Writer::module(Vec::new());
     encode_linking(&mut w, m)?;
     write_hosts(&mut w, &m.hosts)?;
     Ok(w)
@@ -15,9 +15,6 @@ pub(super) fn write(m: &Module) -> Result<Writer> {
 /// Finalize the .link payload only after every section has interned its
 /// symbols, types and signatures. The table length uses the shared UInt codec.
 pub(super) fn finish(metadata: Vec<u8>, tables: WriteTables) -> Result<Vec<u8>> {
-    if tables.expanded > MAX_TABLE_EXPANSION {
-        return Err("binary table expansion budget exceeded".into());
-    }
     let table_bytes = tables.encode();
     let mut out = Vec::new();
     uint::write_index(&mut out, table_bytes.len());

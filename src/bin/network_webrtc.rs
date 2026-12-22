@@ -12,7 +12,9 @@ use ::webrtc::{
         peer_connection_state::RTCPeerConnectionState, sdp::session_description::RTCSessionDescription},
 };
 
-use nexa::limits::{MAX_COLLECTION as LIMIT, NETWORK_QUEUE_ENTRIES};
+use nexa::limits::{NETWORK_MESSAGE_BYTES, NETWORK_QUEUE_ENTRIES};
+/// The largest message of a peer that announces no other size.
+const LIMIT: usize = 65_535;
 
 fn error(e: impl std::fmt::Display) -> String { format!("WebRTC transport: {e}") }
 
@@ -61,7 +63,7 @@ impl Channel {
             if is_text || n > LIMIT || (n == 0 && raw.messages_received() == before) { break; }
             let accepted = {
                 let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-                if self.closed.load(Ordering::SeqCst) || inbox.size + n > LIMIT || inbox.queue.len() >= NETWORK_QUEUE_ENTRIES { false }
+                if self.closed.load(Ordering::SeqCst) || inbox.size + n > NETWORK_MESSAGE_BYTES || inbox.queue.len() >= NETWORK_QUEUE_ENTRIES { false }
                 else { inbox.queue.push_back(buffer[..n].to_vec()); inbox.size += n; true }
             };
             if !accepted { break; }
@@ -257,7 +259,7 @@ async fn dispatch(state: &State, op: NetOp, token: i64, args: &[Value]) -> Resul
             if !inserted { let _ = peer.pc.close().await; return Err("WebRTC peer creation revoked".into()); }
             peer_reply(op, token)
         },
-        (NetOp::WebRtcOpenDataChannel, [Value::Int(parent), Value::String(label)]) if label.len() <= LIMIT => {
+        (NetOp::WebRtcOpenDataChannel, [Value::Int(parent), Value::String(label)]) => {
             let peer = {
                 let entries = state.lock().map_err(|_| "WebRTC provider lock failed")?;
                 entries.reserve(token)?; entries.peer(*parent)?
@@ -301,10 +303,10 @@ async fn dispatch(state: &State, op: NetOp, token: i64, args: &[Value]) -> Resul
             peer.pc.set_local_description(offer).await.map_err(error)?;
             let _ = gathered.recv().await;
             let sdp = peer.pc.local_description().await.ok_or("missing WebRTC offer")?.sdp;
-            if peer.closed.load(Ordering::SeqCst) || sdp.is_empty() || sdp.len() > LIMIT { return Err("invalid or revoked WebRTC offer".into()); }
+            if peer.closed.load(Ordering::SeqCst) || sdp.is_empty() { return Err("invalid or revoked WebRTC offer".into()); }
             Value::text(&sdp)
         },
-        (NetOp::WebRtcSetAnswer, [Value::String(sdp)]) if !sdp.is_empty() && sdp.len() <= LIMIT => {
+        (NetOp::WebRtcSetAnswer, [Value::String(sdp)]) if !sdp.is_empty() => {
             let peer = state.lock().map_err(|_| "WebRTC provider lock failed")?.peer(token)?;
             let mut phase = peer.phase.lock().await;
             if !phase.offered || phase.answered || peer.closed.load(Ordering::SeqCst) { return Err("unexpected WebRTC answer".into()); }
@@ -314,18 +316,18 @@ async fn dispatch(state: &State, op: NetOp, token: i64, args: &[Value]) -> Resul
             phase.answered = true;
             Ok(Value::Bool(true))
         },
-        (NetOp::WebRtcSend, [Value::Sequence(_, bytes)]) if bytes.len() <= LIMIT => {
+        (NetOp::WebRtcSend, [Value::Sequence(_, bytes)]) => {
             let channel = state.lock().map_err(|_| "WebRTC provider lock failed")?.channel(token)?;
             let _gate = channel.send_gate.lock().await;
             let raw = channel.raw().await?;
             let bytes = bytes.iter().map(|v| match v { Value::Byte(n) => Ok(*n), _ => Err("invalid WebRTC byte".to_owned()) }).collect::<Result<Vec<_>>>()?;
-            if channel.closed.load(Ordering::SeqCst) || raw.buffered_amount().saturating_add(bytes.len()) > LIMIT { return Err("WebRTC channel closed or send buffer limit".into()); }
+            if channel.closed.load(Ordering::SeqCst) || raw.buffered_amount().saturating_add(bytes.len()) > NETWORK_MESSAGE_BYTES { return Err("WebRTC channel closed or send buffer limit".into()); }
             let expected = bytes.len();
             let n = raw.write(&bytes.into()).await.map_err(error)?;
             if n != expected || channel.closed.load(Ordering::SeqCst) { return Err("incomplete or revoked WebRTC send".into()); }
             Ok(Value::Int(n as i64))
         },
-        (NetOp::WebRtcReceive, [Value::Int(max)]) if (1..=LIMIT as i64).contains(max) => {
+        (NetOp::WebRtcReceive, [Value::Int(max)]) if *max > 0 => {
             let channel = state.lock().map_err(|_| "WebRTC provider lock failed")?.channel(token)?;
             let _gate = channel.receive_gate.lock().await;
             channel.raw().await?;

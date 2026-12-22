@@ -127,6 +127,7 @@ function can use `inject()`.
 | `events` | Host events the application can emit. |
 | `workerFactory` | How the worker is created. Default: the worker of `@nexa/web`. |
 | `disabledFeatures` | VM features that are off for every program, for example `fs`, `network`, `nsi`, `dynlibs` or `loop.unlimited`. A program that uses one is stopped with an error, which `failed` reports. The names are listed in [HOSTING.md](../../docs/HOSTING.md#switching-features-off). It cannot be switched on again. |
+| `args`, `env` | Arguments and environment variables for every program. A `nexa-view` can replace them. |
 | `tickMs` | How often program timers advance, in milliseconds. Default 100, 0 switches them off. |
 
 Every other option of `createInstance` of the Web SDK is passed on, for example
@@ -148,6 +149,18 @@ import { NexaViewComponent } from '@nexa/angular';
 `program` is the URL of a `.nxb` file, or `{ binary, profile: 0x53, libraries }`.
 `failed` reports a program that cannot start or stops with an error, for example
 because it declares something the application does not provide.
+
+The program reads arguments and environment variables you pass with the packages
+[`args`](../../docs/STDLIB.md#args-program-arguments) and
+[`env`](../../docs/STDLIB.md#env-environment-variables):
+
+```html
+<nexa-view program="app.nxb" [args]="['first', 'second']" [env]="{ CITY: 'Berlin' }" />
+```
+
+`args::Get(0)` is `web://app.nxb`, your entries start at 1. With the object form of
+`program`, set the name with `name: 'app.nxb'`. The inputs apply when the program
+starts; a later change does not reach it.
 
 ### Write a component
 
@@ -201,6 +214,18 @@ component's output has the same name, as above.
 
 ### Link libraries
 
+Compile the program with `--static-lib` instead of `--lib` and the library is inside
+the `.nxb` file. The URL form then works and you load nothing else:
+
+```bash
+nexac compile --static-lib libs/demo/math.nxdynlb --out public/static.nxb Linked.nxsh
+```
+
+```html
+<nexa-view program="static.nxb" />
+```
+
+With `--lib` the library stays a file of its own.
 `program` as a URL loads only the `.nxb` file. A program that links libraries
 (`.nxdynlb`) needs the object form, with the bytes of every library, including those
 a library depends on. Each library carries its module path, so you give only the
@@ -225,8 +250,8 @@ async ngOnInit() {
 
 A library may only call host functions that you grant it with `libraryGrants`, for
 example `libraryGrants: [{ library: 'demo/math', function: 'app::Double' }]`. Do not
-list `dynlibs` in `disabledFeatures` if programs link libraries: that feature
-switches libraries off. The example links a small library, see `Linked.nxsh` and `Math.nxsh`.
+list `dynlibs` in `disabledFeatures` if programs link libraries with `--lib`: that
+feature switches libraries from outside the program file off. The example links a small library, see `Linked.nxsh` and `Math.nxsh`.
 
 ### Emit a host event
 
@@ -239,5 +264,5 @@ The event goes to every running program that declares it. It must be listed in
 
 ### Run a program without a view
 
-`NexaService.create(app, onPatches?, onClosed?)` returns a `NexaInstance` of the
+`NexaService.create(app, onPatches?, onClosed?, { args, env }?)` returns a `NexaInstance` of the
 Web SDK with everything the application offers; `release(instance)` closes it.

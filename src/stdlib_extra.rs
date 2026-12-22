@@ -22,9 +22,7 @@ fn base64_encode(raw: &[u8], alphabet: &[u8; 64], padded: bool) -> Result<String
         .ok_or("base64 length overflow")?;
     let padding = (3 - raw.len() % 3) % 3;
     let len = if padded { len } else { len - padding };
-    if len > MAX_TEXT {
-        return Err("string size limit".into());
-    }
+    crate::limits::admit(len, 1)?;
     let mut out = String::new();
     out.try_reserve_exact(len)
         .map_err(|_| "base64 allocation failed")?;
@@ -99,9 +97,6 @@ fn base64_decode(s: &str, url: bool) -> Result<Vec<u8>> {
             return Err("invalid base64 padding".into());
         }
         let d = if pad != 0 { 0 } else { digit(p[3])? };
-        if out.len() + 3 - pad > data::MAX_COLLECTION {
-            return Err("collection limit".into());
-        }
         out.push((a << 2) | (b >> 4));
         if pad < 2 {
             out.push((b << 4) | (c >> 2));
@@ -331,9 +326,6 @@ impl<'a> Json<'a> {
                     if count != 0 {
                         self.expect(b',')?;
                     }
-                    if count >= data::MAX_COLLECTION {
-                        return Err("JSON collection limit".into());
-                    }
                     pending.push(Step::Array(count + 1));
                     pending.push(Step::Value);
                 }
@@ -348,9 +340,6 @@ impl<'a> Json<'a> {
                     let key = self.string()?;
                     if !keys.insert(key) {
                         return Err("duplicate JSON key".into());
-                    }
-                    if keys.len() > data::MAX_COLLECTION {
-                        return Err("JSON collection limit".into());
                     }
                     self.ws();
                     self.expect(b':')?;
@@ -414,9 +403,6 @@ pub(super) fn quote_json(s: &str) -> Result<String> {
             }
             c => out.push(c),
         }
-        if out.len() >= MAX_TEXT {
-            return Err("string size limit".into());
-        }
     }
     out.push('"');
     Ok(out)
@@ -436,9 +422,7 @@ pub(super) fn encode_json_with_storage_budget(v: &Value, remaining: &mut usize) 
     /// limit. Returns `Result<()>`; leaves output unchanged when the fragment exceeds the
     /// limit.
     fn push(out: &mut String, s: &str) -> Result<()> {
-        if out.len() + s.len() > MAX_TEXT {
-            return Err("string size limit".into());
-        }
+        crate::limits::admit(out.len().saturating_add(s.len()), 1)?;
         out.push_str(s);
         Ok(())
     }
@@ -517,9 +501,6 @@ pub(super) fn decode_string_map(s: &str) -> Result<Value> {
     let mut items = Vec::new();
     if !p.take(b'}') {
         loop {
-            if items.len() / 2 >= data::MAX_COLLECTION {
-                return Err("collection limit".into());
-            }
             p.ws();
             let key = p.string()?;
             p.ws();
@@ -716,9 +697,6 @@ pub(super) fn decode_json_with_storage_budget(
                 if after {
                     p.expect(b',')?;
                 }
-                if items.len() >= data::MAX_COLLECTION {
-                    return Err("JSON collection limit".into());
-                }
                 pending.push(Step::Array {
                     ty,
                     inner,
@@ -744,9 +722,6 @@ pub(super) fn decode_json_with_storage_budget(
                 }
                 if after {
                     p.expect(b',')?;
-                }
-                if keys.len() >= data::MAX_COLLECTION {
-                    return Err("JSON collection limit".into());
                 }
                 p.ws();
                 let key = p.string()?;

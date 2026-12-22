@@ -162,9 +162,9 @@ impl RestrictedNative {
                 let mut f = regular(&parent, &name, libc::O_RDONLY, false)?;
                 let limit = if op == ReadFileRange {
                     f.seek(SeekFrom::Start(integer(&a[1])?)).map_err(ioerr)?;
-                    count(integer(&a[2])?)?
+                    count(integer(&a[2])?)?.min(readable())
                 } else {
-                    LIMIT + 1
+                    readable()
                 };
                 let mut b = vec![];
                 f.take(limit as u64).read_to_end(&mut b).map_err(ioerr)?;
@@ -321,9 +321,6 @@ fn read_directory(dir: OwnedFd) -> Result<Value> {
             continue;
         }
         names.insert(name.to_owned());
-        if names.len() > LIMIT {
-            return Err("directory listing limit".into());
-        }
     }
     listing(names)
 }

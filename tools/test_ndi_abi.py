@@ -45,19 +45,19 @@ class NativeNdiAbiTest(unittest.TestCase):
                 return value.to_bytes(16, 'little')
 
             def batch(*patches):
-                return struct.pack('<QH', 1, len(patches)) + b''.join(patches)
+                return struct.pack('<QQ', 1, len(patches)) + b''.join(patches)
 
             def text(value):
-                return b'\x02\x00\x00' + id128(30006) + b'\x03' + struct.pack('<H', len(value)) + value
+                return b'\x02' + bytes(8) + id128(30006) + b'\x03\x0b' + bytes([len(value)]) + value
 
             self.assertEqual(call(0)[0], 0)
             self.assertIn(b'event 30005 30008 click -', call(0)[1])
             self.assertEqual(call(1, b'bad'), (-1, b''))
-            create = b'\x01\x00\x00' + id128(30005) + b'\xff\xff' + bytes(17)
-            listen = b'\x03\x00\x00' + id128(30008)
+            create = b'\x01' + bytes(8) + id128(30005) + b'\xff' * 8 + bytes(17)
+            listen = b'\x03' + bytes(8) + id128(30008)
             self.assertEqual(call(1, batch(create, text(b'before'), listen)), (0, b''))
-            self.assertEqual(call(3, struct.pack('<QQH', 1, 0, 0)), (0, b''))
-            self.assertEqual(call(2), (0, b'\x00' + struct.pack('<QH', 1, 0) + id128(30008)))
+            self.assertEqual(call(3, struct.pack('<QQQ', 1, 0, 0)), (0, b''))
+            self.assertEqual(call(2), (0, b'\x00' + struct.pack('<QQ', 1, 0) + id128(30008)))
             if delayed:
                 self.assertEqual(call(2), (1, b''))
             self.assertEqual(call(1, batch(text(b'after'))), (0, b''))

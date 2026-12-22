@@ -1540,7 +1540,7 @@ impl NativeCallContext<'_> {
                     let crate::Value::Int(key) = key else {
                         return Err("expected integer index".into());
                     };
-                    let count = u16::try_from(items.len()).map_err(|_| "slice limit")?;
+                    let count = u64::try_from(items.len()).map_err(|_| "slice limit")?;
                     let ty = crate::Type::Array(count, element);
                     let staged_signature = Signature {
                         args: vec![ty.clone()],
@@ -1659,7 +1659,7 @@ impl NativeCallContext<'_> {
         let ordinal = entries.iter().position(|(existing, _)| existing == key);
         let count = if ordinal.is_some() { entries.len() } else { 1 };
         let array_ty = Type::Array(
-            u16::try_from(count).map_err(|_| "map limit")?,
+            u64::try_from(count).map_err(|_| "map limit")?,
             Arc::new(result_ty.clone()),
         );
         let signature = Signature {
@@ -1874,7 +1874,7 @@ impl NativeCallContext<'_> {
             let array_ty = match ty {
                 Type::Array(..) => ty,
                 Type::Slice(element) => Type::Array(
-                    u16::try_from(items.len()).map_err(|_| "slice limit")?,
+                    u64::try_from(items.len()).map_err(|_| "slice limit")?,
                     element,
                 ),
                 _ => return Err("expected native sequence argument".into()),
@@ -1983,7 +1983,7 @@ impl NativeCallContext<'_> {
             let array_ty = match ty {
                 Type::Array(..) => ty,
                 Type::Slice(element) => Type::Array(
-                    u16::try_from(items.len()).map_err(|_| "slice limit")?,
+                    u64::try_from(items.len()).map_err(|_| "slice limit")?,
                     element,
                 ),
                 _ => return Err("expected native sequence argument".into()),
@@ -2215,9 +2215,6 @@ impl NativeCallContext<'_> {
             .len()
             .checked_add(second.len())
             .ok_or("string size overflow")?;
-        if size > crate::MAX_TEXT {
-            return Err("string size limit".into());
-        }
         let remaining = self.charge_machine_byte_leaf(index, size)?;
         let area = &self.vm.native_code[index];
         // Both temporary buffers coexist with the original rooted handles.
@@ -3087,7 +3084,7 @@ impl NativeCallContext<'_> {
             _ => None,
         };
         #[cfg(feature = "without-reference")]
-        let context_store: Option<(usize, u16)> = None;
+        let context_store: Option<(usize, u64)> = None;
         #[cfg(not(feature = "without-reference"))]
         let reference_equal = if matches!(steps.last(), Some(Op::RefEqual)) {
             Self::machine_reference_rhs_start(module, &function.code)
@@ -3569,7 +3566,7 @@ impl NativeCallContext<'_> {
         index: usize,
         signature: &Signature,
         owner: &crate::Value,
-        field: u16,
+        field: u64,
         selected: &crate::Value,
     ) -> Result<crate::Value> {
         self.vm.validate_native_value(self.task, owner)?;
@@ -3629,7 +3626,7 @@ impl NativeCallContext<'_> {
         index: usize,
         signature: &Signature,
         receiver: &crate::Value,
-        slot: u16,
+        slot: u64,
         selected: &crate::Value,
     ) -> Result<crate::Value> {
         let (_, descriptor) = self.vm.context_definition(&receiver.ty())?;
@@ -4944,9 +4941,6 @@ impl NativeCallContext<'_> {
                             .len()
                             .checked_add(right.len())
                             .ok_or("string size overflow")?;
-                        if size > crate::MAX_TEXT {
-                            return Err("string size limit".into());
-                        }
                         let bytes = size
                             .checked_add(64)
                             .ok_or("native string storage overflow")?;
@@ -6234,7 +6228,7 @@ impl NativeCallContext<'_> {
             all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
         )
     ))]
-    fn execute_machine_context_store_leaf_inner(&mut self, slot: u16) -> Result<()> {
+    fn execute_machine_context_store_leaf_inner(&mut self, slot: u64) -> Result<()> {
         use crate::Type;
         let frame = self.task.frames.last().ok_or("missing native frame")?;
         let target = frame.target;
@@ -6287,7 +6281,7 @@ impl NativeCallContext<'_> {
         signature: &Signature,
         receiver: &crate::Value,
         value: &crate::Value,
-        slot: u16,
+        slot: u64,
     ) -> Result<()> {
         use crate::{Type, Value};
         let frame = self.task.frames.last().ok_or("missing native frame")?;
@@ -6348,7 +6342,7 @@ impl NativeCallContext<'_> {
     fn publish_machine_context_slot(
         &mut self,
         receiver: &crate::Value,
-        slot: u16,
+        slot: u64,
         replacement: crate::Value,
     ) -> Result<()> {
         self.retain(&replacement)?;
@@ -6387,7 +6381,7 @@ impl NativeCallContext<'_> {
             all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
         )
     ))]
-    fn machine_selected_field(&self, owner: &crate::Value, field: u16) -> Result<crate::Value> {
+    fn machine_selected_field(&self, owner: &crate::Value, field: u64) -> Result<crate::Value> {
         let mut remaining = self.vm.remaining_task_storage(self.task, self.roots)?;
         match owner {
             crate::Value::Record(_, storage) => {
@@ -7480,7 +7474,7 @@ impl NativeCallContext<'_> {
         prefix: usize,
         signature: &Signature,
         owner: &crate::Type,
-        field: u16,
+        field: u64,
         value: &crate::Value,
     ) -> Result<crate::Value> {
         self.run_machine_member_write_prefix(

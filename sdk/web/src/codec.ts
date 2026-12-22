@@ -4,7 +4,7 @@
  * type validation, and per-value resource budgets.
  * @module
  */
-/** NXBC u16 count and byte-length ceiling; not a preallocation size. */
+/** Largest count and byte length; not a preallocation size. */
 import { FORMAT_COUNT, MAX_ABI_BYTES } from './limits.js';
 export { FORMAT_COUNT };
 /** Available-memory value accounting and actual u32 transport lengths. */
@@ -68,12 +68,22 @@ export function bigintRange(n: bigint, bits: number, nonzero = false) {
     return n;
 }
 
+/** Tags of the unsigned widths 8, 16, 32 and 64 bits before a count. */
+const countTags = [0x0b, 0x22, 0x23, 0x24];
+
 /**
  * Accumulates bounded, little-endian host input for the Nexa wire protocol.
  */
 export class Writer {
     private data = new Uint8Array(128);
     private pos = 0;
+
+    /**
+     * @param native - Writes counts as NSI v1 providers read them (boolean): 16 bits, or
+     * 0xffff and 64 bits for a count that does not fit.
+     */
+    constructor(private readonly native = false) {
+    }
 
     /**
      * Appends bytes to the bounded wire input buffer.
@@ -105,14 +115,16 @@ export class Writer {
     }
 
     /**
-     * Appends a little-endian unsigned 16-bit integer.
-     * @param n - Integer from 0 to 65535 (number).
+     * Appends a count or length in the smallest of the widths 8, 16, 32 and 64 bits.
+     * @param n - Integer from 0 to FORMAT_COUNT (number).
      * @throws Error for an invalid integer or exhausted input capacity.
-     * @remarks Appends two bytes; a failed write may leave a partial value.
+     * @remarks Writes a tag for the width before the little-endian integer.
      */
-    u16(n: number) {
+    count(n: number) {
         integer(n, FORMAT_COUNT);
-        return this.u8(n & 255).u8(n >> 8);
+        if (this.native) return n < 0xffff ? this.uint(BigInt(n), 2) : this.uint(0xffffn, 2).uint(BigInt(n), 8);
+        const width = n > 0xffff ? 2 : n > 0xff ? 1 : 0;
+        return this.u8(countTags[width]).uint(BigInt(n), 1 << width);
     }
 
     /**
@@ -146,15 +158,15 @@ export class Writer {
     /**
      * Appends a length-prefixed UTF-8 string.
      * @param s - Text to encode (string).
-     * @param max - Maximum permitted UTF-16 code units and UTF-8 bytes (number; default 65535).
+     * @param max - Maximum permitted UTF-16 code units and UTF-8 bytes (number; default FORMAT_COUNT).
      * @throws Error for invalid Unicode, excessive length or exhausted input capacity.
-     * @remarks Writes a 16-bit byte length followed by the text; a failure may leave partial output.
+     * @remarks Writes the byte length followed by the text; a failure may leave partial output.
      */
     string(s: string, max = FORMAT_COUNT) {
         check(typeof s === 'string' && s.length <= max, 'string limit');
         const b = textBytes(s);
         check(b.length <= max, 'string limit');
-        this.u16(b.length).raw(b);
+        this.count(b.length).raw(b);
         return this;
     }
 
@@ -182,9 +194,10 @@ export class Reader {
     /**
      * Creates a reader over a bounded VM output buffer.
      * @param data - Input bytes (Uint8Array), retained by reference.
+     * @param native - Reads counts in the form of NSI v1 providers (boolean).
      * @throws Error if the buffer exceeds MAX_OUTPUT.
      */
-    constructor(private readonly data: Uint8Array) {
+    constructor(private readonly data: Uint8Array, private readonly native = false) {
         check(data.length <= MAX_OUTPUT, 'wire output limit');
         this.nodes = data.length;
     }
@@ -220,13 +233,42 @@ export class Reader {
     }
 
     /**
-     * Reads a little-endian unsigned 16-bit integer.
-     * @throws Error if fewer than two bytes remain.
-     * @remarks Advances the cursor by two bytes.
+     * Reads a count or length written in the smallest possible width.
+     * @throws Error for an unknown width, a needlessly wide integer, a count above
+     * FORMAT_COUNT or truncated input.
      */
-    u16() {
-        const a = this.raw(2);
-        return a[0] + 256 * a[1];
+    count() {
+        if (this.native) {
+            const short = this.uint(2);
+            if (short !== 0xffffn) return Number(short);
+            const n = this.uint(8);
+            check(n >= 0xffffn, 'nonminimal count');
+            check(n <= BigInt(FORMAT_COUNT), 'count limit');
+            return Number(n);
+        }
+        const width = countTags.indexOf(this.u8());
+        check(width >= 0, 'invalid count');
+        const n = this.uint(1 << width);
+        check(width === 0 || n >> BigInt(4 << width) !== 0n, 'nonminimal count');
+        check(n <= BigInt(FORMAT_COUNT), 'count limit');
+        return Number(n);
+    }
+
+    /**
+     * Reads the count of elements that follow. Each takes at least one byte, so a count the
+     * input cannot hold is refused before anything is allocated for it.
+     */
+    items(size = 1) {
+        const n = this.count();
+        check(n * size <= this.remaining, 'truncated wire data');
+        return n;
+    }
+
+    /** Reads a fixed 64-bit node, position or count that fits a number. */
+    index() {
+        const n = this.uint(8);
+        check(n <= BigInt(Number.MAX_SAFE_INTEGER), 'index limit');
+        return Number(n);
     }
 
     /**
@@ -266,12 +308,12 @@ export class Reader {
 
     /**
      * Reads a bounded length-prefixed UTF-8 string.
-     * @param max - Maximum encoded byte length (number; default 65535).
+     * @param max - Maximum encoded byte length (number; default FORMAT_COUNT).
      * @throws Error for excessive length or truncated input; TypeError for malformed UTF-8.
      * @remarks Advances the cursor while reading the prefix and payload.
      */
     string(max = FORMAT_COUNT) {
-        const n = this.u16();
+        const n = this.count();
         check(n <= max, 'string limit');
         return readText(this.raw(n));
     }
@@ -510,7 +552,7 @@ function parse(type: string): T {
             pending.push({ kind: 'need', token: ']' });
             pending.push({ kind: 'type', into: node.children });
         } else if (take('[')) {
-            const m = /^\d{1,5}/.exec(type.slice(i));
+            const m = /^\d{1,10}/.exec(type.slice(i));
             check(m, 'array length'); i += m[0].length; need(']');
             const node: T = { tag: 4, n: Number(m[0]), children: [] }; into.push(node);
             pending.push({ kind: 'type', into: node.children });
@@ -605,11 +647,11 @@ function putType(w: Writer, t: T) {
         if ('field' in item) { w.string(item.field, FORMAT_COUNT); continue; }
         const node = item.node;
         w.u8(node.tag);
-        if (node.tag === 4) w.u16(node.n!);
-        if (node.tag === 8) w.string(node.name!, FORMAT_COUNT).u16(node.children.length);
-        if (node.tag === 10) w.u16(node.children.length);
+        if (node.tag === 4) w.count(node.n!);
+        if (node.tag === 8) w.string(node.name!, FORMAT_COUNT).count(node.children.length);
+        if (node.tag === 10) w.count(node.children.length);
         if (node.tag === 19) {
-            w.string(node.name!, FORMAT_COUNT).u8(node.enumBase!).u16(node.fields!.length);
+            w.string(node.name!, FORMAT_COUNT).u8(node.enumBase!).count(node.fields!.length);
             for (let i = 0; i < node.fields!.length; i++) {
                 w.string(node.fields![i], FORMAT_COUNT);
                 const n = node.enumValues![i];
@@ -641,16 +683,16 @@ function getType(r: Reader): T {
         switch (tag) {
             case 1: case 2: case 3: case 9: case 11: case 12:
             case 20: case 21: case 22: case 23: case 24: case 25: return { node, count: 0 };
-            case 4: node.n = r.u16(); return { node, count: 1 };
+            case 4: node.n = r.count(); return { node, count: 1 };
             case 5: case 7: return { node, count: 1 };
             case 6: return { node, count: 2 };
-            case 8: node.name = ident(r.string(FORMAT_COUNT)); node.fields = []; return { node, count: r.u16() };
-            case 10: return { node, count: r.u16() };
+            case 8: node.name = ident(r.string(FORMAT_COUNT)); node.fields = []; return { node, count: r.items() };
+            case 10: return { node, count: r.items() };
             case 19: {
                 node.name = ident(r.string(FORMAT_COUNT)); node.enumBase = r.u8();
                 check(node.enumBase === 1 || node.enumBase === 11, 'invalid enum base');
                 node.fields = []; node.enumValues = [];
-                const count = r.u16();
+                const count = r.items();
                 for (let i = 0; i < count; i++) {
                     r.chargeNode();
                     node.fields.push(ident(r.string(FORMAT_COUNT)));
@@ -777,14 +819,14 @@ function putBody(w: Writer, t: T, v: ValueData) {
                 check(Array.isArray(v) || (v instanceof Uint8Array && [4, 5].includes(t.tag) && c[0].tag === 11), 'expected ordered values');
                 const items = v as readonly ValueData[];
                 check(items.length <= FORMAT_COUNT && (t.tag === 4 ? items.length === t.n : t.tag === 8 || t.tag === 10 ? items.length === c.length : true), 'aggregate arity');
-                w.u16(items.length);
+                w.count(items.length);
                 for (let i = items.length - 1; i >= 0; i--)
                     pending.push({ kind: 'visit', type: t.tag === 8 || t.tag === 10 ? c[i] : c[0], data: items[i] });
                 break;
             }
             case 6: {
                 check(Array.isArray(v) && v.length <= FORMAT_COUNT, 'map entries');
-                w.u16(v.length);
+                w.count(v.length);
                 for (let i = v.length - 1; i >= 0; i--) {
                     const entry = v[i];
                     check(Array.isArray(entry) && entry.length === 2, 'map pair');
@@ -875,16 +917,15 @@ function getBody(r: Reader, t: T): ValueData {
                 else { pending.push({ kind: 'optional' }); pending.push({ kind: 'read', type: c[0] }); }
                 break;
             case 4: case 5: case 8: case 10: {
-                const n = r.u16();
-                check(n <= FORMAT_COUNT && (t.tag === 4 ? n === t.n : t.tag === 8 || t.tag === 10 ? n === c.length : true), 'aggregate arity');
+                const n = r.items();
+                check((t.tag === 4 ? n === t.n : t.tag === 8 || t.tag === 10 ? n === c.length : true), 'aggregate arity');
                 pending.push({ kind: 'array', count: n });
                 for (let i = n - 1; i >= 0; i--)
                     pending.push({ kind: 'read', type: t.tag === 8 || t.tag === 10 ? c[i] : c[0] });
                 break;
             }
             case 6: {
-                const n = r.u16();
-                check(n <= FORMAT_COUNT, 'map count');
+                const n = r.items(2);
                 pending.push({ kind: 'map', count: n, keyType: c[0] });
                 for (let i = n - 1; i >= 0; i--) {
                     pending.push({ kind: 'read', type: c[1] });
@@ -932,7 +973,7 @@ export function getValue(r: Reader): Value {
  * @param v - Readonly array of Value arguments.
  * @param w - Destination Writer; defaults to a new instance.
  * @returns Copy of all populated writer bytes (Uint8Array).
- * @throws Error for more than 65535 arguments, invalid values or exceeded limits.
+ * @throws Error for invalid values or exceeded limits.
  * @remarks Appends to the supplied writer without resetting it; failures may leave partial output.
  */
 export function encodeValues(v: readonly Value[], w = new Writer()) {
@@ -946,7 +987,7 @@ export function encodeValues(v: readonly Value[], w = new Writer()) {
  * Decodes typed arguments until the input buffer is exhausted.
  * @param r - Source Reader.
  * @returns Array of decoded values (Value[]).
- * @throws Error for more than 65535 arguments, invalid or truncated data, or exceeded limits; malformed UTF-8 may throw TypeError.
+ * @throws Error for invalid or truncated data, or exceeded limits; malformed UTF-8 may throw TypeError.
  * @remarks Advances the reader until no bytes remain on success.
  */
 export function decodeValues(r: Reader): Value[] {

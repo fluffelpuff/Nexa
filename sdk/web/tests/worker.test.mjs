@@ -282,7 +282,7 @@ test('explicit library bytes are staged unchanged and missing libraries are not 
             const { path, binary } = libraries[i];
             // A library without a path is sent with an empty alias.
             const name = new TextEncoder().encode(path ?? '');
-            assert.deepEqual(staging[i].input, Uint8Array.of(name.length, 0, ...name, ...binary));
+            assert.deepEqual(staging[i].input, Uint8Array.of(name.length, 0, 0, 0, 0, 0, 0, 0, ...name, ...binary));
         }
         assert.ok(requests.indexOf(staging[1]) < requests.findIndex(c => c.op === 'nexa_link'));
         instance.close();
@@ -323,9 +323,9 @@ test('SDK rejects stale, foreign and queued routes before worker dispatch', asyn
     // Synthetic UI responses exercise the real SDK queue, not guest rendering.
     const { Writer } = await import('../dist/codec.js');
     const { ABI_FINGERPRINT } = await import('../dist/index.js');
-    const mount = new Writer().uint(1n, 8).u16(2).u8(1).u16(0).id(2n).u16(65535).uint(0n, 16).u8(0).u8(3).u16(0).id(3n).finish();
-    const replace = new Writer().uint(2n, 8).u16(2).u8(6).u16(0).id(3n).u8(3).u16(0).id(3n).finish();
-    const empty = new Writer().uint(2n, 8).u16(0).finish();
+    const mount = new Writer().uint(1n, 8).uint(2n, 8).u8(1).uint(0n, 8).id(2n).uint(2n ** 64n - 1n, 8).uint(0n, 16).u8(0).u8(3).uint(0n, 8).id(3n).finish();
+    const replace = new Writer().uint(2n, 8).uint(2n, 8).u8(6).uint(0n, 8).id(3n).u8(3).uint(0n, 8).id(3n).finish();
+    const empty = new Writer().uint(2n, 8).uint(0n, 8).finish();
     let dispatches = 0;
     const runtime = new NexaRuntime({ workerFactory: () => {
         let worker = {}, batches = [mount, replace, empty];
@@ -335,7 +335,7 @@ test('SDK rejects stale, foreign and queued routes before worker dispatch', asyn
                     case 'nexa_requirements': return new TextEncoder().encode('component 2 button\nevent 2 3 click -\n');
                     case 'nexa_language': return Uint8Array.of(0x53);
                     case 'nexa_ui_take': return batches.shift() ?? empty;
-                    case 'nexa_pending_requests': return Uint8Array.of(0, 0);
+                    case 'nexa_pending_requests': return new Uint8Array(8);
                     case 'nexa_ui_dispatch': dispatches++; return Uint8Array.of(0);
                     default: return new Uint8Array();
                 }
@@ -433,16 +433,18 @@ test('shared budget options preserve all u64 values and distinguish omission fro
         const app = { binary: Uint8Array.of(1), profile: 0x53 };
         (await runtime.createInstance(app)).close();
         (await runtime.createInstance(app, { sharedFuel: 0, memory: { shared: 0xffffffffffffffffn }, fuel: 7 })).close();
-        (await runtime.createInstance(app, { sharedFuel: 2n ** 63n, memory: { shared: 1024 } })).close();
+        (await runtime.createInstance(app, { sharedFuel: 2n ** 63n, memory: { shared: 1024, load: 4096 } })).close();
         const payloads = calls.filter(c => c.op === 'nexa_set_shared_budgets').map(c => c.input);
         assert.equal(payloads.length, 3);
-        assert.deepEqual(payloads[0], new Uint8Array(18));
-        assert.deepEqual(payloads[1], Uint8Array.of(1, ...Array(8).fill(0), 1, ...Array(8).fill(255)));
+        assert.deepEqual(payloads[0], new Uint8Array(27));
+        assert.deepEqual(payloads[1], Uint8Array.of(1, ...Array(8).fill(0), 1, ...Array(8).fill(255), ...Array(9).fill(0)));
         const view = new DataView(payloads[2].buffer, payloads[2].byteOffset, payloads[2].byteLength);
         assert.equal(view.getUint8(0), 1);
         assert.equal(view.getBigUint64(1, true), 2n ** 63n);
         assert.equal(view.getUint8(9), 1);
         assert.equal(view.getBigUint64(10, true), 1024n);
+        assert.equal(view.getUint8(18), 1);
+        assert.equal(view.getBigUint64(19, true), 4096n);
         assert.deepEqual(calls.filter(c => c.op === 'nexa_link').map(c => c.args), [[100000], [7], [100000]]);
         for (const bad of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, -1n, 2n ** 64n, NaN, '1']) {
             await assert.rejects(runtime.createInstance(app, { sharedFuel: bad }), /invalid shared budget/);

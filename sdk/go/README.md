@@ -71,8 +71,10 @@ Every method returns an error; check them.
 | `Load`, `AddLibrary` | The program and its libraries. |
 | `Requirements` | What the program declares. |
 | `ProvideFunction`, `ProvideEvent`, `ProvideComponent`, `Grant` | What the host offers. |
+| `SetArguments`, `SetEnvironment` | What the program reads with the packages `args` and `env`. |
 | `OnOutput`, `OnPatch` | Receive text and view changes. |
 | `SetLimits` | Memory budgets and the number of instruction quanta. |
+| `SetLoadBudget` | Memory budget for reading and linking the program. |
 | `Link` | Check the program against what was offered. |
 | `Call` | Run an exported function. |
 | `Emit`, `RunPending` | Deliver a host event and run its handlers. |

@@ -75,7 +75,7 @@ fn typed_catalog_is_reserved_and_independent() {
         assert!(contracts::parse(&format!("function {id} demo Fake int int")).is_err());
         assert!(stdlib::typed_signature(id, &Type::Int).is_ok());
     }
-    assert_eq!(ids.len(), 565);
+    assert_eq!(ids.len(), 573);
     assert!(stdlib::typed_signature(Id::new(1).unwrap(), &Type::Int).is_err());
     assert!(stdlib::typed_signature(id("Encode"), &Type::Error).is_err());
     assert!(stdlib::typed_signature(id("Decode"), &optional(optional(Type::Int))).is_err());
@@ -176,11 +176,6 @@ fn nested_struct_collections_roundtrip_and_schema_errors() {
 /// rejected calls.
 #[test]
 fn bounds_and_stack_are_enforced_before_execution() {
-    assert!(Value::text(&format!(
-        "[{}]",
-        vec!["0"; data::MAX_COLLECTION + 1].join(",")
-    ))
-    .is_err());
     let mut stack = vec![text("42")];
     stdlib::execute_typed(id("Decode"), &Type::Int, &mut stack).unwrap();
     let Value::Tuple(_, values) = stack.pop().unwrap() else {

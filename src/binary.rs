@@ -5,6 +5,7 @@ mod code_section;
 mod execution_section;
 mod file_section;
 mod foreign_section;
+mod library_section;
 mod linking_section;
 pub mod nxbf;
 mod resource_section;
@@ -19,7 +20,9 @@ use crate::execution::{
 };
 use crate::*;
 use std::sync::Arc;
-use tables::{ReadTables, WriteTables, MAX_TABLE_EXPANSION, TYPE_TABLE_REF};
+#[cfg(test)]
+use tables::MAX_TABLE_EXPANSION;
+use tables::{ReadTables, WriteTables, TYPE_TABLE_REF};
 /// Stable NXBC wire tag, independent of Rust enum layout or operands.
 pub fn opcode_tag(op: &Op) -> u8 {
     match op {
@@ -116,8 +119,31 @@ pub fn is_opcode_tag(tag: u8) -> bool {
 }
 
 /// NXBC encoder accumulating bytes within the available address space.
-struct Writer(Vec<u8>, Option<WriteTables>);
+///
+/// A module has shared tables and variable counts. Without tables there are two forms:
+/// host messages use the same variable counts. Type descriptors, whose bytes also name
+/// types, keep 16-bit counts and have an escape for larger ones.
+struct Writer(Vec<u8>, Option<WriteTables>, bool);
+
+/// A 16-bit count with this value is followed by the actual count in 64 bits.
+const WIDE_COUNT: u16 = u16::MAX;
+
 impl Writer {
+    /// A host message.
+    fn message(bytes: Vec<u8>) -> Self {
+        Self(bytes, None, true)
+    }
+
+    /// Type descriptors and formats that existed before variable counts.
+    fn descriptor(bytes: Vec<u8>) -> Self {
+        Self(bytes, None, false)
+    }
+
+    /// Payloads of a module.
+    fn module(bytes: Vec<u8>) -> Self {
+        Self(bytes, Some(WriteTables::new_nxbf()), true)
+    }
+
     /// Appends `n` (`u8`) to the writer buffer and returns `()`.
     fn byte(&mut self, n: u8) {
         self.0.push(n);
@@ -145,16 +171,21 @@ impl Writer {
 
     /// Writes a structural count using the selected container encoding.
     ///
-    /// # Errors
-    ///
-    /// The existing wire codecs retain their checked 16-bit counts.
+    /// Every count can be encoded.
     fn count(&mut self, n: usize) -> Result<()> {
-        if self.1.as_ref().is_some_and(|tables| tables.variable_counts) {
-            self.index(n);
-        } else {
-            self.u16(crate::limits::count16(n)?);
-        }
+        self.size(n as u64);
         Ok(())
+    }
+
+    fn size(&mut self, n: u64) {
+        if self.2 {
+            uint::write(&mut self.0, n);
+        } else if let Some(n) = u16::try_from(n).ok().filter(|n| *n != WIDE_COUNT) {
+            self.u16(n);
+        } else {
+            self.u16(WIDE_COUNT);
+            self.0.extend(n.to_le_bytes());
+        }
     }
 
     /// Writes the length-prefixed UTF-8 bytes of identifier `s` (`&str`).
@@ -179,7 +210,7 @@ impl Writer {
             return;
         }
         // Preserve the existing one-byte scalar and opaque-reference tags.
-        let mut raw = Writer(Vec::new(), None);
+        let mut raw = Writer::descriptor(Vec::new());
         raw.ty_qualified(ty, None);
         if raw.0.len() == 1 {
             self.byte(raw.0[0]);
@@ -215,7 +246,7 @@ impl Writer {
                         self.byte(19);
                         self.raw_name(name);
                         self.byte(if *base == EnumBase::Byte { 11 } else { 1 });
-                        self.u16(members.len() as u16);
+                        self.size(members.len() as u64);
                         for (member, number) in members.iter() {
                             self.raw_name(member);
                             if *base == EnumBase::Byte {
@@ -260,19 +291,19 @@ impl Writer {
                         } => {
                             self.byte(15);
                             self.byte(*asynchronous as u8);
-                            self.u16(signature.args.len() as u16);
+                            self.size(signature.args.len() as u64);
                             pending.push(signature.result.as_ref().map_or(Step::Void, Step::Type));
                             pending.extend(signature.args.iter().rev().map(Step::Type));
                         }
                     },
                     Type::Tuple(types) => {
                         self.byte(10);
-                        self.u16(types.len() as u16);
+                        self.size(types.len() as u64);
                         pending.extend(types.iter().rev().map(Step::Type));
                     }
                     Type::Array(len, element) => {
                         self.byte(4);
-                        self.u16(*len);
+                        self.size(*len);
                         pending.push(Step::Type(element));
                     }
                     Type::Slice(element) => {
@@ -291,7 +322,7 @@ impl Writer {
                     Type::Struct(name, fields) => {
                         self.byte(8);
                         self.raw_name(name);
-                        self.u16(fields.len() as u16);
+                        self.size(fields.len() as u64);
                         for (name, ty) in fields.iter().rev() {
                             pending.push(Step::Type(ty));
                             pending.push(Step::FieldName(name));
@@ -316,11 +347,10 @@ impl Writer {
         Ok(())
     }
 
-    /// Appends a 16-bit byte length and the UTF-8 bytes of `s` (`&str`).
-    /// Returns `()` without validating the name or checking length narrowing;
-    /// callers must enforce the wire-format constraints first.
+    /// Appends the byte length and the UTF-8 bytes of `s` (`&str`) without validating
+    /// the name.
     fn raw_name(&mut self, s: &str) {
-        self.u16(s.len() as u16);
+        self.size(s.len() as u64);
         self.0.extend(s.as_bytes());
     }
 
@@ -329,7 +359,7 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// Rejects a list count that does not fit in a `u16`.
+    /// Every list can be encoded.
     fn types(&mut self, ts: &[Type]) -> Result<()> {
         self.count(ts.len())?;
         for t in ts {
@@ -343,7 +373,7 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// Rejects an argument count that does not fit in a `u16`.
+    /// Every signature can be encoded.
     fn sig(&mut self, s: &Signature) -> Result<()> {
         if self.1.is_none() {
             return self.sig_inline(s);
@@ -549,16 +579,15 @@ impl Writer {
             }
             Jump(i) => (19, Some(i)),
             JumpFalse(i) => {
-                if i == u16::MAX {
-                    return Err("invalid conditional jump target".into());
-                }
-                (20, Some(i))
+                // The marker below is no target, so the targets from there on move up by one.
+                let skipped = u64::from(i >= BLOCK_MARKER);
+                (20, Some(i.checked_add(skipped).ok_or("jump range")?))
             }
             JumpFalseBlock(other, end) => {
                 self.byte(20);
-                self.count(u16::MAX as usize)?;
-                self.count(other as usize)?;
-                self.count(end as usize)?;
+                self.size(BLOCK_MARKER);
+                self.size(other);
+                self.size(end);
                 return Ok(());
             }
             Pop => (21, None),
@@ -745,7 +774,7 @@ impl Writer {
         };
         self.byte(tag);
         if let Some(i) = operand {
-            self.count(i as usize)?;
+            self.size(i);
         }
         Ok(())
     }
@@ -766,14 +795,14 @@ impl Writer {
 }
 /// Encodes an exact NSI contract as operands of the NSI availability feature.
 pub fn encode_nsi_contract(contract: &NsiFunction) -> Result<Vec<u8>> {
-    let mut writer = Writer(vec![], None);
+    let mut writer = Writer::descriptor(vec![]);
     writer.nsi_function(contract)?;
     Ok(writer.0)
 }
 
 /// Decodes the exact contract; no extra operand bytes are accepted.
 pub fn decode_nsi_contract(bytes: &[u8]) -> Result<NsiFunction> {
-    let mut reader = Reader::raw(bytes);
+    let mut reader = Reader::descriptor(bytes);
     let contract = NsiFunction {
         symbol: reader.nsi_symbol()?,
         asynchronous: reader.boolean()?,
@@ -788,19 +817,23 @@ pub fn decode_nsi_contract(bytes: &[u8]) -> Result<NsiFunction> {
 /// Logical wire size of a validated symbolic NSI contract for runtime accounting.
 #[cfg(feature = "runtime")]
 pub(crate) fn nsi_contract_size(contract: &NsiFunction) -> Result<usize> {
-    let mut writer = Writer(vec![], None);
+    let mut writer = Writer::descriptor(vec![]);
     writer.nsi_function(contract)?;
     Ok(writer.0.len())
 }
 
 #[cfg(feature = "runtime")]
 pub(crate) fn nsi_result_size(result: Option<&Type>) -> usize {
-    let mut writer = Writer(vec![], None);
+    let mut writer = Writer::descriptor(vec![]);
     if let Some(ty) = result {
         writer.ty(ty);
     }
     writer.0.len()
 }
+
+/// In the place of the target of a conditional jump: the two targets of a
+/// `JumpFalseBlock` follow, which shares the opcode.
+const BLOCK_MARKER: u64 = 65_535;
 
 /// Cursor over a borrowed NXBC buffer; structural work is bounded by the input length.
 struct Reader<'a> {
@@ -809,10 +842,20 @@ struct Reader<'a> {
     nodes: usize,
     tables: Option<Arc<ReadTables<'a>>>,
     expanded: usize,
+    variable_counts: bool,
 }
 impl<'a> Reader<'a> {
+    /// A host message or module payload, see [`Writer`].
     fn raw(bytes: &'a [u8]) -> Self {
         Self {
+            variable_counts: true,
+            ..Self::descriptor(bytes)
+        }
+    }
+
+    fn descriptor(bytes: &'a [u8]) -> Self {
+        Self {
+            variable_counts: false,
             bytes,
             pos: 0,
             nodes: bytes.len(),
@@ -826,7 +869,7 @@ impl<'a> Reader<'a> {
             .expanded
             .checked_sub(bytes)
             .ok_or("binary table expansion budget exceeded")?;
-        Ok(())
+        crate::limits::charge_load(bytes)
     }
 
     fn index(&mut self) -> Result<usize> {
@@ -840,7 +883,7 @@ impl<'a> Reader<'a> {
             .nodes
             .checked_sub(1)
             .ok_or("binary structural work budget exceeded")?;
-        Ok(())
+        crate::limits::charge_load(std::mem::size_of::<Value>())
     }
 
     /// Reads the next `n` (`usize`) bytes as a borrowed slice (`&'a [u8]`)
@@ -903,20 +946,27 @@ impl<'a> Reader<'a> {
     /// Rejects truncated input and counts exceeding the supplied bound.
     /// The count bytes are consumed before the limit check.
     fn count(&mut self, max: usize) -> Result<usize> {
-        let n = if self
-            .tables
-            .as_ref()
-            .is_some_and(|tables| tables.variable_counts)
-        {
-            self.index()?
-        } else {
-            self.u16()? as usize
-        };
+        let n = usize::try_from(self.size()?).map_err(|_| "count exceeds platform capacity")?;
         if n > max {
             Err("count limit".into())
         } else {
             Ok(n)
         }
+    }
+
+    fn size(&mut self) -> Result<u64> {
+        if self.variable_counts {
+            return uint::read(self);
+        }
+        let short = self.u16()?;
+        if short != WIDE_COUNT {
+            return Ok(short.into());
+        }
+        let n = u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| "wide count")?);
+        if n < WIDE_COUNT.into() {
+            return Err("nonminimal count".into());
+        }
+        Ok(n)
     }
 
     /// Reads a length-prefixed UTF-8 identifier and returns an owned `String`.
@@ -926,7 +976,7 @@ impl<'a> Reader<'a> {
     /// Rejects excessive lengths, truncated bytes, invalid UTF-8, and invalid names.
     /// The cursor may advance before validation fails.
     fn name(&mut self) -> Result<String> {
-        let n = self.count(MAX_NAME)?;
+        let n = self.count(FORMAT_COUNT)?;
         let s = std::str::from_utf8(self.take(n)?).map_err(|_| "invalid utf8")?;
         if !valid_name(s) {
             return Err("invalid name".into());
@@ -941,7 +991,7 @@ impl<'a> Reader<'a> {
     /// Rejects excessive lengths, truncated input, invalid UTF-8, and invalid paths.
     /// The cursor may advance on failure.
     fn path(&mut self) -> Result<String> {
-        let n = self.count(MAX_PATH)?;
+        let n = self.count(FORMAT_COUNT)?;
         let s = std::str::from_utf8(self.take(n)?).map_err(|_| "invalid utf8")?;
         if !valid_import_path(s) {
             return Err("invalid import path".into());
@@ -992,7 +1042,7 @@ impl<'a> Reader<'a> {
         }
         enum Frame {
             Tuple(usize, Vec<Type>),
-            Array(u16),
+            Array(u64),
             Slice,
             Optional,
             Map(Option<Type>),
@@ -1022,7 +1072,7 @@ impl<'a> Reader<'a> {
                             11 => EnumBase::Byte,
                             _ => return Err("invalid enum base".into()),
                         };
-                        let count = self.count(MAX_LOCALS)?;
+                        let count = self.count(FORMAT_COUNT)?;
                         let mut members = Vec::new();
                         for _ in 0..count {
                             self.charge_node()?;
@@ -1075,7 +1125,7 @@ impl<'a> Reader<'a> {
                     }
                     15 => {
                         let asynchronous = self.boolean()?;
-                        let count = self.count(MAX_LOCALS)?;
+                        let count = self.count(FORMAT_COUNT)?;
                         if count == 0 {
                             let tag = self.byte()?;
                             if tag == 0 {
@@ -1096,7 +1146,7 @@ impl<'a> Reader<'a> {
                         }
                     }
                     10 => {
-                        let count = self.count(MAX_LOCALS)?;
+                        let count = self.count(FORMAT_COUNT)?;
                         if count == 0 {
                             completed = Some(Type::Tuple(Vec::new().into()));
                         } else {
@@ -1105,7 +1155,7 @@ impl<'a> Reader<'a> {
                         }
                     }
                     4 => {
-                        let count = self.u16()?;
+                        let count = self.size()?;
                         frames.push(Frame::Array(count));
                         next_tag = Some(self.byte()?);
                     }
@@ -1123,7 +1173,7 @@ impl<'a> Reader<'a> {
                     }
                     8 => {
                         let name = self.name()?;
-                        let count = self.count(MAX_LOCALS)?;
+                        let count = self.count(FORMAT_COUNT)?;
                         if count == 0 {
                             completed = Some(Type::Struct(name, Vec::new().into()));
                         } else {
@@ -1212,7 +1262,7 @@ impl<'a> Reader<'a> {
     /// Rejects excessive counts or invalid type encodings; may consume input
     /// before an error.
     fn types(&mut self) -> Result<Vec<Type>> {
-        let n = self.count(MAX_LOCALS)?;
+        let n = self.count(FORMAT_COUNT)?;
         (0..n).map(|_| self.ty()).collect()
     }
 
@@ -1247,6 +1297,7 @@ impl<'a> Reader<'a> {
             nodes: bytes.len(),
             tables: Some(tables),
             expanded: self.expanded,
+            variable_counts: true,
         };
         let result = entry.sig_inline()?;
         if entry.pos != bytes.len() {
@@ -1368,14 +1419,14 @@ impl<'a> Reader<'a> {
                         }
                         Type::Bool => completed = Some(Value::Bool(self.boolean()?)),
                         Type::String => {
-                            let len = self.count(MAX_TEXT)?;
+                            let len = self.count(FORMAT_COUNT)?;
                             completed = Some(Value::text(
                                 std::str::from_utf8(self.take(len)?).map_err(|_| "string utf8")?,
                             )?);
                         }
                         Type::Error => {
                             let value = if self.boolean()? {
-                                let len = self.count(MAX_TEXT)?;
+                                let len = self.count(FORMAT_COUNT)?;
                                 Some(Arc::from(
                                     std::str::from_utf8(self.take(len)?)
                                         .map_err(|_| "error utf8")?,
@@ -1386,7 +1437,7 @@ impl<'a> Reader<'a> {
                             completed = Some(Value::Error(value));
                         }
                         Type::Tuple(types) => {
-                            let count = self.count(MAX_LOCALS)?;
+                            let count = self.count(FORMAT_COUNT)?;
                             if count != types.len() {
                                 return Err("tuple length".into());
                             }
@@ -1402,8 +1453,8 @@ impl<'a> Reader<'a> {
                             }
                         }
                         Type::Array(len, _) => {
-                            let count = self.count(data::MAX_COLLECTION)?;
-                            if count != *len as usize {
+                            let count = self.count(FORMAT_COUNT)?;
+                            if count as u64 != *len {
                                 return Err("array length".into());
                             }
                             if count == 0 {
@@ -1418,7 +1469,7 @@ impl<'a> Reader<'a> {
                             }
                         }
                         Type::Slice(_) => {
-                            let count = self.count(data::MAX_COLLECTION)?;
+                            let count = self.count(FORMAT_COUNT)?;
                             if count == 0 {
                                 completed = Some(Value::Sequence(t.clone(), Vec::new().into()));
                             } else {
@@ -1431,7 +1482,7 @@ impl<'a> Reader<'a> {
                             }
                         }
                         Type::Struct(_, fields) => {
-                            let count = self.count(MAX_LOCALS)?;
+                            let count = self.count(FORMAT_COUNT)?;
                             if count != fields.len() {
                                 return Err("struct length".into());
                             }
@@ -1447,7 +1498,7 @@ impl<'a> Reader<'a> {
                             }
                         }
                         Type::Map(_, _) => {
-                            let count = self.count(data::MAX_COLLECTION)?;
+                            let count = self.count(FORMAT_COUNT)?;
                             if count == 0 {
                                 completed = Some(Value::Map(t.clone(), Vec::new().into()));
                             } else {
@@ -1512,10 +1563,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    // Structural operands still use the existing u16 VM representation.
-    // NXBF encodes them with variable widths, other wire codecs use u16.
-    fn operand_index(&mut self) -> Result<u16> {
-        crate::limits::count16(self.count(FORMAT_COUNT)?)
+    /// An index or jump target. The verifier compares it with what it addresses.
+    fn operand_index(&mut self) -> Result<u64> {
+        Ok(self.count(FORMAT_COUNT)? as u64)
     }
 
     /// Decodes the next opcode and its operands into an `Op`.
@@ -1551,10 +1601,12 @@ impl<'a> Reader<'a> {
             19 => Jump(self.operand_index()?),
             20 => {
                 let other = self.operand_index()?;
-                if other == u16::MAX {
-                    JumpFalseBlock(self.operand_index()?, self.operand_index()?)
-                } else {
-                    JumpFalse(other)
+                match other.cmp(&BLOCK_MARKER) {
+                    std::cmp::Ordering::Less => JumpFalse(other),
+                    std::cmp::Ordering::Equal => {
+                        JumpFalseBlock(self.operand_index()?, self.operand_index()?)
+                    }
+                    std::cmp::Ordering::Greater => JumpFalse(other - 1),
                 }
             }
             21 => Pop,
@@ -1710,7 +1762,7 @@ pub(crate) fn qualify_type(ty: &Type, module: Option<&str>) -> Result<Type> {
     if module.is_none() || !ty.contains_reference() {
         return Ok(ty.clone());
     }
-    let mut w = Writer(Vec::new(), None);
+    let mut w = Writer::message(Vec::new());
     w.ty_qualified(ty, module);
     Reader::raw(&w.0).ty()
 }
@@ -1725,7 +1777,7 @@ pub(crate) fn qualify_literal(value: &Value, module: Option<&str>) -> Result<Val
     }
     value.validate_literal()?;
     let ty = qualify_type(&ty, module)?;
-    let mut w = Writer(Vec::new(), None);
+    let mut w = Writer::message(Vec::new());
     w.value_body(value)?;
     Reader::raw(&w.0).value_body(&ty)
 }
@@ -2152,7 +2204,7 @@ fn decode_execution_fields(section: &mut Reader<'_>) -> Result<ExecutionDescript
         let count = section.count(crate::features::CAPABILITIES.len() + info::QUERIES.len())?;
         for _ in 0..count {
             section.charge_node()?;
-            let len = section.count(MAX_NAME)?;
+            let len = section.count(FORMAT_COUNT)?;
             let name = std::str::from_utf8(section.take(len)?)
                 .map_err(|_| "invalid compiler profile UTF-8")?;
             disabled_features.push(name.to_owned());
@@ -2167,10 +2219,7 @@ fn decode_execution_fields(section: &mut Reader<'_>) -> Result<ExecutionDescript
         for _ in 0..count {
             section.charge_node()?;
             let function = section.id()?;
-            let (entry, end) = (
-                crate::limits::count16(section.index()?)?,
-                crate::limits::count16(section.index()?)?,
-            );
+            let (entry, end) = (section.operand_index()?, section.operand_index()?);
             loop_regions.push(LoopRegion {
                 function,
                 entry,
@@ -2295,7 +2344,7 @@ fn decode_linking(r: &mut Reader<'_>) -> Result<LinkingMetadata> {
 
 /// Install the module-wide tables and validate every signature before use.
 fn load_linking_tables<'a>(r: &mut Reader<'a>, bytes: &'a [u8]) -> Result<()> {
-    r.expanded = MAX_TABLE_EXPANSION;
+    r.expanded = crate::limits::table_expansion(bytes.len());
     let tables = tables::decode(bytes)?;
     let tables = Arc::new(tables);
     for &entry in &tables.signatures {
@@ -2326,13 +2375,29 @@ pub fn decode(bytes: &[u8]) -> Result<Module> {
 /// Returns `()` and assumes the value is a validated serializable literal before encoding.
 #[doc(hidden)]
 pub fn append_value(out: &mut Vec<u8>, v: &Value) {
-    let mut w = Writer(std::mem::take(out), None);
+    let mut w = Writer::message(std::mem::take(out));
     w.val(v).expect("validated literal encoding");
     *out = w.0;
 }
+
+/// Appends a value as native service and display modules expect it: like
+/// [`append_value`], with 16-bit counts as long as they suffice.
+#[doc(hidden)]
+pub fn append_native_value(out: &mut Vec<u8>, v: &Value) {
+    let mut w = Writer::descriptor(std::mem::take(out));
+    w.val(v).expect("validated literal encoding");
+    *out = w.0;
+}
+
+/// Reads values in the form of [`append_native_value`].
+#[cfg(any(feature = "runtime", target_arch = "wasm32", test))]
+#[doc(hidden)]
+pub fn read_native_values(bytes: &[u8]) -> Result<Vec<Value>> {
+    read_all_values(Reader::descriptor(bytes), usize::MAX)
+}
 #[cfg(any(feature = "runtime", target_arch = "wasm32", test))]
 /// Reads a sequence of typed values from `bytes` (`&[u8]`) until EOF.
-/// Returns a `Vec<Value>` bounded by `MAX_LOCALS`.
+/// Returns a `Vec<Value>` bounded by `FORMAT_COUNT`.
 ///
 /// # Errors
 ///
@@ -2347,13 +2412,14 @@ pub(crate) fn read_values_with_storage_budget(
     bytes: &[u8],
     storage_budget: usize,
 ) -> Result<Vec<Value>> {
-    let mut r = Reader::raw(bytes);
-    r.expanded = (crate::limits::MAX_ABI_BYTES as usize).min(storage_budget);
+    read_all_values(Reader::raw(bytes), storage_budget)
+}
+
+#[cfg(any(feature = "runtime", target_arch = "wasm32", test))]
+fn read_all_values(mut r: Reader<'_>, storage_budget: usize) -> Result<Vec<Value>> {
+    r.expanded = crate::limits::HOST_PAYLOAD_BYTES.min(storage_budget);
     let mut values = vec![];
-    while r.pos < bytes.len() {
-        if values.len() >= MAX_LOCALS {
-            return Err("argument limit".into());
-        }
+    while r.pos < r.bytes.len() {
         let value = r.val()?;
         if value.ty().contains_reference() {
             return Err("execution references cannot cross the host boundary".into());
@@ -2368,7 +2434,7 @@ pub(crate) fn read_values_with_storage_budget(
 ///
 /// # Errors
 ///
-/// Rejects counts that exceed the 16-bit wire limit.
+/// Every list can be encoded.
 fn write_ids(w: &mut Writer, ids: &[Id]) -> Result<()> {
     w.count(ids.len())?;
     for &id in ids {
@@ -2462,7 +2528,7 @@ fn write_nodes(w: &mut Writer, nodes: &[ui::Node]) -> Result<()> {
 /// limits. The cursor may advance on failure.
 fn read_nodes(r: &mut Reader<'_>) -> Result<Vec<ui::Node>> {
     let mut nodes = vec![];
-    for _ in 0..r.count(ui::MAX_TEMPLATE_NODES)? {
+    for _ in 0..r.count(FORMAT_COUNT)? {
         r.charge_node()?;
         let component = r.id()?;
         let sensitive = r.boolean()?;
@@ -2484,7 +2550,7 @@ fn read_nodes(r: &mut Reader<'_>) -> Result<Vec<ui::Node>> {
             _ => return Err("invalid UI node kind".into()),
         };
         let mut bindings = vec![];
-        for _ in 0..r.count(ui::MAX_BINDINGS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             r.charge_node()?;
             bindings.push(ui::Binding {
                 property: r.id()?,
@@ -2492,13 +2558,13 @@ fn read_nodes(r: &mut Reader<'_>) -> Result<Vec<ui::Node>> {
             });
         }
         let mut listeners = vec![];
-        for _ in 0..r.count(ui::MAX_EVENTS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             r.charge_node()?;
             listeners.push(ui::Listener {
                 event: r.id()?,
                 handler: r.id()?,
                 arguments: if r.boolean()? {
-                    let args = read_ids(r, ui::MAX_EVENT_ARGS)?;
+                    let args = read_ids(r, FORMAT_COUNT)?;
                     Some(args)
                 } else {
                     None
@@ -2551,7 +2617,7 @@ fn write_timers(w: &mut Writer, timers: &[ui::TimerDef]) -> Result<()> {
 /// advance the cursor before failure.
 fn read_timers(r: &mut Reader<'_>, remaining_callbacks: &mut usize) -> Result<Vec<ui::TimerDef>> {
     // Every declared timer needs a distinct function in this module.
-    let count = r.count((*remaining_callbacks).min(ui::MAX_TEMPLATE_TIMERS))?;
+    let count = r.count((*remaining_callbacks).min(FORMAT_COUNT))?;
     *remaining_callbacks -= count;
     let mut out = vec![];
     for _ in 0..count {
@@ -2690,12 +2756,12 @@ fn write_host_components(w: &mut Writer, components: &[contracts::Component]) ->
 
 fn read_host_components(r: &mut Reader<'_>) -> Result<Vec<contracts::Component>> {
     let mut components = vec![];
-    for _ in 0..r.count(ui::MAX_COMPONENTS)? {
+    for _ in 0..r.count(FORMAT_COUNT)? {
         r.charge_node()?;
         let id = r.id()?;
         let name = r.name()?;
         let mut properties = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             let id = r.id()?;
             let name = r.name()?;
             let [ty] = <[Type; 1]>::try_from(r.types()?)
@@ -2703,7 +2769,7 @@ fn read_host_components(r: &mut Reader<'_>) -> Result<Vec<contracts::Component>>
             properties.push(contracts::Property { id, name, ty });
         }
         let mut events = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             events.push(contracts::Event {
                 id: r.id()?,
                 name: r.name()?,
@@ -2711,7 +2777,7 @@ fn read_host_components(r: &mut Reader<'_>) -> Result<Vec<contracts::Component>>
             });
         }
         let mut slots = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             slots.push(contracts::Slot {
                 id: r.id()?,
                 name: r.name()?,
@@ -2751,7 +2817,7 @@ fn read_ui(r: &mut Reader<'_>, mut remaining_callbacks: usize) -> Result<Option<
     remaining_callbacks -= computed.len();
     let nodes = read_nodes(r)?;
     let mut components = vec![];
-    for _ in 0..r.count(ui::MAX_COMPONENTS)? {
+    for _ in 0..r.count(FORMAT_COUNT)? {
         r.charge_node()?;
         let id = r.id()?;
         let name = r.name()?;
@@ -2769,15 +2835,15 @@ fn read_ui(r: &mut Reader<'_>, mut remaining_callbacks: usize) -> Result<Option<
             None
         };
         let mut prop_names = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             prop_names.push(r.name()?);
         }
         let mut slot_names = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             slot_names.push(r.name()?);
         }
         let mut events = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             events.push(ui::EventDef {
                 id: r.id()?,
                 name: r.name()?,
@@ -2787,15 +2853,15 @@ fn read_ui(r: &mut Reader<'_>, mut remaining_callbacks: usize) -> Result<Option<
         let component_hooks = read_hooks(r)?;
         let component_timers = read_timers(r, &mut remaining_callbacks)?;
         let mut props = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             props.push(ui::PropDef {
                 id: r.id()?,
                 state: r.operand_index()?,
             });
         }
-        let slots = read_ids(r, MAX_LOCALS)?;
+        let slots = read_ids(r, FORMAT_COUNT)?;
         let mut initializers = vec![];
-        for _ in 0..r.count(MAX_LOCALS)? {
+        for _ in 0..r.count(FORMAT_COUNT)? {
             initializers.push(ui::Initializer {
                 state: r.operand_index()?,
                 function: r.id()?,
@@ -2847,7 +2913,7 @@ fn read_ui(r: &mut Reader<'_>, mut remaining_callbacks: usize) -> Result<Option<
 /// by serializing each type in order. Assumes encodable type metadata.
 #[doc(hidden)]
 pub fn type_key(types: &[Type]) -> String {
-    let mut w = Writer(vec![], None);
+    let mut w = Writer::descriptor(vec![]);
     for t in types {
         w.ty(t);
     }
@@ -2894,7 +2960,7 @@ fn read_type_contract(r: &mut Reader<'_>) -> Result<type_exports::TypeExport> {
     let ty = r.ty_tag(tag)?;
     let interface = r.boolean()?;
     let mut methods = vec![];
-    for _ in 0..r.count(MAX_LOCALS)? {
+    for _ in 0..r.count(FORMAT_COUNT)? {
         methods.push((r.name()?, r.sig()?));
     }
     Ok(type_exports::TypeExport {
@@ -2923,7 +2989,7 @@ pub(crate) fn encode_persistent(module: &Module, state: &[Value]) -> Result<Vec<
     if state.len() != module.states.len() {
         return Err("state shape mismatch".into());
     }
-    let mut w = Writer(b"NXPS\0\0".to_vec(), None);
+    let mut w = Writer::message(b"NXPS\x01\0".to_vec());
     w.count(
         module
             .states
@@ -2961,11 +3027,14 @@ pub(crate) fn decode_persistent(
     bytes: &[u8],
     storage_budget: usize,
 ) -> Result<Vec<(usize, Value)>> {
-    let mut r = Reader::raw(bytes);
+    // Snapshots from before variable counts have version 0.
+    let mut r = match bytes.get(..6) {
+        Some(b"NXPS\x01\0") => Reader::raw(bytes),
+        Some(b"NXPS\0\0") => Reader::descriptor(bytes),
+        _ => return Err("invalid persistent snapshot header".into()),
+    };
     r.expanded = storage_budget;
-    if r.take(6)? != b"NXPS\0\0" {
-        return Err("invalid persistent snapshot header".into());
-    }
+    r.take(6)?;
     let expected: std::collections::BTreeMap<_, _> = module
         .states
         .iter()
@@ -2973,7 +3042,7 @@ pub(crate) fn decode_persistent(
         .filter(|(_, s)| s.storage == Storage::Persist)
         .map(|(i, s)| (s.name.as_str(), (i, s.initial.ty())))
         .collect();
-    if r.count(MAX_LOCALS)? != expected.len() {
+    if r.count(FORMAT_COUNT)? != expected.len() {
         return Err("persistent schema count mismatch".into());
     }
     // Validate the entire snapshot before returning any state updates.
@@ -3008,11 +3077,11 @@ mod execution_opcode_tests {
     #[test]
     fn execution_instruction_wire_tags_and_operands() {
         let id = Id::new(0x102030405060708090a0b0c0d0e0f001).unwrap();
-        let index = 0x1234u16;
+        let index = 0x1234u64;
         let cases = [
             (56u8, Op::ContextCreate(id), id.bytes().to_vec()),
-            (57u8, Op::ContextLoad(index), index.to_le_bytes().to_vec()),
-            (58u8, Op::ContextStore(index), index.to_le_bytes().to_vec()),
+            (57u8, Op::ContextLoad(index), vec![0x22, 0x34, 0x12]),
+            (58u8, Op::ContextStore(index), vec![0x22, 0x34, 0x12]),
             (59u8, Op::RefEqual, vec![]),
             (60u8, Op::FunctionRef(id), id.bytes().to_vec()),
             (61u8, Op::FunctionRefImport(id), id.bytes().to_vec()),
@@ -3035,7 +3104,7 @@ mod execution_opcode_tests {
         for (tag, op, immediate) in cases {
             let mut expected = vec![tag];
             expected.extend(immediate);
-            let mut writer = Writer(Vec::new(), None);
+            let mut writer = Writer::message(Vec::new());
             writer.op(op.clone()).unwrap();
             assert_eq!(writer.0, expected);
             let mut reader = Reader::raw(&expected);
@@ -3099,23 +3168,23 @@ mod system_opcode_tests {
         };
         let mut sym = id.bytes().to_vec();
         sym.extend(handler.bytes());
-        sym.extend([7, 0]);
+        sym.extend([0x0b, 7]);
         sym.extend(b"Connect");
         sym.extend(2u64.to_le_bytes());
         sym.extend(3u64.to_le_bytes());
         let mut host_bytes = id.bytes().to_vec();
-        host_bytes.extend([4, 0]);
+        host_bytes.extend([0x0b, 4]);
         host_bytes.extend(b"demo");
-        host_bytes.extend([5, 0]);
+        host_bytes.extend([0x0b, 5]);
         host_bytes.extend(b"Ready");
-        host_bytes.extend([1, 0, 1]);
+        host_bytes.extend([0x0b, 1, 1]);
         host_bytes.extend(handler.bytes());
         let mut call_bytes = sym.clone();
-        call_bytes.extend([0, 1, 0, 1, 2]);
+        call_bytes.extend([0, 0x0b, 1, 1, 2]);
         let mut await_bytes = sym.clone();
-        await_bytes.extend([1, 1, 0, 1, 2]);
+        await_bytes.extend([1, 0x0b, 1, 1, 2]);
         let mut event_bytes = sym;
-        event_bytes.extend([1, 0, 1]);
+        event_bytes.extend([0x0b, 1, 1]);
         event_bytes.extend(handler.bytes());
         let cases = [
             (77, Op::SubscribeHost(host_event, handler), host_bytes),
@@ -3124,11 +3193,11 @@ mod system_opcode_tests {
             (80, Op::AwaitNSI(asynchronous), await_bytes),
             (81, Op::SubscribeNSI(nsi_event, handler), event_bytes),
             (82, Op::UnsubscribeNSI, vec![]),
-            (83, Op::Feature(0, vec![0, 1]), vec![0, 0, 2, 0, 0, 1]),
+            (83, Op::Feature(0, vec![0, 1]), vec![0, 0, 0x0b, 2, 0, 1]),
             (
                 83,
                 Op::Feature(0xabcd, vec![9, 8, 7]),
-                vec![0xcd, 0xab, 3, 0, 9, 8, 7],
+                vec![0xcd, 0xab, 0x0b, 3, 9, 8, 7],
             ),
             (
                 84,
@@ -3147,7 +3216,7 @@ mod system_opcode_tests {
             assert_eq!(opcode_tag(&op), tag);
             let mut expected = vec![tag];
             expected.extend(immediate);
-            let mut writer = Writer(Vec::new(), None);
+            let mut writer = Writer::message(Vec::new());
             writer.op(op.clone()).unwrap();
             assert_eq!(writer.0, expected);
             let mut reader = Reader::raw(&expected);
@@ -3160,7 +3229,7 @@ mod system_opcode_tests {
         }
         assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 84);
         for query in info::QUERIES {
-            let mut writer = Writer(Vec::new(), None);
+            let mut writer = Writer::message(Vec::new());
             writer.op(Op::Info(*query)).unwrap();
             assert_eq!(writer.0, vec![info::OPCODE, *query as u8]);
             let mut reader = Reader::raw(&writer.0);
@@ -3177,10 +3246,6 @@ mod system_opcode_tests {
             let mut reader = Reader::raw(bytes);
             assert!(reader.op().is_err());
         }
-        let mut writer = Writer(Vec::new(), None);
-        assert!(writer
-            .op(Op::Feature(0, vec![0; FORMAT_COUNT + 1]))
-            .is_err());
     }
 }
 
@@ -3199,10 +3264,10 @@ mod execution_reference_tests {
             .into(),
         );
         let size = crate::native_abi::RecordStorage::allocation_size(&ty).unwrap();
-        let mut reader = Reader::raw(&[1, 0, 0]); // one field, absent optional
+        let mut reader = Reader::raw(&[0x0b, 1, 0]); // one field, absent optional
         reader.expanded = size - 1;
         assert!(reader.value_body(&ty).is_err());
-        let mut reader = Reader::raw(&[1, 0, 0]);
+        let mut reader = Reader::raw(&[0x0b, 1, 0]);
         reader.expanded = size;
         assert_eq!(
             reader.value_body(&ty).unwrap(),
@@ -3217,7 +3282,7 @@ mod execution_reference_tests {
             name: "Counter".into(),
             version: SymbolVersion::INITIAL,
         };
-        let mut context_bytes = vec![13, 0, 7, 0];
+        let mut context_bytes = vec![13, 0, 0x0b, 7];
         context_bytes.extend(b"Counter");
         context_bytes.extend(1u64.to_le_bytes());
         context_bytes.extend(0u64.to_le_bytes());
@@ -3226,9 +3291,9 @@ mod execution_reference_tests {
             name: "Worker".into(),
             version: SymbolVersion { major: 2, minor: 3 },
         };
-        let mut stack_bytes = vec![14, 1, 8, 0];
+        let mut stack_bytes = vec![14, 1, 0x0b, 8];
         stack_bytes.extend(b"demo/lib");
-        stack_bytes.extend([6, 0]);
+        stack_bytes.extend([0x0b, 6]);
         stack_bytes.extend(b"Worker");
         stack_bytes.extend(2u64.to_le_bytes());
         stack_bytes.extend(3u64.to_le_bytes());
@@ -3248,7 +3313,7 @@ mod execution_reference_tests {
                 Type::Reference(ReferenceType::VStack(external)),
                 stack_bytes,
             ),
-            (callable, vec![15, 1, 2, 0, 1, 2, 3]),
+            (callable, vec![15, 1, 0x0b, 2, 1, 2, 3]),
             (Type::Reference(ReferenceType::HostSubscription), vec![16]),
             (Type::Reference(ReferenceType::NsiSubscription), vec![17]),
             (
@@ -3259,7 +3324,7 @@ mod execution_reference_tests {
                         result: None,
                     }),
                 }),
-                vec![15, 0, 0, 0, 0],
+                vec![15, 0, 0x0b, 0, 0],
             ),
         ];
         for (ty, mut expected) in cases {
@@ -3267,7 +3332,7 @@ mod execution_reference_tests {
             let value = Value::zero(ty.clone());
             value.validate().unwrap();
             expected.push(0);
-            let mut writer = Writer(Vec::new(), None);
+            let mut writer = Writer::message(Vec::new());
             writer.val(&value).unwrap();
             assert_eq!(writer.0, expected);
             let mut reader = Reader::raw(&expected);
@@ -3292,7 +3357,7 @@ mod execution_reference_tests {
             vec![("value".into(), Type::Int)].into(),
         );
         let ty = Type::Reference(ReferenceType::StructInstance(Arc::new(owner)));
-        let mut writer = Writer(Vec::new(), None);
+        let mut writer = Writer::message(Vec::new());
         writer.ty(&ty);
         assert_eq!(writer.0[0], 18);
         let mut reader = Reader::raw(&writer.0);
@@ -3326,7 +3391,7 @@ mod execution_reference_tests {
         });
         let ty = Type::Tuple(vec![Type::Int, Type::Optional(Arc::new(outer))].into());
         let value = Value::zero(ty);
-        let mut writer = Writer(Vec::new(), None);
+        let mut writer = Writer::message(Vec::new());
         writer.val(&value).unwrap();
         let mut reader = Reader::raw(&writer.0);
         assert_eq!(reader.val().unwrap(), value);
@@ -3349,11 +3414,12 @@ mod module_table_tests {
             vec![("T".into(), "any".into())],
             vec![("value".into(), Type::Struct("T".into(), vec![].into()))],
         );
-        let mut writer = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut writer = Writer::module(Vec::new());
         writer.ty(&ty);
         let table_wire = writer.1.take().unwrap().encode();
         let tables = Arc::new(tables::decode(&table_wire).unwrap());
         let mut r = Reader {
+            variable_counts: true,
             bytes: &writer.0,
             pos: 0,
             nodes: writer.0.len(),
@@ -3363,6 +3429,7 @@ mod module_table_tests {
         let tag = r.byte().unwrap();
         assert_eq!(r.ty_tag(tag).unwrap(), ty);
         let mut r = Reader {
+            variable_counts: true,
             bytes: &writer.0,
             pos: 0,
             nodes: writer.0.len(),
@@ -3380,7 +3447,7 @@ mod module_table_tests {
             args: vec![ty.clone()],
             result: Some(ty.clone()),
         };
-        let mut writer = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut writer = Writer::module(Vec::new());
         for _ in 0..2 {
             writer.op(Op::Call(id)).unwrap();
         }
@@ -3402,6 +3469,7 @@ mod module_table_tests {
         assert_eq!(tables.types.len(), 1);
         assert_eq!(tables.signatures.len(), 1);
         let mut r = Reader {
+            variable_counts: true,
             bytes: &writer.0,
             pos: 0,
             nodes: writer.0.len(),
@@ -3419,6 +3487,7 @@ mod module_table_tests {
         }
         assert_eq!(r.pos, writer.0.len());
         let mut r = Reader {
+            variable_counts: true,
             bytes: &[17, 0x0b, 1],
             pos: 0,
             nodes: 3,
@@ -3427,6 +3496,7 @@ mod module_table_tests {
         };
         assert!(r.op().is_err());
         let mut r = Reader {
+            variable_counts: true,
             bytes: &[TYPE_TABLE_REF, 0x0b, 1],
             pos: 0,
             nodes: 3,
@@ -3435,6 +3505,7 @@ mod module_table_tests {
         };
         assert!(r.ty().is_err());
         let mut r = Reader {
+            variable_counts: true,
             bytes: &[0x0b, 1],
             pos: 0,
             nodes: 2,
@@ -3443,6 +3514,7 @@ mod module_table_tests {
         };
         assert!(r.sig().is_err());
         let mut r = Reader {
+            variable_counts: true,
             bytes: &[TYPE_TABLE_REF, 0x0b, 0],
             pos: 0,
             nodes: 3,
@@ -3471,7 +3543,7 @@ mod typed_opcode_tests {
             (13, Op::Le(Type::Float(FloatWidth::F128)), 23),
         ];
         for (tag, op, ty) in cases {
-            let mut writer = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+            let mut writer = Writer::module(Vec::new());
             writer.op(op.clone()).unwrap();
             assert_eq!(opcode_tag(&op), tag);
             assert_eq!(writer.0, vec![tag, ty]);
@@ -3488,7 +3560,7 @@ mod typed_opcode_tests {
     fn typed_complex_opcode_uses_existing_table() {
         let ty = Type::Struct("Pair".into(), vec![("value".into(), Type::Int)].into());
         let op = Op::Eq(ty.clone());
-        let mut writer = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut writer = Writer::module(Vec::new());
         writer.ty(&ty);
         writer.op(op.clone()).unwrap();
         writer.op(op.clone()).unwrap();
@@ -3512,6 +3584,7 @@ mod typed_opcode_tests {
         let tables = Arc::new(tables::decode(&table_wire).unwrap());
         assert_eq!(tables.types.len(), 1);
         let mut r = Reader {
+            variable_counts: true,
             bytes: &writer.0,
             pos: 0,
             nodes: writer.0.len(),
@@ -3528,6 +3601,7 @@ mod typed_opcode_tests {
             &[11, 8][..],
         ] {
             let mut r = Reader {
+                variable_counts: true,
                 bytes,
                 pos: 0,
                 nodes: bytes.len(),

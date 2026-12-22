@@ -125,10 +125,7 @@ fn authority(s: &str) -> Result<(&str, Option<&str>)> {
     }
 }
 fn clean(s: &str) -> Result<()> {
-    if s.is_empty()
-        || s.len() > crate::limits::MAX_PATH
-        || s.bytes().any(|b| b <= 32 || b >= 127 || b == b'\\')
-    {
+    if s.is_empty() || s.bytes().any(|b| b <= 32 || b >= 127 || b == b'\\') {
         return Err("invalid network target".into());
     }
     Ok(())
@@ -584,9 +581,6 @@ impl Network {
                 },
             );
         } else if op == NetOp::WebRtcOpenDataChannel {
-            if text(&args[1])?.len() > crate::limits::FORMAT_COUNT {
-                return Err("WebRTC label limit".into());
-            }
             let parent = parent.ok_or("missing WebRTC peer")?;
             let c = self.connections.get(&parent).ok_or("closed WebRTC peer")?;
             if c.scope != scope
@@ -722,7 +716,7 @@ impl Network {
                 | NetOp::SshReceive
                 | NetOp::SshReceiveError
                 | NetOp::WebRtcReceive
-                    if !matches!(&args[1], Value::Int(n) if (1..=crate::limits::FORMAT_COUNT as i64).contains(n)) =>
+                    if !matches!(&args[1], Value::Int(n) if *n > 0) =>
                 {
                     return Err((if op.is_webrtc() {
                         "invalid WebRTC receive length"
@@ -739,10 +733,10 @@ impl Network {
                     })
                     .into())
                 }
-                NetOp::WebRtcSetAnswer if !matches!(&args[1], Value::String(s) if !s.is_empty() && s.len() <= crate::limits::FORMAT_COUNT) => {
+                NetOp::WebRtcSetAnswer if !matches!(&args[1], Value::String(s) if !s.is_empty()) => {
                     return Err("invalid WebRTC answer length".into())
                 }
-                NetOp::WebRtcSend | NetOp::SshSend if !matches!(&args[1], Value::Sequence(_, bytes) if bytes.len() <= crate::limits::FORMAT_COUNT) => {
+                NetOp::WebRtcSend | NetOp::SshSend if !matches!(&args[1], Value::Sequence(..)) => {
                     return Err((if op.is_webrtc() {
                         "WebRTC send limit"
                     } else {
@@ -821,9 +815,7 @@ impl Network {
                 return Err("invalid HTTP status".into());
             }
         }
-        if op == NetOp::WebRtcCreateOffer
-            && !matches!(value, Value::String(s) if !s.is_empty() && s.len() <= crate::limits::FORMAT_COUNT)
-        {
+        if op == NetOp::WebRtcCreateOffer && !matches!(value, Value::String(s) if !s.is_empty()) {
             return Err("invalid WebRTC offer length".into());
         }
         if op == NetOp::WebRtcSetAnswer && value != &Value::Bool(true) {

@@ -277,6 +277,7 @@ fn block_header(tokens: &[&str]) -> bool {
                 | "component"
                 | "if"
                 | "else"
+                | "elseif"
                 | "for"
                 | "switch"
                 | "viewnml"
@@ -788,6 +789,44 @@ impl MarkupLayout {
 /// Produces the canonical line indentation and code-token spacing. It does not
 /// rewrite the spelling of literals or text inside NML.
 pub fn format(source: &str) -> Result<String> {
+    Ok(format_spelled(source)?.0)
+}
+
+/// The formatted source, and the source itself with every `elseif` written as `else if`
+/// if it has any.
+fn format_spelled(source: &str) -> Result<(String, Option<String>)> {
+    let mut short = BTreeSet::new();
+    let formatted = lay_out(source, &mut short)?;
+    if short.is_empty() {
+        return Ok((formatted, None));
+    }
+    // `elseif` is another way to write `else if`. Its lines are laid out again, since the
+    // longer form can also stand at another place.
+    let mut rewritten = String::with_capacity(source.len());
+    for (number, line) in source.split_inclusive('\n').enumerate() {
+        let mut rest = 0;
+        for at in short_forms(line).filter(|_| short.contains(&number)) {
+            rewritten.push_str(&line[rest..at]);
+            rewritten.push_str("else if");
+            rest = at + "elseif".len();
+        }
+        rewritten.push_str(&line[rest..]);
+    }
+    let formatted = lay_out(&rewritten, &mut BTreeSet::new())?;
+    Ok((formatted, Some(rewritten)))
+}
+
+/// Positions of the keyword `elseif` in a line of code.
+fn short_forms(line: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut previous = "}";
+    pieces(line).into_iter().filter_map(move |token| {
+        let keyword = token == "elseif" && previous == "}";
+        previous = token;
+        keyword.then(|| token.as_ptr() as usize - line.as_ptr() as usize)
+    })
+}
+
+fn lay_out(source: &str, short: &mut BTreeSet<usize>) -> Result<String> {
     // Some editors start a UTF-8 file with a byte order mark. It is not source.
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut layout = Layout::default();
@@ -970,6 +1009,9 @@ pub fn format(source: &str) -> Result<String> {
                 formatted = spacing(text);
             }
         } else {
+            if short_forms(text).next().is_some() {
+                short.insert(line_no);
+            }
             if !layout
                 .delimiters
                 .last()
@@ -1063,10 +1105,11 @@ pub fn format(source: &str) -> Result<String> {
     Ok(output)
 }
 
-/// Rejects a source whose line layout differs from the shared formatter.
+/// Rejects a source whose line layout differs from the shared formatter. Both `elseif`
+/// and `else if` are accepted.
 pub fn check(source: &str) -> Result<()> {
-    let formatted = format(source)?;
-    let mut actual = source.lines();
+    let (formatted, rewritten) = format_spelled(source)?;
+    let mut actual = rewritten.as_deref().unwrap_or(source).lines();
     let mut expected = formatted.lines();
     let mut line = 1;
     loop {

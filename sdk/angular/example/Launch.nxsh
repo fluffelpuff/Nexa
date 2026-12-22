@@ -1,0 +1,22 @@
+#registry
+	component text(string text) {}
+#end
+
+@use args
+@use env
+
+/** Shows what the page passed with `args` and `env`. **/
+component Main() {
+	state string city = "";
+
+	timer after 1 {
+		string value, error e = env::Get("CITY");
+		if e == nil {
+			city = value;
+		}
+	}
+
+	viewnml {
+		<text>Arguments: {args::Count()}, city: {city}</text>
+	}
+}

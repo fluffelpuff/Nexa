@@ -5,9 +5,6 @@ fn count(values: &[i64]) -> Result<i128> {
     if values.is_empty() {
         return Err("empty statistical sample".into());
     }
-    if values.len() > crate::data::MAX_COLLECTION {
-        return Err("collection limit".into());
-    }
     Ok(values.len() as i128)
 }
 

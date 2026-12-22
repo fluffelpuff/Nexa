@@ -252,19 +252,6 @@ impl Registry {
     /// Returns `Result<()>`; invalid, reserved, or duplicate entries are rejected before
     /// registration. On success, updates the shared ID set and function registry.
     pub fn register_function(&mut self, f: HostFunction) -> Result<()> {
-        self.register_function_with_limit(f, None)
-    }
-
-    // Module metadata uses the wire count; trusted registration is not a wire vector.
-    pub(crate) fn register_module_function(&mut self, f: HostFunction) -> Result<()> {
-        self.register_function_with_limit(f, Some(FORMAT_COUNT))
-    }
-
-    fn register_function_with_limit(
-        &mut self,
-        f: HostFunction,
-        limit: Option<usize>,
-    ) -> Result<()> {
         if f.signature
             .args
             .iter()
@@ -274,8 +261,6 @@ impl Registry {
             || stdlib::reserved_path(&f.alias)
             || stdlib::reserved_id(f.id)
             || !valid_name(&f.name)
-            || f.signature.args.len() > MAX_LOCALS
-            || limit.is_some_and(|max| self.ids.len() >= max)
             || self.ids.contains(&f.id)
             || self
                 .functions
@@ -312,7 +297,6 @@ impl Registry {
         for e in &c.events {
             if e.args.iter().any(|t| !t.scalar())
                 || !valid_name(&e.name)
-                || e.args.len() > MAX_LOCALS
                 || !ids.insert(e.id)
                 || !names.insert((1, &e.name))
             {
@@ -339,7 +323,6 @@ impl Registry {
     /// Registers an exact NSI callable. Other signatures, modes and versions may coexist.
     pub fn register_nsi_function(&mut self, f: NsiFunction) -> Result<()> {
         if !valid_name(&f.symbol.name)
-            || f.signature.args.len() > MAX_LOCALS
             || f.signature
                 .args
                 .iter()
@@ -371,7 +354,6 @@ impl Registry {
     /// Registers an exact NSI event contract, without subscribing any module.
     pub fn register_nsi_event(&mut self, e: NsiEvent) -> Result<()> {
         if !valid_name(&e.symbol.name)
-            || e.args.len() > MAX_LOCALS
             || e.args
                 .iter()
                 .any(|t| t.validate().is_err() || !host_type(t))
@@ -400,7 +382,6 @@ impl Registry {
             || stdlib::reserved_path(&e.alias)
             || !valid_name(&e.name)
             || stdlib::reserved_id(e.id)
-            || e.args.len() > MAX_LOCALS
             || e.args
                 .iter()
                 .any(|t| t.validate().is_err() || !host_type(t))
@@ -667,9 +648,6 @@ fn split_types(s: &str) -> Result<Vec<&str>> {
             ',' if brackets.is_empty() => {
                 parts.push(&s[start..i]);
                 start = i + 1;
-                if parts.len() >= MAX_LOCALS {
-                    return Err("contract arity".into());
-                }
             }
             _ => {}
         }
@@ -689,7 +667,7 @@ fn ty(s: &str) -> Result<Type> {
         Visit(&'a str),
         Slice,
         Optional,
-        Array(u16),
+        Array(u64),
         Map,
         Tuple(usize),
         Struct(String, Vec<String>),

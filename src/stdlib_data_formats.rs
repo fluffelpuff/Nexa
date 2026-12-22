@@ -3,8 +3,6 @@
 use crate::Result;
 use std::collections::BTreeSet;
 
-const MAX_INPUT: usize = crate::data::MAX_COLLECTION;
-
 enum Node {
     Null,
     Bool(bool),
@@ -134,9 +132,7 @@ fn json_read(p: &mut super::extra::Json<'_>) -> Result<Node> {
 }
 
 fn json_push(out: &mut String, s: &str) -> Result<()> {
-    if out.len().saturating_add(s.len()) > crate::MAX_TEXT {
-        return Err("data format output limit".into());
-    }
+    crate::limits::admit(out.len().saturating_add(s.len()), 1)?;
     out.push_str(s);
     Ok(())
 }
@@ -217,10 +213,7 @@ impl<'a> Reader<'a> {
             .fold(0, |n, &b| (n << 8) | u64::from(b)))
     }
     fn len(&self, n: u64) -> Result<usize> {
-        if n > MAX_INPUT as u64 {
-            return Err("data format length limit".into());
-        }
-        Ok(n as usize)
+        usize::try_from(n).map_err(|_| "invalid data format length".into())
     }
     fn string(&mut self, n: u64) -> Result<Node> {
         let n = self.len(n)?;
@@ -508,9 +501,7 @@ impl<'a> Reader<'a> {
 }
 
 fn push(out: &mut Vec<u8>, raw: &[u8]) -> Result<()> {
-    if out.len().saturating_add(raw.len()) > crate::data::MAX_COLLECTION {
-        return Err("data format output limit".into());
-    }
+    crate::limits::admit(out.len().saturating_add(raw.len()), 1)?;
     out.extend_from_slice(raw);
     Ok(())
 }
@@ -525,8 +516,17 @@ fn cbor_head(out: &mut Vec<u8>, major: u8, n: u64) -> Result<()> {
     push(out, &[(major << 5) | info])?;
     push(out, &n.to_be_bytes()[8 - size..])
 }
+/// A MessagePack length in 16 bits, or in 32 bits under the marker after it.
+fn mp_size(out: &mut Vec<u8>, n: usize, marker: u8) -> Result<()> {
+    if let Ok(n) = u16::try_from(n) {
+        push(out, &[marker])?;
+        return push(out, &n.to_be_bytes());
+    }
+    let n = u32::try_from(n).map_err(|_| "too large for MessagePack")?;
+    push(out, &[marker + 1])?;
+    push(out, &n.to_be_bytes())
+}
 fn mp_len(out: &mut Vec<u8>, n: usize, kind: u8) -> Result<()> {
-    // All lengths are below 65536 by construction; use the 16-bit form when needed.
     let (fixed, max, extended) = match kind {
         0 => (0xa0, 31, 0xda),
         1 => (0x90, 15, 0xdc),
@@ -537,8 +537,7 @@ fn mp_len(out: &mut Vec<u8>, n: usize, kind: u8) -> Result<()> {
     } else if kind == 0 && n <= 255 {
         push(out, &[0xd9, n as u8])
     } else {
-        push(out, &[extended])?;
-        push(out, &(n as u16).to_be_bytes())
+        mp_size(out, n, extended)
     }
 }
 fn text_write(s: &str, format: Format, out: &mut Vec<u8>) -> Result<()> {
@@ -694,9 +693,6 @@ fn write(n: &Node, format: Format, out: &mut Vec<u8>) -> Result<()> {
 // Validate JSON text adapters without a separate byte, node, or nesting cap.
 // A heap-backed worklist preserves duplicate-key and numeric validation.
 pub(super) fn validate_profile(json: &str) -> Result<()> {
-    if json.len() > crate::MAX_TEXT {
-        return Err("data format input limit".into());
-    }
     enum Next {
         Value,
         Array(usize),
@@ -745,9 +741,6 @@ pub(super) fn validate_profile(json: &str) -> Result<()> {
                 if n != 0 {
                     p.expect(b',')?;
                 }
-                if n >= crate::data::MAX_COLLECTION {
-                    return Err("JSON collection limit".into());
-                }
                 pending.push(Next::Array(n + 1));
                 pending.push(Next::Value);
             }
@@ -762,9 +755,6 @@ pub(super) fn validate_profile(json: &str) -> Result<()> {
                 let key = p.string()?;
                 if !keys.insert(key) {
                     return Err("duplicate data format key".into());
-                }
-                if keys.len() > crate::data::MAX_COLLECTION {
-                    return Err("JSON collection limit".into());
                 }
                 p.ws();
                 p.expect(b':')?;
@@ -781,9 +771,6 @@ pub(super) fn validate_profile(json: &str) -> Result<()> {
 }
 
 fn parse_json(json: &str) -> Result<Node> {
-    if json.len() > crate::MAX_TEXT {
-        return Err("data format input limit".into());
-    }
     let mut p = super::extra::parser(json);
     let node = json_read(&mut p)?;
     p.ws();
@@ -798,16 +785,10 @@ pub(super) fn encode(json: &str, format: Format) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     write(&node, format, &mut out)?;
     // Encode and decode use the same binary input ceiling.
-    if out.len() > MAX_INPUT {
-        return Err("data format output limit".into());
-    }
     Ok(out)
 }
 
 pub(super) fn decode(raw: &[u8], format: Format) -> Result<String> {
-    if raw.len() > MAX_INPUT {
-        return Err("data format input limit".into());
-    }
     let mut reader = Reader {
         raw,
         pos: 0,
@@ -830,17 +811,13 @@ pub(super) fn encode_bytes(raw: &[u8], format: Format) -> Result<Vec<u8>> {
 }
 
 fn write_bytes(raw: &[u8], format: Format, out: &mut Vec<u8>) -> Result<()> {
-    if raw.len() > MAX_INPUT {
-        return Err("binary input limit".into());
-    }
     match format {
         Format::Cbor => cbor_head(out, 2, raw.len() as u64)?,
         Format::MessagePack => {
             if raw.len() <= 255 {
                 push(out, &[0xc4, raw.len() as u8])?;
             } else {
-                push(out, &[0xc5])?;
-                push(out, &(raw.len() as u16).to_be_bytes())?;
+                mp_size(out, raw.len(), 0xc5)?;
             }
         }
     }
@@ -848,9 +825,6 @@ fn write_bytes(raw: &[u8], format: Format, out: &mut Vec<u8>) -> Result<()> {
 }
 
 pub(super) fn decode_bytes(raw: &[u8], format: Format) -> Result<Vec<u8>> {
-    if raw.len() > MAX_INPUT {
-        return Err("data format input limit".into());
-    }
     let mut r = Reader {
         raw,
         pos: 0,
@@ -877,16 +851,10 @@ pub(super) fn cbor_tag_encode(tag: i64, json: &str) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     cbor_head(&mut out, 6, tag)?;
     push(&mut out, &encode(json, Format::Cbor)?)?;
-    if out.len() > MAX_INPUT {
-        return Err("data format output limit".into());
-    }
     Ok(out)
 }
 
 pub(super) fn cbor_tag_decode(raw: &[u8]) -> Result<(i64, String)> {
-    if raw.len() > MAX_INPUT {
-        return Err("data format input limit".into());
-    }
     let mut r = Reader {
         raw,
         pos: 0,
@@ -908,25 +876,16 @@ pub(super) fn mp_ext_encode(kind: i64, raw: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn write_extension(kind: i8, raw: &[u8], out: &mut Vec<u8>) -> Result<()> {
-    if raw.len() > MAX_INPUT {
-        return Err("extension input limit".into());
-    }
     match raw.len() {
         1 | 2 | 4 | 8 | 16 => push(out, &[0xd4 + raw.len().trailing_zeros() as u8])?,
         0..=255 => push(out, &[0xc7, raw.len() as u8])?,
-        _ => {
-            push(out, &[0xc8])?;
-            push(out, &(raw.len() as u16).to_be_bytes())?;
-        }
+        n => mp_size(out, n, 0xc8)?,
     }
     push(out, &[kind as u8])?;
     push(out, raw)
 }
 
 pub(super) fn mp_ext_decode(raw: &[u8]) -> Result<(i64, Vec<u8>)> {
-    if raw.len() > MAX_INPUT {
-        return Err("extension input limit".into());
-    }
     let mut r = Reader {
         raw,
         pos: 0,
@@ -1356,9 +1315,6 @@ fn typed_write(node: &Node, out: &mut String) -> Result<()> {
 }
 
 pub(super) fn encode_typed(json: &str, format: Format) -> Result<Vec<u8>> {
-    if json.len() > crate::MAX_TEXT {
-        return Err("typed data input limit".into());
-    }
     let mut p = super::extra::parser(json);
     let tree = json_read(&mut p)?;
     p.ws();
@@ -1368,16 +1324,10 @@ pub(super) fn encode_typed(json: &str, format: Format) -> Result<Vec<u8>> {
     let node = typed_read(&tree, format)?;
     let mut out = Vec::new();
     write(&node, format, &mut out)?;
-    if out.len() > MAX_INPUT {
-        return Err("data format output limit".into());
-    }
     Ok(out)
 }
 
 pub(super) fn decode_typed(raw: &[u8], format: Format) -> Result<String> {
-    if raw.len() > MAX_INPUT {
-        return Err("data format input limit".into());
-    }
     let mut reader = Reader {
         raw,
         pos: 0,

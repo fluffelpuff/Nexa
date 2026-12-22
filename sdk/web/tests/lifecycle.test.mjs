@@ -8,13 +8,13 @@ import { mockModule } from './mock-wasm.mjs';
 const app = { binary: Uint8Array.of(1), profile: 0x53 };
 const declarations = 'component 2 column\nslot 2 3 content\ncomponent 4 button\nproperty 4 5 text string\nevent 4 6 click -\n';
 const components = ['column', 'button'];
-const root = w => w.u8(1).u16(0).id(2n).u16(65535).uint(0n, 16).u8(0);
-const child = w => w.u8(1).u16(1).id(4n).u16(0).id(3n).u8(0);
-const listen = w => w.u8(3).u16(1).id(6n);
-const remove = w => w.u8(4).u16(1);
-const set = w => putValue(w.u8(2).u16(1).id(5n), { type: 'string', value: 'ready' });
+const root = w => w.u8(1).uint(0n, 8).id(2n).uint(2n ** 64n - 1n, 8).uint(0n, 16).u8(0);
+const child = w => w.u8(1).uint(1n, 8).id(4n).uint(0n, 8).id(3n).u8(0);
+const listen = w => w.u8(3).uint(1n, 8).id(6n);
+const remove = w => w.u8(4).uint(1n, 8);
+const set = w => putValue(w.u8(2).uint(1n, 8).id(5n), { type: 'string', value: 'ready' });
 const batch = (generation, ...patches) => {
-    const w = new Writer().uint(generation, 8).u16(patches.length);
+    const w = new Writer().uint(generation, 8).uint(BigInt(patches.length), 8);
     for (const patch of patches) patch(w);
     return w.finish();
 };
@@ -35,7 +35,7 @@ async function fixture(batches, options = {}, config = {}) {
                 switch (call.op) {
                     case 'nexa_requirements': return new TextEncoder().encode(declarations);
                     case 'nexa_language': return Uint8Array.of(0x53);
-                    case 'nexa_pending_requests': return Uint8Array.of(0, 0);
+                    case 'nexa_pending_requests': return new Uint8Array(8);
                     case 'nexa_ui_dispatch': return Uint8Array.of(0);
                     case 'nexa_ui_take': return batches.shift();
                     default: return new Uint8Array();
@@ -200,7 +200,7 @@ test('async lifecycle rejection is observed and closes the instance', async () =
 
 test('malformed batches do not produce lifecycle notifications', async () => {
     const t = tracking();
-    const { runtime, instance } = await fixture([mounted, batch(2n, w => w.u8(4).u16(0))], t.options);
+    const { runtime, instance } = await fixture([mounted, batch(2n, w => w.u8(4).uint(0n, 8))], t.options);
     try {
         t.bind(instance);
         await instance.mount();

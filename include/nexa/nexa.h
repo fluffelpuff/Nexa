@@ -79,11 +79,11 @@ enum nexa_patch_kind {
 /** One change of the view. Pointers are valid during the callback only. */
 typedef struct nexa_patch {
     int kind;
-    uint32_t node;
+    uint64_t node;
     /** NEXA_CREATE: the parent node, or -1 for a root. */
-    int32_t parent;
+    int64_t parent;
     /** NEXA_MOVE: the new position among the siblings. */
-    uint32_t index;
+    uint64_t index;
     /** NEXA_CREATE: the content must not be logged or captured. */
     int sensitive;
     /** NEXA_CREATE: the component name. */
@@ -143,6 +143,23 @@ int nexa_on_patch(nexa_vm *vm, nexa_patch_sink function, void *user);
  * stopped. Zero means unlimited.
  */
 int nexa_set_limits(nexa_vm *vm, size_t state_bytes, size_t task_bytes, uint32_t max_quanta);
+/**
+ * Optional, before nexa_requirements and nexa_link. Logical bytes each of them may use to
+ * read the program and its libraries. Zero means unlimited.
+ */
+int nexa_set_load_budget(nexa_vm *vm, uint64_t bytes);
+
+/**
+ * Optional, before nexa_link. What the program reads with the package `args`:
+ * `program` at index 0, then the arguments. Without it, index 0 is an empty string.
+ */
+int nexa_set_arguments(nexa_vm *vm, const char *program, const char *const *arguments,
+                       size_t count);
+/**
+ * Optional, before nexa_link. Sets one variable the program reads with the package
+ * `env`. The program never sees the environment of the host process.
+ */
+int nexa_set_environment(nexa_vm *vm, const char *name, const char *value);
 
 /** Checks the program against what was provided. */
 int nexa_link(nexa_vm *vm);
@@ -167,7 +184,7 @@ int nexa_advance_time(nexa_vm *vm, uint32_t milliseconds);
 int nexa_mount(nexa_vm *vm);
 int nexa_unmount(nexa_vm *vm);
 /** A component event of a node, such as "click". */
-int nexa_dispatch(nexa_vm *vm, uint32_t node, const char *event, const nexa_value *args,
+int nexa_dispatch(nexa_vm *vm, uint64_t node, const char *event, const nexa_value *args,
                   size_t count);
 
 /** Inside a host function: copies the result, or the message of a failure. */

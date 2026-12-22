@@ -27,9 +27,9 @@ function factory() {
     return adapter;
 }
 
-/** Built from sdk/angular/example/Counter.nxsh. */
-const [wasmPath, programPath] = process.argv.slice(2);
-assert.ok(wasmPath && programPath, 'expected guest and program');
+/** Built from sdk/angular/example/Counter.nxsh and tests/fixtures/launch.nxpp. */
+const [wasmPath, programPath, launchPath, argumentsId, namesId] = process.argv.slice(2);
+assert.ok(wasmPath && programPath && launchPath && argumentsId && namesId, 'expected guest, programs and export IDs');
 const rt = new NexaRuntime({ workerFactory: factory });
 try {
     await rt.initialize(new Uint8Array(await readFile(wasmPath)));
@@ -80,6 +80,27 @@ try {
     assert.equal(shown, 'Count: 12');
     instance.close();
     console.log('Real WASM host event test passed.');
+    const launch = { binary: new Uint8Array(await readFile(launchPath)), profile: 0x2b };
+    /**
+     * Starts the program and reads its arguments and the names of its variables.
+     * @param {object} program - Program to start.
+     * @param {object} options - Instance options.
+     * @returns {Promise<string[]>} Both lists, joined with `|`.
+     */
+    const read = async (program, options) => {
+        const vm = await rt.createInstance(program, options);
+        const seen = [];
+        for (const id of [argumentsId, namesId]) seen.push((await vm.invoke(BigInt(id))).execution.value.value);
+        vm.close();
+        return seen;
+    };
+    assert.deepEqual(await read({ ...launch, name: 'Demo.nxb' }, { args: ['a b', 'Köln'], env: { B: '', A: '1' } }),
+        ['web://Demo.nxb|a b|Köln', 'A|B']);
+    assert.deepEqual(await read(launch, {}), ['web://', '']);
+    await assert.rejects(read(launch, { env: { 'A=B': '' } }), /invalid environment variable name/);
+    const long = 'x'.repeat(65536);
+    assert.deepEqual(await read(launch, { args: [long] }), [`web://|${long}`, '']);
+    console.log('Real WASM argument and environment test passed.');
 } finally {
     rt.close();
 }

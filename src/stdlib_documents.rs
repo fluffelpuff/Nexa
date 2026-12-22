@@ -5,16 +5,13 @@ use serde_json::{json, Map, Value as J};
 const TOML_DATE: &str = "$toml_datetime";
 
 pub(super) fn input(s: &str) -> Result<()> {
-    if s.len() > crate::MAX_TEXT || s.contains('\0') {
-        return Err("document input limit or NUL".into());
+    if s.contains('\0') {
+        return Err("NUL in document".into());
     }
     Ok(())
 }
 
 pub(super) fn output(s: String) -> Result<String> {
-    if s.len() > crate::MAX_TEXT {
-        return Err("document output limit".into());
-    }
     Ok(s)
 }
 
@@ -118,9 +115,6 @@ pub(super) fn write_json(v: &J) -> Result<String> {
     while let Some(step) = pending.pop() {
         match step {
             Step::Fragment(fragment) => {
-                if fragment.len() > crate::MAX_TEXT.saturating_sub(text.len()) {
-                    return Err("document output limit".into());
-                }
                 text.push_str(&fragment);
             }
             Step::Visit(J::Array(items)) => {

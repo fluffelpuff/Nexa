@@ -1,20 +1,19 @@
 //! Bounded, platform-independent encodings; checksums are not authentication.
-use crate::{data::MAX_COLLECTION, Result, MAX_TEXT};
+use crate::{limits::BASE58_BYTES_GUARD, Result};
 use zeroize::Zeroizing;
 
 const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BECH32: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
 pub(super) fn base58_encode(raw: &[u8]) -> Result<String> {
-    if raw.len() > MAX_TEXT {
+    if raw.len() > BASE58_BYTES_GUARD {
         return Err("base58 input limit".into());
     }
     let zeros = raw.iter().take_while(|&&b| b == 0).count();
-    // A nonzero byte contributes fewer than two base58 digits. Bound scratch
-    // by the representable output, and check each extension before retaining it.
-    let capacity = (raw.len() - zeros).saturating_mul(2).min(MAX_TEXT - zeros);
+    // A byte contributes fewer than two base58 digits.
+    let capacity = (raw.len() - zeros) * 2;
     let mut digits = Zeroizing::new(Vec::<u8>::with_capacity(capacity));
-    // Least-significant digit first. The dispatcher charges conversion work.
+    // Least-significant digit first.
     for &byte in &raw[zeros..] {
         let mut carry = u32::from(byte);
         for digit in digits.iter_mut() {
@@ -23,9 +22,6 @@ pub(super) fn base58_encode(raw: &[u8]) -> Result<String> {
             carry /= 58;
         }
         while carry != 0 {
-            if digits.len() >= MAX_TEXT - zeros {
-                return Err("base58 output limit".into());
-            }
             digits.push((carry % 58) as u8);
             carry /= 58;
         }
@@ -37,16 +33,11 @@ pub(super) fn base58_encode(raw: &[u8]) -> Result<String> {
 }
 
 pub(super) fn base58_decode(text: &str) -> Result<Vec<u8>> {
-    if text.len() > MAX_TEXT {
+    if text.len() > BASE58_BYTES_GUARD {
         return Err("base58 input limit".into());
     }
     let zeros = text.bytes().take_while(|&b| b == b'1').count();
-    if zeros > MAX_COLLECTION {
-        return Err("base58 output limit".into());
-    }
-    let mut raw = Zeroizing::new(Vec::<u8>::with_capacity(
-        (text.len() - zeros).min(MAX_COLLECTION - zeros),
-    ));
+    let mut raw = Zeroizing::new(Vec::<u8>::with_capacity(text.len() - zeros));
     for byte in text.bytes().skip(zeros) {
         let mut carry = BASE58
             .iter()
@@ -58,9 +49,6 @@ pub(super) fn base58_decode(text: &str) -> Result<Vec<u8>> {
             carry >>= 8;
         }
         while carry != 0 {
-            if zeros + raw.len() >= MAX_COLLECTION {
-                return Err("base58 output limit".into());
-            }
             raw.push((carry & 255) as u8);
             carry >>= 8;
         }
@@ -157,7 +145,7 @@ pub(super) fn bech32_decode(text: &str, expected_hrp: &str, modern: bool) -> Res
 }
 
 pub(super) fn base58check_encode(raw: &[u8]) -> Result<String> {
-    if raw.is_empty() || raw.len() > MAX_TEXT - 4 {
+    if raw.is_empty() || raw.len() > BASE58_BYTES_GUARD - 4 {
         return Err("base58check payload limit".into());
     }
     let checksum = super::hash::sha256(&super::hash::sha256(raw));

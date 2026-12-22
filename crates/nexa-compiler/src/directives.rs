@@ -2,7 +2,6 @@
 //! No textual macro expansion, host execution or changes to the runtime.
 use super::*;
 #[cfg(not(feature = "without-resources"))]
-use std::io::Read;
 use std::path::Path;
 
 fn expression(text: &str, definitions: &BTreeMap<String, Value>) -> Result<Value> {
@@ -207,23 +206,15 @@ fn embed(
     if p.peek() != &Tok::End {
         return Err("trailing resource declaration".into());
     }
-    let (type_text, limit) = if ty == Type::String {
-        ("string", MAX_TEXT)
+    let type_text = if ty == Type::String {
+        "string"
     } else if ty == Type::Slice(Arc::new(Type::Byte)) {
-        ("byte[]", data::MAX_COLLECTION)
+        "byte[]"
     } else {
         return Err("resource type must be string or byte[]".into());
     };
     let path = directory.join(path);
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > limit {
-        return Err("embedded resource exceeds existing NXBC value limit".into());
-    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     embedded.push(nexa::execution::EmbeddedResource {
         name: name.clone(),
         data: bytes.clone(),

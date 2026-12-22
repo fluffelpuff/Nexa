@@ -51,8 +51,8 @@ fn txt(s: &str) -> Value {
 #[derive(Default)]
 struct Screen {
     generation: u64,
-    values: BTreeMap<(u16, Id), Value>,
-    parents: BTreeMap<u16, Option<u16>>,
+    values: BTreeMap<(u64, Id), Value>,
+    parents: BTreeMap<u64, Option<u64>>,
 }
 impl Screen {
     /// Applies batch `b` (`Batch`) to the mutable test screen. Returns `()`; updates generation,
@@ -85,8 +85,8 @@ impl Screen {
     }
 
     /// Looks up `property` (component and property name) with text `label` (`&str`) in the screen. Returns the matching
-    /// node handle (`u16`); panics if no match exists.
-    fn find(&self, property: (&str, &str), label: &str) -> u16 {
+    /// node handle (`u64`); panics if no match exists.
+    fn find(&self, property: (&str, &str), label: &str) -> u64 {
         *self
             .values
             .iter()
@@ -100,10 +100,10 @@ impl Screen {
             .unwrap_or_else(|| panic!("missing {label}"))
     }
 
-    /// Dispatches a click on `node` (`u16`) to mutable VM `v` (`&mut Vm`) using the screen
+    /// Dispatches a click on `node` (`u64`) to mutable VM `v` (`&mut Vm`) using the screen
     /// generation, then consumes and applies patches. Returns `()`; mutates both objects and panics
     /// on dispatch failure.
-    fn click(&mut self, v: &mut Vm, node: u16) {
+    fn click(&mut self, v: &mut Vm, node: u64) {
         v.dispatch(
             self.generation,
             node,
@@ -115,8 +115,8 @@ impl Screen {
     }
 
     /// Finds text `label` (`&str`) sharing the parent of heading `title` (`&str`). Returns its node
-    /// handle (`u16`); panics if a required node is absent.
-    fn under(&self, title: &str, label: &str) -> u16 {
+    /// handle (`u64`); panics if a required node is absent.
+    fn under(&self, title: &str, label: &str) -> u64 {
         let heading = self.find(TEXT, title);
         let parent = self.parents[&heading];
         *self
@@ -136,8 +136,8 @@ impl Screen {
     }
 
     /// Finds the increment button sharing the parent of heading `title` (`&str`). Returns a node
-    /// handle (`u16`); panics if the heading or button is missing.
-    fn button_in(&self, title: &str) -> u16 {
+    /// handle (`u64`); panics if the heading or button is missing.
+    fn button_in(&self, title: &str) -> u64 {
         let heading = self.find(TEXT, title);
         let parent = self.parents[&heading];
         *self

@@ -11,8 +11,12 @@ import (
 	"time"
 )
 
-// counter compiles the Angular example program with NEXAC or the checkout's nexac.
 func counter(t *testing.T) []byte {
+	return compile(t, "../angular/example/Counter.nxsh")
+}
+
+// compile translates one source file with NEXAC or the checkout's nexac.
+func compile(t *testing.T, source string, options ...string) []byte {
 	t.Helper()
 	compiler := os.Getenv("NEXAC")
 	if compiler == "" {
@@ -21,9 +25,13 @@ func counter(t *testing.T) []byte {
 	if _, err := os.Stat(compiler); err != nil {
 		t.Skip("set NEXAC to the nexac executable")
 	}
-	out := filepath.Join(t.TempDir(), "counter.nxb")
-	source := "../angular/example/Counter.nxsh"
-	if message, err := exec.Command(compiler, "compile", "--out", out, source).CombinedOutput(); err != nil {
+	name := "program.nxb"
+	if slices.Contains(options, "--library") {
+		name = "library.nxdynlb"
+	}
+	out := filepath.Join(t.TempDir(), name)
+	arguments := append(append([]string{"compile"}, options...), "--out", out, source)
+	if message, err := exec.Command(compiler, arguments...).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, message)
 	}
 	program, err := os.ReadFile(out)
@@ -58,8 +66,8 @@ func prepare(t *testing.T, double Function) (*VM, *[]Patch) {
 	return vm, patches
 }
 
-func buttons(patches []Patch) []uint32 {
-	var out []uint32
+func buttons(patches []Patch) []uint64 {
+	var out []uint64
 	for _, p := range patches {
 		if p.Kind == Create && p.Component == "button" {
 			out = append(out, p.Node)
@@ -110,6 +118,60 @@ func TestViewFunctionsAndEvents(t *testing.T) {
 		t.Fatal(last(*patches))
 	}
 	check(t, vm.Unmount())
+}
+
+func TestArgumentsAndEnvironment(t *testing.T) {
+	vm, err := New()
+	check(t, err)
+	t.Cleanup(func() { check(t, vm.Close()) })
+	check(t, vm.Load(compile(t, "../../tests/fixtures/launch.nxpp")))
+	check(t, vm.SetArguments("demo.nxb", "a b", "", "Köln"))
+	check(t, vm.SetEnvironment("CITY", "Köln"))
+	if vm.SetEnvironment("A=B", "") == nil {
+		t.Fatal("an invalid name must be refused")
+	}
+	check(t, vm.Link())
+	if vm.SetArguments("late") == nil {
+		t.Fatal("arguments must be refused after Link")
+	}
+	for _, c := range []struct {
+		function string
+		args     []any
+		want     string
+	}{
+		{"Arguments", nil, "demo.nxb|a b||Köln"},
+		{"Names", nil, "CITY"},
+		{"Get", []any{"CITY"}, "Köln"},
+	} {
+		got, err := vm.Call(c.function, c.args...)
+		check(t, err)
+		if got != c.want {
+			t.Fatal(c.function, got)
+		}
+	}
+}
+
+func TestALibraryInsideTheProgram(t *testing.T) {
+	library := compile(t, "../angular/example/Math.nxsh", "--library", "--module", "demo/math")
+	file := filepath.Join(t.TempDir(), "math.nxdynlb")
+	check(t, os.WriteFile(file, library, 0o600))
+	for _, option := range []string{"--lib", "--static-lib"} {
+		vm, err := New()
+		check(t, err)
+		check(t, vm.Load(compile(t, "../angular/example/Linked.nxsh", option, file)))
+		check(t, vm.ProvideComponent("text"))
+		shown := []Patch{}
+		check(t, vm.OnPatch(func(p Patch) { shown = append(shown, p) }))
+		if option == "--lib" {
+			check(t, vm.AddLibrary("demo/math", library))
+		}
+		check(t, vm.Link())
+		check(t, vm.Mount())
+		if text := last(shown); text != "Tripled: 0" {
+			t.Fatalf("%s: %v", option, text)
+		}
+		check(t, vm.Close())
+	}
 }
 
 func TestFailures(t *testing.T) {

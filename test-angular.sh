@@ -21,7 +21,7 @@ example=$package/example
 mkdir -p "$work/sdk/web" "$example"
 cp -R sdk/web/package.json sdk/web/dist "$work/sdk/web/"
 (cd sdk/angular && cp -R package.json package-lock.json ng-package.json tsconfig.lib.json LICENSE src "$package/")
-(cd sdk/angular/example && cp -R package.json package-lock.json angular.json tsconfig.json Counter.nxsh Linked.nxsh Math.nxsh Blocked.nxsh src "$example/")
+(cd sdk/angular/example && cp -R package.json package-lock.json angular.json tsconfig.json Counter.nxsh Linked.nxsh Math.nxsh Blocked.nxsh Launch.nxsh src "$example/")
 
 export NG_CLI_ANALYTICS=false
 (cd "$package" && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
@@ -32,8 +32,11 @@ mkdir -p "$work/libs/demo"
 "$cli" compile --library --module demo/math --out "$work/libs/demo/math.nxdynlb" "$example/Math.nxsh"
 cp "$work/libs/demo/math.nxdynlb" "$example/public/math.nxdynlb"
 "$cli" compile --lib "$work/libs/demo/math.nxdynlb" --out "$example/public/linked.nxb" "$example/Linked.nxsh"
+# The same program with the library inside; the page loads one file.
+"$cli" compile --static-lib "$work/libs/demo/math.nxdynlb" --out "$example/public/static.nxb" "$example/Linked.nxsh"
 "$cli" compile --out "$example/public/app.nxb" "$example/Counter.nxsh"
 "$cli" compile --out "$example/public/blocked.nxb" "$example/Blocked.nxsh"
+"$cli" compile --out "$example/public/launch.nxb" "$example/Launch.nxsh"
 (cd "$example" && npm run build)
 node sdk/angular/tests/run-example.mjs "$example/dist/browser"
 # Angular checks more in development mode, which `ng serve` uses, than in a production build.

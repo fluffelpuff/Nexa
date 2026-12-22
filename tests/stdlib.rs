@@ -89,12 +89,12 @@ fn builtin_catalog_has_unique_ids_and_valid_signatures() {
             t.validate().unwrap();
         }
     }
-    assert_eq!(ids.len(), 563);
+    assert_eq!(ids.len(), 571);
     for (path, name, id, _) in stdlib::typed_catalog() {
         assert!(ids.insert(id));
         assert!(names.insert((path, name)));
     }
-    assert_eq!(ids.len(), 565);
+    assert_eq!(ids.len(), 573);
     for name in ["Parse", "Sanitize", "Text", "Select", "Unescape"] {
         assert!(stdlib::named("std/html", name).is_none());
     }
@@ -434,11 +434,12 @@ fn reject_forged_ids_shadowing_and_oversized_output() {
 
     assert!(stdlib::execute(id, &mut vec![Value::Int(1)]).is_err());
     let (id, _) = stdlib::named("std/strings", "ReplaceAll").unwrap();
-    assert!(stdlib::execute(
-        id,
-        &mut vec![txt("aa"), txt("a"), txt(&"x".repeat(MAX_TEXT))]
-    )
-    .is_err());
+    let mut stack = vec![txt("aa"), txt("a"), txt(&"x".repeat(65_536))];
+    let budget = limits::Allowance::new(100_000);
+    assert!(stdlib::execute(id, &mut stack.clone()).is_err());
+    drop(budget);
+    stdlib::execute(id, &mut stack).unwrap();
+    assert_eq!(stack, vec![txt(&"x".repeat(131_072))]);
 }
 
 /// Rejects forged native import metadata, direct builtin IDs, async/deferred calls,
@@ -636,8 +637,8 @@ fn extended_floats_strings_and_format() {
         Value::Int(2)
     );
     assert_eq!(
-        eval(s, "Repeat", vec![txt("x"), Value::Int(MAX_TEXT as i64 + 1)]),
-        pair(txt(""), Some("string size limit"))
+        eval(s, "Repeat", vec![txt("x"), Value::Int(65_536)]),
+        pair(txt(&"x".repeat(65_536)), None)
     );
 }
 
@@ -1224,20 +1225,21 @@ fn url_component_codec_and_bounds() {
         assert_std_error(eval(p, "DecodeComponent", vec![txt(malformed)]));
     }
     let (id, _) = stdlib::named(p, "EncodeComponent").unwrap();
-    let mut stack = vec![txt(&" ".repeat(MAX_TEXT / 3 + 1))];
+    let mut stack = vec![txt(&" ".repeat(30_000))];
     stdlib::execute(id, &mut stack).unwrap();
-    assert_std_error(stack.pop().unwrap());
+    assert_eq!(unpair(stack.pop().unwrap()), txt(&"%20".repeat(30_000)));
 }
 
 #[test]
 fn repeat_bounds_do_not_depend_on_pointer_width() {
-    for n in [MAX_TEXT as i64 + 1, 4_294_967_296, i64::MAX] {
+    let _budget = limits::Allowance::new(65_535);
+    for n in [65_536, 4_294_967_296, i64::MAX] {
         let (id, _) = stdlib::named("std/strings", "Repeat").unwrap();
         let mut stack = vec![txt("x"), Value::Int(n)];
         stdlib::execute(id, &mut stack).unwrap();
         assert_eq!(
             stack.pop().unwrap(),
-            pair(txt(""), Some("string size limit"))
+            pair(txt(""), Some("memory budget exceeded"))
         );
     }
 }
@@ -3761,9 +3763,12 @@ fn revision_46_typed_format_rejects_malformed_input() {
     assert_eq!(unpair(stack.pop().unwrap()), txt(r#"["int","1"]"#));
 }
 
+/// One more than a 16-bit field can count.
+const LARGE: usize = 65_536;
+
 #[test]
 fn compression_admits_full_byte_slice_and_keeps_output_bound() {
-    let raw = bytes(&vec![0x42; FORMAT_COUNT]);
+    let raw = bytes(&vec![0x42; LARGE]);
     for (enc, dec) in [
         ("DeflateCompress", "DeflateDecompress"),
         ("GzipCompress", "GzipDecompress"),
@@ -3773,10 +3778,10 @@ fn compression_admits_full_byte_slice_and_keeps_output_bound() {
         let result = crypto_eval(
             "std/compression",
             dec,
-            vec![packed.clone(), Value::Int(FORMAT_COUNT as i64)],
+            vec![packed.clone(), Value::Int(LARGE as i64)],
         );
         assert_eq!(unpair(result), raw);
-        for limit in [FORMAT_COUNT as i64 - 1, FORMAT_COUNT as i64 + 1, -1] {
+        for limit in [LARGE as i64 - 1, -1] {
             assert_std_error(crypto_eval(
                 "std/compression",
                 dec,
@@ -3784,7 +3789,7 @@ fn compression_admits_full_byte_slice_and_keeps_output_bound() {
             ));
         }
         let (id, _) = stdlib::named("std/compression", dec).unwrap();
-        let mut stack = vec![packed, Value::Int(FORMAT_COUNT as i64)];
+        let mut stack = vec![packed, Value::Int(LARGE as i64)];
         stdlib::execute(id, &mut stack).unwrap();
         assert_eq!(unpair(stack.pop().unwrap()), raw);
     }
@@ -3828,18 +3833,16 @@ fn base58_format_boundaries_without_native_fuel() {
             assert_eq!(args, vec![expected]);
         }
     }
-    let zeros = bytes(&vec![0; FORMAT_COUNT]);
-    let ones = txt(&"1".repeat(FORMAT_COUNT));
+    let zeros = bytes(&vec![0; limits::BASE58_BYTES_GUARD]);
+    let ones = txt(&"1".repeat(limits::BASE58_BYTES_GUARD));
     assert_eq!(
         unpair(crypto_eval(path, "Base58Encode", vec![zeros.clone()])),
         ones
     );
     assert_eq!(unpair(crypto_eval(path, "Base58Decode", vec![ones])), zeros);
     assert_std_error(crypto_eval(path, "Base58CheckEncode", vec![zeros]));
-    // Leading zeros fit, but the last byte requires two encoded digits.
-    let mut overflow = vec![0; FORMAT_COUNT];
-    overflow[FORMAT_COUNT - 1] = 255;
-    assert_std_error(crypto_eval(path, "Base58Encode", vec![bytes(&overflow)]));
+    let above = bytes(&vec![0; limits::BASE58_BYTES_GUARD + 1]);
+    assert_std_error(crypto_eval(path, "Base58Encode", vec![above]));
 }
 
 #[test]
@@ -3877,11 +3880,9 @@ fn binary_document_codecs_use_format_and_resource_capacity() {
         assert_eq!(unpair(crypto_eval(pkg, "DecodeTyped", vec![wire])), typed);
         let wire = unpair(crypto_eval(pkg, "EncodeBytes", vec![raw.clone()]));
         assert_eq!(unpair(crypto_eval(pkg, "DecodeBytes", vec![wire])), raw);
-        assert_std_error(crypto_eval(
-            pkg,
-            "EncodeBytes",
-            vec![bytes(&vec![7; FORMAT_COUNT])],
-        ));
+        let raw = bytes(&vec![7; LARGE]);
+        let wire = unpair(crypto_eval(pkg, "EncodeBytes", vec![raw.clone()]));
+        assert_eq!(unpair(crypto_eval(pkg, "DecodeBytes", vec![wire])), raw);
     }
 }
 

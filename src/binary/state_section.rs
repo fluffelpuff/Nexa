@@ -15,7 +15,7 @@ pub(super) fn write_fields(w: &mut Writer, states: &[State]) -> Result<()> {
 
 pub(super) fn read_fields(r: &mut Reader<'_>) -> Result<Vec<State>> {
     let mut states = Vec::new();
-    for _ in 0..r.count(MAX_LOCALS)? {
+    for _ in 0..r.count(FORMAT_COUNT)? {
         let name = r.name()?;
         let storage = match r.byte()? {
             0 => Storage::State,
@@ -36,10 +36,6 @@ pub(super) fn read_fields(r: &mut Reader<'_>) -> Result<Vec<State>> {
 pub(super) fn write(w: &mut Writer, states: &[State]) -> Result<()> {
     if !w.1.as_ref().is_some_and(|tables| tables.variable_counts) {
         return Err("NXBF state requires shared NXBF tables".into());
-    }
-    // State indices in the existing instruction model remain u16.
-    if states.len() > MAX_LOCALS {
-        return Err("module item limit".into());
     }
     for state in states {
         state.initial.validate_literal()?;
@@ -81,7 +77,7 @@ mod tests {
     }
 
     fn payload(states: &[State]) -> (Vec<u8>, Vec<u8>) {
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write(&mut w, states).unwrap();
         (w.0, w.1.unwrap().encode())
     }

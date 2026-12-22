@@ -60,7 +60,10 @@ if [[ $# -eq 0 ]]; then
     host_id=$("$cli" exports "$work/host.nxb" | awk '$2 == "Evaluate" {print $1}')
     node sdk/web/tests/embedded-real.mjs "$work/target/wasm32-unknown-unknown/release/nexavm.wasm" "$work/pure.nxb" "$work/host.nxb" "$pure_id" "$host_id"
     "$cli" compile --out "$work/counter.nxb" sdk/angular/example/Counter.nxsh
-    node sdk/web/tests/events-real.mjs "$work/target/wasm32-unknown-unknown/release/nexavm.wasm" "$work/counter.nxb"
+    "$cli" compile --out "$work/launch.nxb" tests/fixtures/launch.nxpp
+    arguments_id=$("$cli" exports "$work/launch.nxb" | awk '$2 == "Arguments" {print $1}')
+    names_id=$("$cli" exports "$work/launch.nxb" | awk '$2 == "Names" {print $1}')
+    node sdk/web/tests/events-real.mjs "$work/target/wasm32-unknown-unknown/release/nexavm.wasm" "$work/counter.nxb" "$work/launch.nxb" "$arguments_id" "$names_id"
 else
     printf '%s\n' 'Real WASM/SDK smoke test skipped (--native-only).'
 fi

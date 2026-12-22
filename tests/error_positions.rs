@@ -34,8 +34,8 @@ fn syntax_errors_name_the_line_and_show_tokens_as_written() {
             "line 4: expected declaration, got `import`",
         ),
         (
-            "export fn Main() {\n\tif true {\n\t} else if false {\n\t}\n}\n",
-            "line 3: there is no `else if`; put the `if` inside `else { }`",
+            "export fn Main() {\n\tif true {\n\t} else if 1 {\n\t}\n}\n",
+            "line 3: expected bool, got int",
         ),
     ] {
         assert_eq!(error(source), message, "{source}");

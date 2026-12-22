@@ -58,11 +58,11 @@ async function fixture(options = {}, requests = [PRINT, READ, LINE], schedule = 
                     case 'nexa_reject':
                     case 'nexa_task_cancel': pending = 0n; break;
                     case 'nexa_pending_requests': {
-                        const w = new Writer().u16(pending ? 1 : 0);
+                        const w = new Writer().uint(pending ? 1n : 0n, 8);
                         if (pending) w.uint(pending, 8);
                         return w.finish();
                     }
-                    case 'nexa_ui_take': return new Writer().uint(0n, 8).u16(0).finish();
+                    case 'nexa_ui_take': return new Writer().uint(0n, 8).uint(0n, 8).finish();
                 }
                 return new Uint8Array();
             });

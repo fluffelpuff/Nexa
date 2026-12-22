@@ -71,10 +71,10 @@ pub fn check(op: &Op, s: &mut Vec<Type>) -> Result<bool> {
         }
         Make(t, n) => {
             t.validate()?;
-            let n = *n as usize;
+            let n = crate::limits::position(*n);
             match t {
                 Type::Array(len, e) => {
-                    if n != *len as usize {
+                    if n != crate::limits::position(*len) {
                         return Err("array constructor arity".into());
                     }
                     for _ in 0..n {
@@ -82,15 +82,12 @@ pub fn check(op: &Op, s: &mut Vec<Type>) -> Result<bool> {
                     }
                 }
                 Type::Slice(e) => {
-                    if n > data::MAX_COLLECTION {
-                        return Err("slice limit".into());
-                    }
                     for _ in 0..n {
                         expect(s, e)?;
                     }
                 }
                 Type::Map(k, v) => {
-                    if n % 2 != 0 || n / 2 > data::MAX_COLLECTION {
+                    if n % 2 != 0 {
                         return Err("map constructor arity".into());
                     }
                     for _ in 0..n / 2 {

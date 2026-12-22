@@ -1,5 +1,5 @@
 import { Injectable, OnDestroy, inject } from '@angular/core';
-import { NexaRuntime, type App, type HostBatch, type NexaInstance } from '@nexa/web';
+import { NexaRuntime, type App, type HostBatch, type InstanceOptions, type NexaInstance } from '@nexa/web';
 import { NEXA_CONFIG } from './config';
 import { toValue } from './values';
 
@@ -15,9 +15,15 @@ export class NexaService implements OnDestroy {
     /**
      * Starts a program with everything the application offers. A program that
      * declares a component, function or event the application does not provide is
-     * refused. Close the instance with `release`.
+     * refused. Close the instance with `release`. `launch` replaces the arguments
+     * and environment variables of the configuration for this program.
      */
-    async create(app: App, onPatches?: (batch: HostBatch) => void, onClosed?: (reason: Error) => void): Promise<NexaInstance> {
+    async create(
+        app: App,
+        onPatches?: (batch: HostBatch) => void,
+        onClosed?: (reason: Error) => void,
+        launch: Pick<InstanceOptions, 'args' | 'env'> = {},
+    ): Promise<NexaInstance> {
         const runtime = await this.ready();
         const { wasm, components, workerFactory, tickMs, ...options } = this.config;
         const instance = await runtime.createInstance(app, {
@@ -25,6 +31,8 @@ export class NexaService implements OnDestroy {
             // which library may call it is still governed by `libraryGrants`.
             authorize: () => true,
             ...options,
+            args: launch.args ?? options.args,
+            env: launch.env ?? options.env,
             components: Object.keys(components ?? {}),
             uiEnabled: true,
             onPatches,

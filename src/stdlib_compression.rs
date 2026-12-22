@@ -8,19 +8,9 @@ use miniz_oxide::{
     },
 };
 
-// Both arguments and results are guest byte slices with u16 counts.
-// The requested output bound is checked before invoking either decoder.
-pub(super) const MAX_BYTES: usize = crate::data::MAX_COLLECTION;
-
 pub(super) fn compress(raw: &[u8], gzip: bool) -> Result<Vec<u8>> {
-    if raw.len() > MAX_BYTES {
-        return Err("compression input limit".into());
-    }
     let compressed = deflate::compress_to_vec(raw, 1);
     if !gzip {
-        if compressed.len() > MAX_BYTES {
-            return Err("compression output exceeds byte-slice format".into());
-        }
         return Ok(compressed);
     }
     // Fixed timestamp and OS marker make output independent of host and wall clock.
@@ -28,28 +18,41 @@ pub(super) fn compress(raw: &[u8], gzip: bool) -> Result<Vec<u8>> {
     out.extend_from_slice(&compressed);
     out.extend_from_slice(&super::checksum::crc32(raw, false).to_le_bytes());
     out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-    if out.len() > MAX_BYTES {
-        return Err("compression output exceeds byte-slice format".into());
-    }
     Ok(out)
 }
 
 fn inflate(raw: &[u8], limit: usize) -> Result<Vec<u8>> {
-    // Allocate one bounded buffer, not the untrusted claimed output size. The extra
-    // byte distinguishes an exact-limit stream from a stream that exceeds the limit.
-    let mut out = vec![0; limit + 1];
-    let (status, used, written) = decompress(
-        &mut DecompressorOxide::new(),
-        raw,
-        &mut out,
-        0,
-        inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-    );
-    if status != TINFLStatus::Done || used != raw.len() || written > limit {
-        return Err("invalid, trailing or oversized deflate stream".into());
+    // The buffer grows with the data, not with the claimed size. The extra byte
+    // distinguishes an exact-limit stream from a stream that exceeds the limit.
+    let most = limit.saturating_add(1);
+    let mut out = crate::limits::zeros(raw.len().saturating_mul(4).max(1024).min(most))?;
+    let mut decoder = Box::new(DecompressorOxide::new());
+    let (mut used, mut written) = (0, 0);
+    loop {
+        let (status, read, wrote) = decompress(
+            &mut decoder,
+            &raw[used..],
+            &mut out,
+            written,
+            inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+        );
+        used += read;
+        written += wrote;
+        match status {
+            TINFLStatus::Done if used == raw.len() && written <= limit => {
+                out.truncate(written);
+                return Ok(out);
+            }
+            TINFLStatus::HasMoreOutput if out.len() < most => {
+                let size = out.len().saturating_mul(2).min(most);
+                crate::limits::admit(size, 1)?;
+                out.try_reserve_exact(size - out.len())
+                    .map_err(|_| "out of memory")?;
+                out.resize(size, 0);
+            }
+            _ => return Err("invalid, trailing or oversized deflate stream".into()),
+        }
     }
-    out.truncate(written);
-    Ok(out)
 }
 
 fn word(raw: &[u8]) -> Result<u32> {
@@ -59,11 +62,9 @@ fn word(raw: &[u8]) -> Result<u32> {
 }
 
 pub(super) fn decompress_bytes(raw: &[u8], limit: i64, gzip: bool) -> Result<Vec<u8>> {
-    if raw.len() > MAX_BYTES || !(0..=MAX_BYTES as i64).contains(&limit) {
-        return Err("decompression limit".into());
-    }
+    let limit = crate::limits::length(limit)?;
     if !gzip {
-        return inflate(raw, limit as usize);
+        return inflate(raw, limit);
     }
     if raw.len() < 18 || raw[..3] != [0x1f, 0x8b, 8] || raw[3] & 0xe0 != 0 {
         return Err("invalid gzip header".into());
@@ -108,13 +109,10 @@ pub(super) fn decompress_bytes(raw: &[u8], limit: i64, gzip: bool) -> Result<Vec
         pos += 2;
     }
     let declared = word(&raw[end + 4..])?;
-    if declared > limit as u32 {
+    if declared as usize > limit {
         return Err("gzip output limit".into());
     }
-    let out = inflate(
-        raw.get(pos..end).ok_or("truncated gzip stream")?,
-        limit as usize,
-    )?;
+    let out = inflate(raw.get(pos..end).ok_or("truncated gzip stream")?, limit)?;
     if out.len() as u32 != declared
         || super::checksum::crc32(&out, false) != word(&raw[end..end + 4])?
     {
@@ -124,14 +122,10 @@ pub(super) fn decompress_bytes(raw: &[u8], limit: i64, gzip: bool) -> Result<Vec
 }
 
 pub(super) fn zstd_compress(raw: &[u8]) -> Result<Vec<u8>> {
-    if raw.len() > MAX_BYTES {
-        return Err("compression input limit".into());
-    }
-    let out = ruzstd::encoding::compress_to_vec(raw, ruzstd::encoding::CompressionLevel::Fastest);
-    if out.len() > MAX_BYTES {
-        return Err("compression output limit".into());
-    }
-    Ok(out)
+    Ok(ruzstd::encoding::compress_to_vec(
+        raw,
+        ruzstd::encoding::CompressionLevel::Fastest,
+    ))
 }
 
 // Inspect the frame before the backend can allocate its history window.
@@ -181,17 +175,13 @@ fn zstd_header(raw: &[u8]) -> Result<(u8, Option<u64>, usize)> {
 
 pub(super) fn zstd_decompress(raw: &[u8], limit: i64) -> Result<Vec<u8>> {
     use std::io::Read;
-    if raw.len() > MAX_BYTES
-        || !(0..=MAX_BYTES as i64).contains(&limit)
-        || !raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd])
-    {
-        return Err("invalid or oversized Zstandard frame".into());
-    }
+    let limit = crate::limits::length(limit)?;
     // This profile has no dictionary resolver. Admit only ordinary, dictionary-free frames.
     let (descriptor, declared, window) = zstd_header(raw)?;
     if declared.is_some_and(|n| n > limit as u64) {
         return Err("Zstandard output limit".into());
     }
+    crate::limits::admit(window, 1)?;
     let mut source = raw;
     let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
         &mut source,
@@ -202,11 +192,14 @@ pub(super) fn zstd_decompress(raw: &[u8], limit: i64) -> Result<Vec<u8>> {
     )
     .map_err(|_| "invalid Zstandard header")?;
     let mut out = Vec::new();
+    // One byte more than allowed tells a longer stream from an exact one.
+    let most = limit.min(crate::limits::allowance()).saturating_add(1);
     decoder
         .by_ref()
-        .take(limit as u64 + 1)
+        .take(most as u64)
         .read_to_end(&mut out)
         .map_err(|_| "invalid Zstandard stream")?;
+    crate::limits::admit(out.len(), 1)?;
     let finished = decoder.decoder.is_finished();
     // The backend exposes the checksum; verify it explicitly before releasing data.
     if descriptor & 0x04 != 0 {
@@ -220,7 +213,7 @@ pub(super) fn zstd_decompress(raw: &[u8], limit: i64) -> Result<Vec<u8>> {
     }
     drop(decoder);
     if !finished
-        || out.len() > limit as usize
+        || out.len() > limit
         || !source.is_empty()
         || declared.is_some_and(|n| n != out.len() as u64)
     {

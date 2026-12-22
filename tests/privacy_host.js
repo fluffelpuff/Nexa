@@ -1,5 +1,8 @@
 // Minimal, trusted test renderer. The VM never obtains these JS objects.
 // This is not a production browser renderer. No network or guest JS.
+/** The parent of a root node as the batch encodes it. */
+const noParent = Number((1n << 64n) - 1n);
+
 class PrivacyTestRenderer {
     /**
      * Initializes the trusted privacy test renderer.
@@ -115,17 +118,17 @@ class PrivacyTestRenderer {
      * @remarks Mutates the node index and DOM; this is not a production validator.
      */
     apply(wire) {
-        let p = 10;
+        let p = 16;
         const dv = new DataView(wire.buffer, wire.byteOffset, wire.byteLength);
         /**
-         * Reads a little-endian 16-bit field and advances the cursor.
+         * Reads a little-endian 64-bit field and advances the cursor.
          * @returns {number} Unsigned field value.
          * @throws {RangeError} If the field is outside the view.
          */
-        const u16 = () => {
-            const v = dv.getUint16(p, true);
-            p += 2;
-            return v;
+        const u64 = () => {
+            const v = dv.getBigUint64(p, true);
+            p += 8;
+            return Number(v);
         };
 
         /**
@@ -148,7 +151,11 @@ class PrivacyTestRenderer {
         const val = () => {
             const t = wire[p++];
             if (t === 3) {
-                const n = u16();
+                // A tag gives the width of the length.
+                const width = 1 << [0x0b, 0x22, 0x23].indexOf(wire[p++]);
+                let n = 0;
+                for (let i = 0; i < width; i++)
+                    n += wire[p++] * 256 ** i;
                 const s = new TextDecoder('utf-8', { fatal: true }).decode(wire.slice(p, p + n));
                 p += n;
                 return s;
@@ -162,7 +169,7 @@ class PrivacyTestRenderer {
             }
             throw Error('unsupported demo value ' + t);
         };
-        for (let i = 0, n = dv.getUint16(8, true); i < n; i++) {
+        for (let i = 0, n = Number(dv.getBigUint64(8, true)); i < n; i++) {
             const op = wire[p++];
             if (op === 0) {
                 this.root.replaceChildren();
@@ -170,14 +177,14 @@ class PrivacyTestRenderer {
                 this.order = [];
                 continue;
             }
-            const nodeId = u16();
+            const nodeId = u64();
             if (op === 1) {
-                const component = id(), parent = u16(), slot = id(), flag = wire[p++];
+                const component = id(), parent = u64(), slot = id(), flag = wire[p++];
                 if (flag > 1 || this.nodes.has(nodeId))
                     throw Error('invalid create');
                 const el = document.createElement('div'), label = document.createElement('span');
                 el.append(label);
-                const parentEl = parent === 65535 ? this.root : this.nodes.get(parent)?.element;
+                const parentEl = parent === noParent ? this.root : this.nodes.get(parent)?.element;
                 if (!parentEl)
                     throw Error('unknown parent');
                 const n = {
@@ -214,7 +221,7 @@ class PrivacyTestRenderer {
                  */ n => n !== nodeId);
             }
             else if (op === 5) {
-                const index = u16();
+                const index = u64();
                 this.order = this.order.filter(/**
                  * Excludes the moved node before reinserting it at its new position.
                  * @param {number} n - Existing node identifier.
@@ -231,7 +238,7 @@ class PrivacyTestRenderer {
         // Apply logical preorder to the final host tree. No markup parsing.
         for (const nodeId of this.order) {
             const n = this.nodes.get(nodeId);
-            const parent = n.parent === 65535 ? this.root : this.nodes.get(n.parent).element;
+            const parent = n.parent === noParent ? this.root : this.nodes.get(n.parent).element;
             parent.append(n.element);
         }
     }

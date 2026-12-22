@@ -1,10 +1,7 @@
 //! Bounded CSV records. No file I/O or spreadsheet formula interpretation.
-use crate::{Result, FORMAT_COUNT, MAX_TEXT};
+use crate::Result;
 
 fn push_field(row: &mut Vec<String>, field: &mut String) -> Result<()> {
-    if row.len() >= FORMAT_COUNT {
-        return Err("CSV row exceeds collection format".into());
-    }
     row.push(std::mem::take(field));
     Ok(())
 }
@@ -76,9 +73,6 @@ pub(super) fn decode(text: &str) -> Result<Vec<Vec<String>>> {
 }
 
 fn append(out: &mut String, c: char) -> Result<()> {
-    if out.len() + c.len_utf8() > MAX_TEXT {
-        return Err("string size limit".into());
-    }
     out.push(c);
     Ok(())
 }

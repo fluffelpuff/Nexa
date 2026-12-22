@@ -443,7 +443,7 @@ mod enabled {
                 let name = ServerName::try_from(host.to_owned()).map_err(error)?;
                 let mut connection =
                     ClientConnection::new(Arc::new(config), name).map_err(error)?;
-                connection.set_buffer_limit(Some(nexa::limits::FORMAT_COUNT));
+                connection.set_buffer_limit(Some(nexa::limits::NETWORK_CHUNK_BYTES));
                 let socket = tokio::time::timeout(TIMEOUT, async {
                     let addresses = tokio::net::lookup_host((host, port)).await.map_err(error)?;
                     for address in addresses {
@@ -558,10 +558,9 @@ mod enabled {
                             flush(&mut c, &socket).await?;
                             Ok(Value::Int(n as i64))
                         }
-                        (NetOp::TlsReceive, [Value::Int(max)])
-                            if (1..=nexa::limits::FORMAT_COUNT as i64).contains(max) =>
-                        {
-                            let mut bytes = vec![0; *max as usize];
+                        (NetOp::TlsReceive, [Value::Int(max)]) if *max > 0 => {
+                            let mut bytes =
+                                vec![0; (*max as usize).min(nexa::limits::NETWORK_CHUNK_BYTES)];
                             let n = loop {
                                 match c.reader().read(&mut bytes) {
                                     Ok(n) => break n,
@@ -843,12 +842,11 @@ mod enabled {
                         .map_err(|_| "TCP send timed out")??;
                         Ok(Value::Int(n as i64))
                     }
-                    (NetOp::TcpReceive, [Value::Int(max)])
-                        if (1..=nexa::limits::FORMAT_COUNT as i64).contains(max) =>
-                    {
+                    (NetOp::TcpReceive, [Value::Int(max)]) if *max > 0 => {
                         let socket =
                             tokio::net::TcpStream::from_std(socket).map_err(socket_error)?;
-                        let mut bytes = vec![0; *max as usize];
+                        let mut bytes =
+                            vec![0; (*max as usize).min(nexa::limits::NETWORK_CHUNK_BYTES)];
                         let n = tokio::time::timeout(TIMEOUT, async {
                             loop {
                                 socket.readable().await.map_err(socket_error)?;
@@ -1111,13 +1109,12 @@ mod enabled {
                         }
                         Ok(Value::Int(n as i64))
                     }
-                    (NetOp::UdpReceive, [Value::Int(max)])
-                        if (1..=nexa::limits::FORMAT_COUNT as i64).contains(max) =>
-                    {
+                    (NetOp::UdpReceive, [Value::Int(max)]) if *max > 0 => {
                         let socket =
                             tokio::net::UdpSocket::from_std(socket).map_err(socket_error)?;
                         // A spare byte distinguishes an oversized datagram from an exact fit.
-                        let mut bytes = vec![0; *max as usize + 1];
+                        let mut bytes =
+                            vec![0; (*max as usize).min(nexa::limits::NETWORK_CHUNK_BYTES) + 1];
                         let n = tokio::time::timeout(TIMEOUT, socket.recv(&mut bytes))
                             .await
                             .map_err(|_| "UDP receive timed out")?
@@ -1338,7 +1335,7 @@ mod enabled {
     #[cfg(not(any(feature = "without-network", feature = "without-fetch")))]
     mod fetch {
         use super::*;
-        use nexa::limits::MAX_COLLECTION as MAX_BODY;
+        use nexa::limits::NETWORK_MESSAGE_BYTES;
         use nexa::Type;
         use reqwest::{
             header::{HeaderMap, HeaderName, HeaderValue, LOCATION},
@@ -1439,9 +1436,6 @@ mod enabled {
             if matches!(method, "GET" | "HEAD") && !body.is_empty() {
                 return Err("HTTP method does not accept a body".into());
             }
-            if body.len() > MAX_BODY {
-                return Err("network request exceeds NXBC collection limit".into());
-            }
             let url = target(url)?;
             let mut builder = Client::builder()
                 .no_proxy()
@@ -1482,8 +1476,8 @@ mod enabled {
                 .await
                 .map_err(|_| "HTTP response read failed")?
             {
-                if chunk.len() > MAX_BODY - bytes.len() {
-                    return Err("network response exceeds NXBC collection limit".into());
+                if chunk.len() > NETWORK_MESSAGE_BYTES - bytes.len() {
+                    return Err("network response exceeds the limit of the host".into());
                 }
                 bytes.extend_from_slice(&chunk);
             }
@@ -1680,10 +1674,12 @@ mod enabled {
                     .unwrap_err()
                     .contains("redirect"));
                 worker.join().unwrap();
-                let mut reply =
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 65536\r\nConnection: close\r\n\r\n"
-                        .to_vec();
-                reply.extend(vec![b'x'; 65536]);
+                let size = nexa::limits::NETWORK_MESSAGE_BYTES + 1;
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes();
+                reply.resize(reply.len() + size, b'x');
                 let (url, worker) = serve(reply);
                 let grant = url.trim_end_matches('/').to_owned();
                 let args = [
@@ -1694,7 +1690,7 @@ mod enabled {
                 assert!(rt
                     .block_on(service(NetOp::FetchGetText, &args, &[grant]))
                     .unwrap_err()
-                    .contains("collection limit"));
+                    .contains("limit of the host"));
                 worker.join().unwrap();
                 let url = target("http://127.0.0.1:8080/").unwrap();
                 assert!(rt

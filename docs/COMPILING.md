@@ -190,7 +190,8 @@ nexac compile --out app.nxb Main.nxpp Model.nxpp Helpers.nxpp
 | `--module PATH` | Identity of the library, for example `demo/math`. Required with `--library`. |
 | `--library-version X.Y.Z` | Version of the library. Default `1.0.0`. |
 | `--export-config FILE` | Public names and symbol versions of a library. |
-| `--lib FILE.nxdynlb` | Link against a library. Repeatable. |
+| `--lib FILE.nxdynlb` | Use a library that stays a file of its own. Repeatable. |
+| `--static-lib FILE.nxdynlb` | Put a library [into the output](#libraries-inside-the-output). Works for programs and libraries. Repeatable. |
 | `-D NAME=VALUE` | Compile-time definition. `-D NAME` means `true`. |
 | `--disable-feature NAME` | Reject programs that use a feature. Repeatable. |
 | `--fs-mode restricted\|disabled` | Records that the program must run without full (or without any) filesystem access. |
@@ -279,7 +280,47 @@ Rules:
 - A generic function is published per type with `export specialize Name[int];`.
 - A dependency is satisfied by the same major version that is at least the version
   the program was built with.
-- If a library uses other libraries, pass them with `--lib` as well.
+- If a library uses other libraries, pass them with `--lib` or `--static-lib` as
+  well, unless it contains them.
+
+### Libraries inside the output
+
+`--static-lib` puts a library into the file you build. That file then needs no
+`.nxdynlb` beside it, in `nxvm` as well as in a browser, Angular, C or Go:
+
+```bash
+nexac compile --static-lib libs/demo/math.nxdynlb --out app.nxb Main.nxpp
+```
+
+A library can contain others in the same way:
+
+```bash
+nexac compile --library --module demo/tools --static-lib libs/demo/math.nxdynlb --out libs/demo/tools.nxdynlb Tools.nxpp
+```
+
+| | `--lib` | `--static-lib` |
+|---|---|---|
+| `.nxdynlb` file needed at run time | yes | no |
+| A new version of the library takes effect | with the new file | after compiling again |
+| Feature `dynlibs` switched off | using the library fails | works, if it is inside the program |
+
+- A program gets only the functions it can reach. That includes callbacks, event
+  handlers, timers, interface methods and functions it asks for with
+  `vm_feature_available`. A library that nothing needs is left out.
+- A library gets the others complete, because programs that use it may need all of
+  their functions.
+- Every library keeps its name, version and state. A program has each library once,
+  no matter how many others contain it. Two copies must be identical; otherwise
+  linking fails with `library NAME in A differs from the NAME of another library`.
+- Host functions need the same [grant](HOSTING.md#grants) as with `--lib`.
+- A library inside another one is not found by its name alone: a program that uses
+  it needs the file that contains it.
+- Both options can be mixed. A library with `--static-lib` may use one with `--lib`.
+  In a program, a library with `--lib` cannot use or contain one that the program
+  has with `--static-lib`: give both the same option.
+- A VM from before this option refuses such files with
+  `unknown required NXBF section: .libs`. Files without contained libraries have not
+  changed.
 
 ### Public names and symbol versions
 
@@ -336,10 +377,12 @@ target/release/nexac compile --standalone --target macos-arm64 --out app Main.nx
 
 - A compiler without the template answers
   `standalone target template not included in this compiler`.
-- Libraries given with `--lib` are packed into the executable. The executable
+- Libraries given with `--lib` or `--static-lib` are packed into the executable. The executable
   accepts no other libraries.
 - It takes the same run options as `nxvm run`.
-- Like `nxvm run`, it starts with **full filesystem access**.
+- Program arguments follow `--`: `./app -- first second`.
+- Like `nxvm run`, it starts with **full filesystem access** and shows the program
+  all environment variables.
 - macOS output is signed ad hoc by `nexac`. Windows output is not signed.
 - The target machine needs no OpenSSL: for `ssh` it is linked in on Linux and
   macOS, and Windows uses its own cryptography. A security fix in OpenSSL
@@ -373,8 +416,9 @@ See [TOOLS.md](TOOLS.md) for every `nxvm` option. The short version:
 | NX++ | `nxvm run app.nxb` |
 | NX++ with arguments to an exported function | `nxvm run --entry Add --arg 2 --arg 3 app.nxb` |
 | NX# with a view | `nxvm ui-preview app.nxb` prints the view. A window needs a display library (NDI). |
+| With program arguments | `nxvm run app.nxb -- first second` |
 | Interactive | `nxvm console app.nxb` |
-| Untrusted | add `--fs-mode disabled` |
+| Untrusted | add `--fs-mode disabled --env-mode disabled` |
 
 ## Part 4: build a reduced VM
 
@@ -420,7 +464,10 @@ paths in place of the numbers.
 | `--library requires --module LIBRARY_PATH` | Name the library. |
 | `cannot mix NX# and NX++ source files in one module` | Compile them as two modules. |
 | `NX# entry must be component Main(), not fn Main()` | Use a component in `.nxsh` applications. |
-| `missing declared library NAME` | Pass the library with `--lib`. |
+| `missing declared library NAME` | Pass the library with `--lib` or `--static-lib`. |
+| `dynamic library A cannot use the statically linked library B` | Give both with `--static-lib` or both with `--lib`. |
+| `library NAME is part of the program and also of A` | Give `A` with `--static-lib` as well. |
+| `library NAME in A differs from the NAME of another library` | Build the libraries with the same `NAME`. |
 | `unknown standard package NAME` | Check the name in [STDLIB.md](STDLIB.md). |
 | `NexaVM/SDK source pairing is stale` | Run `./sync-abi.sh --write`. |
 | `missing library: NAME: not found` | Put it in `libs/` next to the program or set `NEXA_LIBRARY_PATH`. |

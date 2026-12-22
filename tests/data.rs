@@ -95,7 +95,6 @@ fn malformed_types_and_operations_rejected() {
     "export fn Evaluate() {\n\tint[1] a = int[1]{1};\n\ta = append(a, 2);\n}\n",
     "export fn Evaluate() {\n\t?int a = none(int);\n\ta = some(true);\n}\n",
     "export fn Evaluate() {\n\tmap[int[], int] a = map[int[], int]{};\n}\n",
-    "export fn Evaluate() {\n\tint[65536] a = int[65536]{};\n}\n",
     ] {
         assert!(compiler::compile(&[s], false, &[]).is_err(), "accepted {s}");
     }

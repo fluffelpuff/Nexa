@@ -150,7 +150,7 @@ function renderer() {
  * @remarks Creates guests and a DOM host; closes the runtime and renderer in finally after entering the test block.
  */
 export async function releaseChecks(components) {
-    check(ABI_VERSION === '1.0.0' && ABI_VERSION_CODE === 65536, 'Published ABI version');
+    check(ABI_VERSION === '1.0.0' && ABI_VERSION_CODE === 0x10000, 'Published ABI version');
     const rt = new NexaRuntime();
     await rt.initialize('/assets/nexa.wasm');
     const host = renderer();

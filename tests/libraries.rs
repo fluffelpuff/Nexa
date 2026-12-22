@@ -73,8 +73,8 @@ fn texts(batch: &ui::Batch) -> Vec<String> {
 }
 
 /// Finds node IDs whose label property equals `label` (`&str`) in `batch` (`&ui::Batch`),
-/// returning `Vec<u16>` in patch order.
-fn button(batch: &ui::Batch, label: &str) -> Vec<u16> {
+/// returning `Vec<u64>` in patch order.
+fn button(batch: &ui::Batch, label: &str) -> Vec<u64> {
     batch
         .patches
         .iter()

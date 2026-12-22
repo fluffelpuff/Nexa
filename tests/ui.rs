@@ -43,9 +43,9 @@ fn text(s: &str) -> Value {
     Value::text(s).unwrap()
 }
 
-/// Constructs a `Patch::Set` (`Patch`) for `node` (`u16`), property identifier `property`
+/// Constructs a `Patch::Set` (`Patch`) for `node` (`u64`), property identifier `property`
 /// (`u128`) and owned `value` (`Value`).
-fn set(node: u16, property: u128, value: Value) -> Patch {
+fn set(node: u64, property: u128, value: Value) -> Patch {
     Patch::Set {
         node,
         property: id(property),
@@ -424,16 +424,15 @@ fn compiler_rejects_bad_views_and_computed_cycles() {
 #[test]
 fn strings_and_wire_batch() {
     let r = reg();
-    assert!(Value::text(&"a".repeat(MAX_TEXT + 1)).is_err());
     let mut v = vm(SRC, &r);
     v.mount().unwrap();
     let batch = v.take_patches();
     let wire = ui::encode_batch(&batch);
     assert_eq!(&wire[..8], &1u64.to_le_bytes());
-    assert_eq!(&wire[8..10], &(batch.patches.len() as u16).to_le_bytes());
-    assert_eq!(wire[10], 1);
+    assert_eq!(&wire[8..16], &(batch.patches.len() as u64).to_le_bytes());
+    assert_eq!(wire[16], 1);
     assert_eq!(
-        &wire[13..29],
+        &wire[25..41],
         &nexa::contracts::component_id("column").bytes()
     );
     assert!(wire

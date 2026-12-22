@@ -153,7 +153,7 @@
       }
     },
     "keywords": {
-      "match": "\\b(?:if|else|for|range|switch|case|default|break|continue|return|defer|await|event|onevent|emit)\\b",
+      "match": "\\b(?:if|else|elseif|for|range|switch|case|default|break|continue|return|defer|await|event|onevent|emit)\\b",
       "name": "keyword.control.nexa"
     },
     "storage": {

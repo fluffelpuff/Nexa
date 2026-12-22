@@ -18,7 +18,8 @@ pub const CODE: &str = ".code";
 pub const FOREIGN: &str = ".foreign";
 pub const FILES: &str = ".files";
 pub const UI: &str = ".ui";
-pub const KNOWN_SECTIONS: &[&str] = &[LINK, EXEC, STATE, CODE, FOREIGN, FILES, UI];
+pub const LIBS: &str = ".libs";
+pub const KNOWN_SECTIONS: &[&str] = &[LINK, EXEC, STATE, CODE, FOREIGN, FILES, UI, LIBS];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
@@ -118,6 +119,7 @@ pub fn encode(header: Header, sections: &[Section<'_>]) -> Result<Vec<u8>> {
 /// Scans the complete container, checking bounds and section identities.
 /// Known payloads are left uninterpreted until their section codecs run.
 pub fn decode(bytes: &[u8]) -> Result<Container<'_>> {
+    crate::limits::charge_load(bytes.len())?;
     let mut r = Reader::raw(bytes);
     let header = Header::read(&mut r)?;
     let mut seen = BTreeSet::new();
@@ -152,8 +154,21 @@ pub fn decode(bytes: &[u8]) -> Result<Container<'_>> {
 /// All payloads share the same tables and file indices. Source language is
 /// intentionally not serialized; the header describes the module's contents.
 pub fn encode_module(module: &crate::Module) -> Result<Vec<u8>> {
-    crate::verifier::verify(module)?;
-    let payloads = encode_payloads(module)?;
+    encode_with_libraries(module, &[])
+}
+
+/// Encode a module together with the libraries it contains, given as identities and
+/// binaries in ascending order. The libraries must not contain others themselves.
+pub fn encode_with_libraries(
+    module: &crate::Module,
+    libraries: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>> {
+    let contained = libraries.iter().map(|(path, _)| path.as_str()).collect();
+    crate::verifier::verify_with_contained(module, &contained)?;
+    let mut payloads = encode_payloads(module)?;
+    if !libraries.is_empty() {
+        payloads.insert(LIBS, super::library_section::encode(libraries)?);
+    }
     let sections: Vec<_> = payloads
         .iter()
         .map(|(&name, payload)| Section {
@@ -228,7 +243,13 @@ fn read_linking<'a>(
         .get(LINK)
         .ok_or("missing NXBF .link section")?
         .payload;
-    super::linking_section::decode(payload, container.header.library)
+    let (metadata, hosts, mut reader) =
+        super::linking_section::decode(payload, container.header.library)?;
+    // The tables serve every section, so their expansion follows the size of all.
+    let size = container.sections.values().map(|s| s.payload.len()).sum();
+    let used = crate::limits::table_expansion(payload.len()).saturating_sub(reader.expanded);
+    reader.expanded = crate::limits::table_expansion(size).saturating_sub(used);
+    Ok((metadata, hosts, reader))
 }
 
 /// Read the linking metadata without interpreting executable or resource payloads.
@@ -249,7 +270,31 @@ pub(super) fn read_linking_metadata(
 /// Physical section order is irrelevant: tables and resource mappings must be
 /// resolved before any dependent values or instructions are decoded.
 /// This does not authorize host calls or resolve external library dependencies.
+/// Libraries the module contains are verified as well, but not returned.
 pub fn decode_verified(bytes: &[u8]) -> Result<crate::Module> {
+    Ok(decode_with_libraries(bytes)?.0)
+}
+
+/// The binaries of the libraries a module contains, by identity. Checks only
+/// their framing and linking metadata.
+pub fn contained_libraries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    Ok(contained(&decode(bytes)?)?
+        .into_iter()
+        .map(|(path, bytes)| (path, bytes.to_vec()))
+        .collect())
+}
+
+fn contained<'a>(container: &Container<'a>) -> Result<Vec<(String, &'a [u8])>> {
+    match container.sections.get(LIBS) {
+        None => Ok(Vec::new()),
+        Some(section) => super::library_section::decode(section.payload),
+    }
+}
+
+/// Decodes and verifies a module and the libraries it contains.
+pub fn decode_with_libraries(
+    bytes: &[u8],
+) -> Result<(crate::Module, Vec<(String, crate::Module)>)> {
     use super::{
         code_section, execution_section, file_section, foreign_section, state_section, ui_section,
         LinkingMetadata,
@@ -257,6 +302,7 @@ pub fn decode_verified(bytes: &[u8]) -> Result<crate::Module> {
     use crate::Module;
 
     let container = decode(bytes)?;
+    let libraries = contained(&container)?;
     let (metadata, hosts, mut link) = read_linking(&container)?;
     let LinkingMetadata {
         identity,
@@ -309,11 +355,19 @@ pub fn decode_verified(bytes: &[u8]) -> Result<crate::Module> {
         functions,
         ui,
     };
-    crate::verifier::verify(&module)?;
+    let paths = libraries.iter().map(|(path, _)| path.as_str()).collect();
+    crate::verifier::verify_with_contained(&module, &paths)?;
     if crate::execution::descriptor_exports(&module)? != descriptor_exports {
         return Err("execution descriptor export contract mismatch".into());
     }
-    Ok(module)
+    let libraries = libraries
+        .into_iter()
+        .map(|(path, bytes)| {
+            let library = decode_verified(bytes).map_err(|e| format!("{path}: {e}"))?;
+            Ok((path, library))
+        })
+        .collect::<Result<_>>()?;
+    Ok((module, libraries))
 }
 
 #[cfg(test)]

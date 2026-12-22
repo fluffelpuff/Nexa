@@ -219,9 +219,6 @@ fn lex_into(src: &str, assembly: bool, line: &mut u32, lines: &mut Vec<u32>) -> 
             let raw = &src[start..i];
             if !raw.trim().is_empty() {
                 let raw = if raw.contains('\n') { raw.trim() } else { raw };
-                if raw.len() > MAX_TEXT {
-                    return Err("text size limit".into());
-                }
                 out.push(Tok::Text(raw.into()));
             }
             continue;
@@ -381,9 +378,6 @@ fn lex_into(src: &str, assembly: bool, line: &mut u32, lines: &mut Vec<u32>) -> 
                 } else {
                     s.push(ch);
                 }
-                if s.len() > MAX_TEXT {
-                    return Err("string size limit".into());
-                }
             }
             out.push(Tok::Str(s));
             continue;
@@ -503,8 +497,11 @@ enum Stmt {
     Assign(Expr, Expr),
     Eval(Expr),
     Return(Option<Expr>),
-    If(Expr, Vec<Statement>, Vec<Statement>),
+    /// The branches with a condition and the last `else`.
+    If(Vec<Branch>, Vec<Statement>),
 }
+/// Where a branch of an `if` starts, its condition and its statements.
+type Branch = (At, Expr, Vec<Statement>);
 /// A statement and where it was written.
 #[derive(Clone, Debug)]
 struct Statement {
@@ -850,7 +847,7 @@ impl Parser {
             Postfix,
             Optional,
             Slice,
-            Array(u16),
+            Array(u64),
             MapKey,
             MapValue(Type),
             TupleFirst,
@@ -932,11 +929,11 @@ impl Parser {
                             let Tok::Num(n) = self.next() else {
                                 return Err("array length required".into());
                             };
-                            if n < 0 || n as usize > data::MAX_COLLECTION {
+                            if n < 0 {
                                 return Err("array length limit".into());
                             }
                             self.expect("]")?;
-                            pending.push(Step::Array(n as u16));
+                            pending.push(Step::Array(n as u64));
                             pending.push(Step::Parse);
                         }
                     } else if self.word("map") {
@@ -980,11 +977,11 @@ impl Parser {
                                 let Tok::Num(n) = self.next() else {
                                     return Err("array length required".into());
                                 };
-                                if n < 0 || n as usize > data::MAX_COLLECTION {
+                                if n < 0 {
                                     return Err("array length limit".into());
                                 }
                                 self.expect("]")?;
-                                results.push(Type::Array(n as u16, Arc::new(ty)));
+                                results.push(Type::Array(n as u64, Arc::new(ty)));
                             }
                         }
                     }
@@ -1051,9 +1048,6 @@ impl Parser {
                 #[cfg(not(feature = "without-tuple"))]
                 Step::TupleContinue(mut items) => {
                     items.push(results.pop().ok_or("type stack")?);
-                    if items.len() > MAX_LOCALS {
-                        return Err("tuple type limit".into());
-                    }
                     if self.sym(")") {
                         results.push(Type::Tuple(items.into()));
                     } else {
@@ -1064,9 +1058,6 @@ impl Parser {
                 }
                 Step::CallableArgs(asynchronous, mut args) => {
                     args.push(results.pop().ok_or("callable type stack")?);
-                    if args.len() > MAX_LOCALS {
-                        return Err("callable parameter limit".into());
-                    }
                     if self.sym(",") {
                         pending.push(Step::CallableArgs(asynchronous, args));
                         pending.push(Step::Parse);
@@ -1263,9 +1254,6 @@ impl Parser {
         let mut types = vec![];
         if !self.sym(")") {
             loop {
-                if types.len() >= MAX_LOCALS {
-                    return Err("parameter limit".into());
-                }
                 types.push(self.ty_impl(assembly)?);
                 if matches!(self.peek(), Tok::Word(_)) {
                     self.next();
@@ -1423,9 +1411,6 @@ impl Parser {
             } else {
                 0
             };
-            if members.len() >= MAX_LOCALS {
-                return Err("enum member limit".into());
-            }
             members.push((member, number));
             if self.sym("}") {
                 break;
@@ -1486,9 +1471,6 @@ impl Parser {
                 let mut s = self.state()?;
                 s.storage = storage;
                 a.states.push(s);
-                if a.states.len() > MAX_LOCALS {
-                    return Err("state limit".into());
-                }
                 continue;
             }
             let exported = self.word("export");
@@ -1514,9 +1496,6 @@ impl Parser {
                 let mut c = self.component(virtual_component)?;
                 c.exported = exported;
                 a.components.push(c);
-                if a.components.len() > ui::MAX_COMPONENTS {
-                    return Err("component limit".into());
-                }
                 continue;
             }
             if self.word("enum") {
@@ -1578,9 +1557,7 @@ impl Parser {
                             } else {
                                 Some(self.ty()?)
                             };
-                            if methods.iter().any(|(m, _, _)| m == &n)
-                                || methods.len() >= MAX_LOCALS
-                            {
+                            if methods.iter().any(|(m, _, _)| m == &n) {
                                 return Err("duplicate interface method or limit".into());
                             }
                             methods.push((n, args, result));
@@ -1610,7 +1587,7 @@ impl Parser {
                             if params.iter().any(|(name, _)| !names.insert(name)) {
                                 return Err("duplicate struct event parameter".into());
                             }
-                            if events.len() >= FORMAT_COUNT || !event_names.insert(name.clone()) {
+                            if !event_names.insert(name.clone()) {
                                 return Err("duplicate struct event or count limit".into());
                             }
                             self.expect(";")?;
@@ -1629,18 +1606,12 @@ impl Parser {
                         let t = self.ty()?;
                         let n = self.name()?;
                         f.push((n, t));
-                        if f.len() > MAX_LOCALS {
-                            return Err("struct field limit".into());
-                        }
                         self.expect(";")?;
                     }
                     if f.iter().any(|(field, _)| event_names.contains(field)) {
                         return Err("struct event conflicts with a data field".into());
                     }
                     if !events.is_empty() {
-                        if a.struct_events.len() >= FORMAT_COUNT {
-                            return Err("struct event owner count limit".into());
-                        }
                         if !generic.is_empty() {
                             a.generic_struct_event_params
                                 .insert(name.clone(), generic.clone());
@@ -1712,9 +1683,6 @@ impl Parser {
                         self.expect(";")?;
                         None
                     };
-                    if a.module_events.len() >= FORMAT_COUNT || a.functions.len() > FORMAT_COUNT {
-                        return Err("module event declaration limit".into());
-                    }
                     a.module_events.push(ModuleEventDecl {
                         name,
                         args,
@@ -1728,16 +1696,6 @@ impl Parser {
                 return Err(format!("expected declaration, got {}", self.next()));
             }
             a.functions.push(self.function(exported, asynchronous)?);
-            if a.functions.len() > FORMAT_COUNT {
-                return Err("declaration limit".into());
-            }
-        }
-        if a.functions
-            .len()
-            .saturating_add(self.instance_handlers.len())
-            > FORMAT_COUNT
-        {
-            return Err("instance handler declaration limit".into());
         }
         a.functions.append(&mut self.instance_handlers);
         Ok(())
@@ -1783,9 +1741,6 @@ impl Parser {
                 let t = self.ty()?;
                 let n = self.name()?;
                 params.push((n, t));
-                if params.len() > MAX_LOCALS {
-                    return Err("parameter limit".into());
-                }
                 if self.sym(")") {
                     break;
                 }
@@ -1866,9 +1821,6 @@ impl Parser {
                 loop {
                     let ty = self.ty()?;
                     params.push((self.name()?, ty));
-                    if params.len() > MAX_LOCALS {
-                        return Err("parameter limit".into());
-                    }
                     if self.sym(")") {
                         break;
                     }
@@ -1928,9 +1880,6 @@ impl Parser {
         while !self.sym("}") {
             if self.word("state") {
                 a.states.push(self.state()?);
-                if a.states.len() > MAX_LOCALS {
-                    return Err("component state limit".into());
-                }
             } else if self.word("event") {
                 self.require_feature("events")?;
                 let name = self.name()?;
@@ -1938,9 +1887,6 @@ impl Parser {
                 let mut args = vec![];
                 if !self.sym(")") {
                     loop {
-                        if args.len() >= ui::MAX_EVENT_ARGS {
-                            return Err("component event argument limit".into());
-                        }
                         args.push(self.ty()?);
                         self.name()?;
                         if self.sym(")") {
@@ -1949,22 +1895,16 @@ impl Parser {
                         self.expect(",")?;
                     }
                 }
-                if a.events.len() >= MAX_LOCALS {
-                    return Err("component event count limit".into());
-                }
                 a.events.push((name, args));
                 self.expect(";")?;
             } else if self.word("slot") {
                 a.slots.push(self.name()?);
-                if a.slots.len() > MAX_LOCALS {
-                    return Err("slot limit".into());
-                }
                 self.expect(";")?;
             } else if self.word("computed") {
                 let n = self.name()?;
                 self.expect("=")?;
                 let e = self.expr(0)?;
-                if a.computed.len() >= FORMAT_COUNT || a.computed.insert(n, e).is_some() {
+                if a.computed.insert(n, e).is_some() {
                     return Err("duplicate computed or limit".into());
                 }
                 self.expect(";")?;
@@ -1979,8 +1919,7 @@ impl Parser {
                 let Tok::Num(ms) = self.next() else {
                     return Err("timer requires literal milliseconds".into());
                 };
-                if ms <= 0 || ms > i64::from(ui::MAX_TIMER_MS) || a.functions.len() >= FORMAT_COUNT
-                {
+                if ms <= 0 || ms > i64::from(ui::MAX_TIMER_MS) {
                     return Err("timer interval or count limit".into());
                 }
                 let name = format!("_nexa_timer_{}", a.timers.len());
@@ -2034,9 +1973,6 @@ impl Parser {
                     return Err("invalid component event handler".into());
                 }
                 a.functions.push(handler);
-                if a.functions.len() > FORMAT_COUNT {
-                    return Err("component function limit".into());
-                }
             } else if matches!(self.peek(), Tok::Word(w) if w == "fn" || w == "onevent") {
                 let event = self.word("onevent");
                 if event {
@@ -2054,9 +1990,6 @@ impl Parser {
                     return Err("invalid component event handler".into());
                 }
                 a.functions.push(handler);
-                if a.functions.len() > FORMAT_COUNT {
-                    return Err("component function limit".into());
-                }
             } else if self.word("viewnxdart") {
                 if virtual_component {
                     return Err("virtual component cannot declare a view".into());
@@ -2211,7 +2144,6 @@ impl Parser {
             Ok((node, Part::Members))
         }
         let mut stack = vec![start(self)?];
-        let mut count = 1usize;
         loop {
             let part = stack.last().ok_or("Dart view parser stack")?.1;
             match part {
@@ -2234,10 +2166,6 @@ impl Parser {
                     }
                     if key == "child" {
                         stack.last_mut().unwrap().1 = Part::MemberEnd;
-                        count += 1;
-                        if count > ui::MAX_NODES {
-                            return Err("UI node limit".into());
-                        }
                         stack.push(start(self)?);
                         continue;
                     }
@@ -2272,11 +2200,6 @@ impl Parser {
                     } else {
                         node.properties.push((key, expr));
                     }
-                    if node.events.len() > ui::MAX_EVENTS
-                        || node.properties.len() > ui::MAX_BINDINGS
-                    {
-                        return Err("UI member limit".into());
-                    }
                     *part = Part::MemberEnd;
                 }
                 Part::MemberEnd => {
@@ -2291,10 +2214,6 @@ impl Parser {
                         stack.last_mut().unwrap().1 = Part::MemberEnd;
                     } else {
                         stack.last_mut().unwrap().1 = Part::ChildEnd;
-                        count += 1;
-                        if count > ui::MAX_NODES {
-                            return Err("UI node limit".into());
-                        }
                         stack.push(start(self)?);
                     }
                 }
@@ -2426,9 +2345,6 @@ impl Parser {
                     n.properties.push((key, expr));
                 }
             }
-            if n.events.len() > ui::MAX_EVENTS || n.properties.len() > ui::MAX_BINDINGS {
-                return Err("UI member limit".into());
-            }
         }
         Ok((n, false))
     }
@@ -2462,9 +2378,6 @@ impl Parser {
                 }
                 if let Some((parent, _)) = stack.last_mut() {
                     parent.children.push(finished);
-                    if parent.children.len() > ui::MAX_NODES {
-                        return Err("UI child limit".into());
-                    }
                 } else {
                     return Ok(finished);
                 }
@@ -2479,9 +2392,6 @@ impl Parser {
                 let (child, closed) = self.ui_node_head()?;
                 if closed {
                     node.children.push(child);
-                    if node.children.len() > ui::MAX_NODES {
-                        return Err("UI child limit".into());
-                    }
                 } else {
                     stack.push((child, vec![]));
                 }
@@ -2504,8 +2414,9 @@ impl Parser {
             Body(Vec<Statement>),
             If {
                 at: At,
-                condition: Expr,
-                then_body: Option<Vec<Statement>>,
+                /// Of the part being read, unless it is the last `else`.
+                condition: Option<(At, Expr)>,
+                branches: Vec<Branch>,
             },
             Range {
                 at: At,
@@ -2584,9 +2495,6 @@ impl Parser {
                         else {
                             unreachable!()
                         };
-                        if self.instance_handlers.len() >= FORMAT_COUNT {
-                            return Err("instance handler declaration limit".into());
-                        }
                         let name = format!(
                             "_nexa_instance_handler_{}_{}",
                             self.instance_handler_prefix,
@@ -2632,52 +2540,38 @@ impl Parser {
                             Stmt::Loop(init, condition, post, body, kind),
                         )?;
                     }
-                    Some(Frame::If {
-                        then_body: None, ..
-                    }) => {
-                        if let Some(Frame::If { then_body, .. }) = stack.last_mut() {
-                            *then_body = Some(body);
-                        }
-                        if self.word("else") {
-                            if self.peek() == &Tok::Word("if".into()) {
-                                return Err(
-                                    "there is no `else if`; put the `if` inside `else { }`".into(),
-                                );
-                            }
-                            self.expect("{")?;
-                            stack.push(Frame::Body(vec![]));
-                        } else {
-                            let Frame::If {
-                                at,
-                                condition,
-                                then_body,
-                            } = stack.pop().unwrap()
-                            else {
-                                unreachable!()
-                            };
-                            append(
-                                &mut stack,
-                                at,
-                                Stmt::If(condition, then_body.unwrap(), vec![]),
-                            )?;
-                        }
-                    }
-                    Some(Frame::If {
-                        then_body: Some(_), ..
-                    }) => {
-                        let Frame::If {
+                    Some(Frame::If { .. }) => {
+                        let Some(Frame::If {
                             at,
                             condition,
-                            then_body,
-                        } = stack.pop().unwrap()
+                            mut branches,
+                        }) = stack.pop()
                         else {
-                            unreachable!()
+                            return Err("internal parser if stack".into());
                         };
-                        append(
-                            &mut stack,
+                        let Some((from, condition)) = condition else {
+                            append(&mut stack, at, Stmt::If(branches, body))?;
+                            continue;
+                        };
+                        branches.push((from, condition, body));
+                        let short = self.word("elseif");
+                        if !short && !self.word("else") {
+                            append(&mut stack, at, Stmt::If(branches, vec![]))?;
+                            continue;
+                        }
+                        let from = self.here();
+                        let condition = if short || self.word("if") {
+                            Some((from, self.expr(0)?))
+                        } else {
+                            None
+                        };
+                        self.expect("{")?;
+                        stack.push(Frame::If {
                             at,
-                            Stmt::If(condition, then_body.unwrap(), body),
-                        )?;
+                            condition,
+                            branches,
+                        });
+                        stack.push(Frame::Body(vec![]));
                     }
                     _ => return Err("internal parser block parent".into()),
                 }
@@ -2713,15 +2607,9 @@ impl Parser {
                     let mut labels = vec![self.expr(0)?];
                     while self.sym(",") {
                         labels.push(self.expr(0)?);
-                        if labels.len() > MAX_LOCALS {
-                            return Err("case label limit".into());
-                        }
                     }
                     self.expect(":")?;
-                    if let Some(Frame::Switch { cases, pending, .. }) = stack.last_mut() {
-                        if cases.len() >= MAX_LOCALS {
-                            return Err("case limit".into());
-                        }
+                    if let Some(Frame::Switch { pending, .. }) = stack.last_mut() {
                         *pending = Some((Some(labels), vec![]));
                     }
                     continue;
@@ -2815,8 +2703,8 @@ impl Parser {
                 self.expect("{")?;
                 stack.push(Frame::If {
                     at,
-                    condition,
-                    then_body: None,
+                    condition: Some((at, condition)),
+                    branches: vec![],
                 });
                 stack.push(Frame::Body(vec![]));
             } else if self.word("for") {
@@ -3017,9 +2905,6 @@ impl Parser {
             while self.sym(",") {
                 let ty = self.ty()?;
                 names.push((self.name()?, ty));
-                if names.len() > MAX_LOCALS {
-                    return Err("assignment arity limit".into());
-                }
             }
             if !matches!(self.peek(), Tok::Sym("=" | ";")) {
                 return Err("not a typed declaration".into());
@@ -3044,9 +2929,6 @@ impl Parser {
             let mut ns = vec![self.name()?];
             while self.sym(",") {
                 ns.push(self.name()?);
-                if ns.len() > MAX_LOCALS {
-                    return Err("assignment arity limit".into());
-                }
             }
             self.expect("=")?;
             return Ok(Stmt::MultiSet(ns, self.expr_list()?));
@@ -3086,9 +2968,6 @@ impl Parser {
         let mut items = vec![first];
         loop {
             items.push(self.expr(0)?);
-            if items.len() > MAX_LOCALS {
-                return Err("tuple arity limit".into());
-            }
             if !self.sym(",") {
                 break;
             }
@@ -3104,9 +2983,6 @@ impl Parser {
         if !self.sym(")") {
             loop {
                 args.push(self.expr(0)?);
-                if args.len() > MAX_LOCALS {
-                    return Err("argument limit".into());
-                }
                 if self.sym(")") {
                     break;
                 }
@@ -3455,9 +3331,6 @@ impl Parser {
                         work.push(Step::Start(0));
                     } else {
                         self.expect(")")?;
-                        if items.len() > MAX_LOCALS {
-                            return Err("tuple arity limit".into());
-                        }
                         values.push(if items.len() == 1 {
                             items.pop().unwrap()
                         } else {
@@ -3468,9 +3341,6 @@ impl Parser {
                 }
                 Step::Arguments(min, call, mut args) => {
                     args.push(values.pop().ok_or("expression stack")?);
-                    if args.len() > MAX_LOCALS {
-                        return Err("argument limit".into());
-                    }
                     if self.sym("...") {
                         if !matches!(&call, Call::Function(None, name) if name == "append")
                             || args.len() != 2
@@ -3499,9 +3369,6 @@ impl Parser {
                 }
                 Step::Record(min, name, mut fields, field) => {
                     fields.push((field, values.pop().ok_or("expression stack")?));
-                    if fields.len() > MAX_LOCALS {
-                        return Err("record field limit".into());
-                    }
                     if self.sym("}") {
                         values.push(Expr::Record(name, fields));
                         work.push(Step::Continue(min));
@@ -3524,30 +3391,22 @@ impl Parser {
                         self.expect(":")?;
                         work.push(Step::AggregateValue(min, ty, args));
                         work.push(Step::Start(0));
+                    } else if self.sym("}") {
+                        values.push(Expr::Aggregate(ty, args));
+                        work.push(Step::Continue(min));
                     } else {
-                        if args.len() > FORMAT_COUNT {
-                            return Err("literal item limit".into());
-                        }
+                        self.expect(",")?;
                         if self.sym("}") {
                             values.push(Expr::Aggregate(ty, args));
                             work.push(Step::Continue(min));
                         } else {
-                            self.expect(",")?;
-                            if self.sym("}") {
-                                values.push(Expr::Aggregate(ty, args));
-                                work.push(Step::Continue(min));
-                            } else {
-                                work.push(Step::Aggregate(min, ty, args, false));
-                                work.push(Step::Start(0));
-                            }
+                            work.push(Step::Aggregate(min, ty, args, false));
+                            work.push(Step::Start(0));
                         }
                     }
                 }
                 Step::AggregateValue(min, ty, mut args) => {
                     args.push(values.pop().ok_or("expression stack")?);
-                    if args.len() > FORMAT_COUNT {
-                        return Err("literal item limit".into());
-                    }
                     if self.sym("}") {
                         values.push(Expr::Aggregate(ty, args));
                         work.push(Step::Continue(min));
@@ -3579,7 +3438,7 @@ struct Env<'a> {
     constants: &'a BTreeMap<String, Value>,
     functions: &'a BTreeMap<String, (Id, Signature)>,
     async_ids: &'a BTreeSet<Id>,
-    states: &'a BTreeMap<String, (u16, Type)>,
+    states: &'a BTreeMap<String, (u64, Type)>,
     libraries: &'a BTreeMap<String, Module>,
     allowed: &'a BTreeMap<String, String>,
     imports: &'a mut Vec<Import>,
@@ -3607,14 +3466,14 @@ struct Generator<'a, 'b> {
     local_nsi_events: BTreeMap<String, NsiEvent>,
     instance_names: BTreeSet<String>,
     // Hidden reference slots keyed by the local storage slot and field path.
-    nested_instances: BTreeMap<(u16, Vec<u16>), u16>,
+    nested_instances: BTreeMap<(u64, Vec<u64>), u64>,
     nested_method_paths: BTreeSet<(String, String)>,
-    nested_assignment_root: Option<u16>,
-    names: BTreeMap<String, (u16, Type)>,
+    nested_assignment_root: Option<u64>,
+    names: BTreeMap<String, (u64, Type)>,
     constants: BTreeMap<String, Value>,
     locals: Vec<Type>,
     code: Vec<Op>,
-    loop_regions: Vec<(u16, u16, nexa::execution::LoopKind)>,
+    loop_regions: Vec<(u64, u64, nexa::execution::LoopKind)>,
     result: Option<Type>,
     pure: bool,
     asynchronous: bool,
@@ -3686,9 +3545,9 @@ fn instance_receivers(body: &[Statement]) -> BTreeSet<String> {
                 Stmt::InstanceEmit(name, ..) | Stmt::InstanceSubscribe(name, ..) => {
                     names.insert(name.clone());
                 }
-                Stmt::If(_, a, b) => {
-                    pending.push(a);
-                    pending.push(b);
+                Stmt::If(branches, otherwise) => {
+                    pending.extend(branches.iter().map(|(_, _, body)| body.as_slice()));
+                    pending.push(otherwise);
                 }
                 Stmt::Range(_, _, b) => pending.push(b),
                 Stmt::Loop(init, _, post, b, _) => {
@@ -3739,10 +3598,12 @@ fn nested_method_candidates(body: &[Statement]) -> BTreeSet<(String, String)> {
     while let Some(body) = statements.pop() {
         for stmt in body {
             match &stmt.what {
-                Stmt::If(e, a, b) => {
-                    expressions.push(e);
-                    statements.push(a);
-                    statements.push(b);
+                Stmt::If(branches, otherwise) => {
+                    for (_, condition, body) in branches {
+                        expressions.push(condition);
+                        statements.push(body);
+                    }
+                    statements.push(otherwise);
                 }
                 Stmt::Range(_, e, b) => {
                     expressions.push(e);
@@ -3812,16 +3673,16 @@ fn nested_method_candidates(body: &[Statement]) -> BTreeSet<(String, String)> {
     paths
 }
 impl Generator<'_, '_> {
-    fn instance_group(&self, owner: &Type) -> Option<u16> {
+    fn instance_group(&self, owner: &Type) -> Option<u64> {
         self.env
             .struct_events
             .iter()
             .position(|group| &group.owner == owner)
-            .and_then(|i| u16::try_from(i).ok())
+            .and_then(|i| u64::try_from(i).ok())
     }
-    fn instance_slot_group(&self, slot: u16) -> Option<u16> {
+    fn instance_slot_group(&self, slot: u64) -> Option<u64> {
         let Type::Reference(ReferenceType::StructInstance(owner)) =
-            self.locals.get(slot as usize)?
+            self.locals.get(limits::position(slot))?
         else {
             return None;
         };
@@ -3863,7 +3724,7 @@ impl Generator<'_, '_> {
                     .is_some_and(|f| f.signature.args.first() == Some(ty))
             })
     }
-    fn nested_method_slot(&self, receiver: &Expr) -> Option<(u16, Vec<u16>, u16)> {
+    fn nested_method_slot(&self, receiver: &Expr) -> Option<(u64, Vec<u64>, u64)> {
         let path = static_receiver_path(receiver)?;
         let (root, fields) = path.split_once('.')?;
         let (root_slot, ty) = self.names.get(root)?;
@@ -3871,13 +3732,13 @@ impl Generator<'_, '_> {
         let slot = *self.nested_instances.get(&(*root_slot, fields.clone()))?;
         Some((*root_slot, fields, slot))
     }
-    fn instance_method_receiver(&self, receiver: &Expr, method: &str) -> Option<(u16, Type)> {
+    fn instance_method_receiver(&self, receiver: &Expr, method: &str) -> Option<(u64, Type)> {
         let slot = if let Expr::Name(name) = receiver {
             self.names.get(name)?.0
         } else {
             self.nested_method_slot(receiver)?.2
         };
-        let ty = self.locals.get(slot as usize)?;
+        let ty = self.locals.get(limits::position(slot))?;
         let Type::Reference(ReferenceType::StructInstance(owner)) = ty else {
             return None;
         };
@@ -3887,21 +3748,15 @@ impl Generator<'_, '_> {
     fn instance_op(
         &mut self,
         id: u16,
-        group: u16,
-        event: Option<u16>,
+        group: u64,
+        event: Option<u64>,
         handler: Option<Id>,
     ) -> Result<()> {
-        let mut operands = group.to_le_bytes().to_vec();
-        if let Some(event) = event {
-            operands.extend(event.to_le_bytes());
-        }
-        if let Some(handler) = handler {
-            operands.extend(handler.bytes());
-        }
+        let operands = features::encode_instance_operands(group, event, handler);
         self.emit(Op::Feature(id, operands))?;
         Ok(())
     }
-    fn nested_field_path(ty: &Type, fields: &str) -> Result<(Vec<u16>, Type)> {
+    fn nested_field_path(ty: &Type, fields: &str) -> Result<(Vec<u64>, Type)> {
         let mut ty = ty.clone();
         let mut indices = Vec::new();
         for name in fields.split('.') {
@@ -3911,7 +3766,7 @@ impl Generator<'_, '_> {
         }
         Ok((indices, ty))
     }
-    fn instance_receiver(&self, receiver: &str, event: &str) -> Result<(u16, u16, u16, Vec<Type>)> {
+    fn instance_receiver(&self, receiver: &str, event: &str) -> Result<(u64, u64, u64, Vec<Type>)> {
         let slot = if let Some((root, fields)) = receiver.split_once('.') {
             let (root_slot, ty) = self
                 .names
@@ -3929,7 +3784,7 @@ impl Generator<'_, '_> {
         let group = self
             .instance_slot_group(slot)
             .ok_or("instance event receiver requires a local struct with events")?;
-        let (index, declaration) = self.env.struct_events[group as usize]
+        let (index, declaration) = self.env.struct_events[limits::position(group)]
             .events
             .iter()
             .enumerate()
@@ -3938,7 +3793,7 @@ impl Generator<'_, '_> {
         Ok((
             slot,
             group,
-            u16::try_from(index).map_err(|_| "struct event index overflow")?,
+            u64::try_from(index).map_err(|_| "struct event index overflow")?,
             declaration.args.clone(),
         ))
     }
@@ -3946,7 +3801,7 @@ impl Generator<'_, '_> {
     // this local declaration. The enclosing record keeps its ordinary value type.
     // A reference-backed root may be mutated by another frame; do not pretend
     // that a frame-local shadow can track those writes.
-    fn prepare_nested_instances(&mut self, root: u16, name: &str, ty: &Type) -> Result<()> {
+    fn prepare_nested_instances(&mut self, root: u64, name: &str, ty: &Type) -> Result<()> {
         if self.instance_slot_group(root).is_some() {
             return Ok(());
         }
@@ -3992,8 +3847,8 @@ impl Generator<'_, '_> {
     // cannot themselves be part of a static record path.
     fn refresh_nested_instances(
         &mut self,
-        root: u16,
-        changed: &[u16],
+        root: u64,
+        changed: &[u64],
         complete: bool,
     ) -> Result<()> {
         let entries: Vec<_> = self
@@ -4034,10 +3889,10 @@ impl Generator<'_, '_> {
     // After an identity-receiver method, rebuild its value path from the latest
     // enclosing record (arguments may have updated sibling fields). The nested
     // reference itself is not replaced. Refresh only tracked ancestors.
-    fn write_nested_method_record(&mut self, root: u16, path: &[u16], slot: u16) -> Result<()> {
+    fn write_nested_method_record(&mut self, root: u64, path: &[u64], slot: u64) -> Result<()> {
         let mut ty = self
             .locals
-            .get(root as usize)
+            .get(limits::position(root))
             .ok_or("missing nested root")?
             .clone();
         self.emit(Op::LoadLocal(root))?;
@@ -4072,7 +3927,7 @@ impl Generator<'_, '_> {
     // Drop only compiler-owned identity roots. Ordinary source locals and
     // argument/return types retain their existing representation. The arena's
     // existing trace/journal controls reclamation and pending deliveries.
-    fn release_instance_roots(&mut self, roots: Vec<u16>) -> Result<()> {
+    fn release_instance_roots(&mut self, roots: Vec<u64>) -> Result<()> {
         let mut slots = BTreeSet::new();
         for root in roots {
             if self.instance_slot_group(root).is_some() {
@@ -4087,7 +3942,7 @@ impl Generator<'_, '_> {
         for slot in slots {
             let ty = self
                 .locals
-                .get(slot as usize)
+                .get(limits::position(slot))
                 .ok_or("missing instance local")?
                 .clone();
             self.emit(Op::Const(Value::try_zero(ty)?))?;
@@ -4095,7 +3950,7 @@ impl Generator<'_, '_> {
         }
         Ok(())
     }
-    fn release_instance_scope(&mut self, saved: &BTreeMap<String, (u16, Type)>) -> Result<()> {
+    fn release_instance_scope(&mut self, saved: &BTreeMap<String, (u64, Type)>) -> Result<()> {
         let roots = self
             .names
             .iter()
@@ -4107,11 +3962,11 @@ impl Generator<'_, '_> {
         let roots = self
             .names
             .values()
-            .filter_map(|(slot, _)| (usize::from(*slot) >= floor).then_some(*slot))
+            .filter_map(|(slot, _)| (*slot >= floor as u64).then_some(*slot))
             .collect();
         self.release_instance_roots(roots)
     }
-    fn store_local_value(&mut self, slot: u16) -> Result<()> {
+    fn store_local_value(&mut self, slot: u64) -> Result<()> {
         if let Some(group) = self.instance_slot_group(slot) {
             self.instance_op(features::STRUCT_INSTANCE_CREATE, group, None, None)?;
         }
@@ -4125,9 +3980,6 @@ impl Generator<'_, '_> {
     /// function instruction limit is reached.
     fn emit(&mut self, op: Op) -> Result<usize> {
         features::require_profile_operation(self.env.disabled_features, &op)?;
-        if self.code.len() >= MAX_CODE {
-            return Err("function code limit".into());
-        }
         let i = self.code.len();
         self.code.push(op);
         Ok(i)
@@ -4202,7 +4054,7 @@ impl Generator<'_, '_> {
     }
     /// Clears a compiler temporary that could keep byte data alive, which would stop
     /// `SecureZeroize` from overwriting it. Returns `Result<()>`.
-    fn release_temp(&mut self, slot: u16, ty: &Type) -> Result<()> {
+    fn release_temp(&mut self, slot: u64, ty: &Type) -> Result<()> {
         if !holds_byte_slice(ty) {
             return Ok(());
         }
@@ -4240,9 +4092,6 @@ impl Generator<'_, '_> {
             signature: sig.clone(),
         };
         if !self.env.imports.contains(&import) {
-            if self.env.imports.len() >= FORMAT_COUNT {
-                return Err("import limit".into());
-            }
             self.env.imports.push(import.clone());
         }
         self.emit(Op::CallImport(import.id))?;
@@ -4251,12 +4100,12 @@ impl Generator<'_, '_> {
     /// Replaces the destination of the branch at instruction index `i` (`usize`) with the
     /// current end of the instruction stream.
     ///
-    /// Returns `Result<()>`; rejects destinations outside the `u16` range and instructions
+    /// Returns `Result<()>`; rejects destinations outside the `u64` range and instructions
     /// other than `Jump` or `JumpFalse`. Panics if `i` is not a valid instruction index;
     /// callers must retain indices returned by `emit`.
     fn patch(&mut self, i: usize) -> Result<()> {
         // Resolve forward branches only after their destination has been emitted.
-        let target = u16::try_from(self.code.len()).map_err(|_| "jump range")?;
+        let target = u64::try_from(self.code.len()).map_err(|_| "jump range")?;
         self.code[i] = match self.code[i] {
             Op::Jump(_) => Op::Jump(target),
             Op::JumpFalse(_) => Op::JumpFalse(target),
@@ -4604,7 +4453,7 @@ impl Generator<'_, '_> {
                 t.validate()?;
                 self.emit(Make(
                     t.clone(),
-                    u16::try_from(es.len()).map_err(|_| "constructor operand count overflow")?,
+                    u64::try_from(es.len()).map_err(|_| "constructor operand count overflow")?,
                 ))?;
                 t
             }
@@ -5189,9 +5038,6 @@ impl Generator<'_, '_> {
                             signature: sig.clone(),
                         };
                         if !self.env.imports.contains(&import) {
-                            if self.env.imports.len() >= FORMAT_COUNT {
-                                return Err("import limit".into());
-                            }
                             self.env.imports.push(import.clone());
                         }
                         self.emit(if awaited {
@@ -5299,9 +5145,6 @@ impl Generator<'_, '_> {
                     signature: f.signature.clone(),
                 };
                 if !self.env.imports.contains(&import) {
-                    if self.env.imports.len() >= FORMAT_COUNT {
-                        return Err("import limit".into());
-                    }
                     self.env.imports.push(import.clone());
                 }
                 (
@@ -5424,7 +5267,7 @@ impl Generator<'_, '_> {
         let Type::Struct(_, f) = &t else {
             unreachable!()
         };
-        self.emit(Op::Make(t.clone(), f.len() as u16))?;
+        self.emit(Op::Make(t.clone(), f.len() as u64))?;
         Ok(t)
     }
     /// Compiles a method on `receiver` (`&Expr`) named `name` (`&str`), with `args` (`&[Expr]`)
@@ -5511,9 +5354,6 @@ impl Generator<'_, '_> {
                     signature: f.signature.clone(),
                 };
                 if !self.env.imports.contains(&import) {
-                    if self.env.imports.len() >= FORMAT_COUNT {
-                        return Err("import limit".into());
-                    }
                     self.env.imports.push(import.clone());
                 }
                 (import.id, import.signature, import.asynchronous, true)
@@ -5623,7 +5463,7 @@ impl Generator<'_, '_> {
             };
             ts.push(ty);
         }
-        let op = Op::Make(t, u16::try_from(args.len()).map_err(|_| "literal limit")?);
+        let op = Op::Make(t, u64::try_from(args.len()).map_err(|_| "literal limit")?);
         if !data_ops::check(&op, &mut ts)? || ts.len() != 1 {
             return Err("aggregate argument count".into());
         }
@@ -5639,9 +5479,6 @@ impl Generator<'_, '_> {
         let name = format!("_nexa_{kind}_{}", Id::symbol(kind, &key));
         let id = Id::symbol("function", &name);
         if !self.env.slice_helpers.iter().any(|f| f.id == id) {
-            if self.env.slice_helpers.len() >= FORMAT_COUNT {
-                return Err("generated function limit".into());
-            }
             let args = if spread {
                 vec![source.clone(), source]
             } else {
@@ -5696,13 +5533,10 @@ impl Generator<'_, '_> {
     }
     /// Allocates an unnamed compiler temporary of type `t` (`Type`) in the local type table.
     ///
-    /// Returns its slot as `Result<u16>`; rejects allocations exceeding the local limit. Does
+    /// Returns its slot as `Result<u64>`; rejects allocations exceeding the local limit. Does
     /// not itself emit an instruction.
-    fn temp(&mut self, t: Type) -> Result<u16> {
-        if self.locals.len() >= MAX_LOCALS {
-            return Err("assignment temporary limit".into());
-        }
-        let i = self.locals.len() as u16;
+    fn temp(&mut self, t: Type) -> Result<u64> {
+        let i = self.locals.len() as u64;
         self.locals.push(t);
         Ok(i)
     }
@@ -5825,7 +5659,7 @@ impl Generator<'_, '_> {
         let mut temporaries = vec![];
         for (receiver, slot, key, op) in reverse.into_iter().rev() {
             temporaries.push((slot, receiver.clone()));
-            temporaries.push((self.locals.len() as u16, t.clone()));
+            temporaries.push((self.locals.len() as u64, t.clone()));
             let value = self.temp(t)?;
             self.emit(Op::StoreLocal(value))?;
             self.emit(Op::LoadLocal(slot))?;
@@ -5837,7 +5671,7 @@ impl Generator<'_, '_> {
             t = receiver;
         }
         if let Some((slot, group)) = instance {
-            temporaries.push((self.locals.len() as u16, t.clone()));
+            temporaries.push((self.locals.len() as u64, t.clone()));
             let value = self.temp(t)?;
             self.emit(Op::StoreLocal(value))?;
             self.emit(Op::LoadLocal(slot))?;
@@ -5867,12 +5701,12 @@ impl Generator<'_, '_> {
     }
     /// The work of `block`; `at` follows the statement being compiled.
     fn statements(&mut self, body: &[Statement], at: &mut At) -> Result<bool> {
-        type Names = BTreeMap<String, (u16, Type)>;
+        type Names = BTreeMap<String, (u64, Type)>;
         type Constants = BTreeMap<String, Value>;
         type LocalRegistry = (BTreeMap<String, NsiFunction>, BTreeMap<String, NsiEvent>);
         struct SwitchState<'s> {
             ty: Type,
-            slot: u16,
+            slot: u64,
             at: At,
             cases: &'s [(Vec<Expr>, Vec<Statement>)],
             default: &'s [Statement],
@@ -5884,14 +5718,15 @@ impl Generator<'_, '_> {
             Next(&'s [Statement]),
             Scoped(&'s [Statement]),
             Restore(Names, Constants, LocalRegistry),
-            IfThen(usize, &'s [Statement]),
+            If(&'s [Branch], &'s [Statement]),
+            IfThen(usize, &'s [Branch], &'s [Statement]),
             IfElse(usize, bool, Option<usize>),
             RangeEnd {
                 names: Names,
                 constants: Constants,
-                source: u16,
+                source: u64,
                 source_type: Type,
-                index: u16,
+                index: u64,
                 entry: usize,
                 exit: usize,
             },
@@ -5951,16 +5786,29 @@ impl Generator<'_, '_> {
                     self.local_nsi_events = events;
                     continue;
                 }
-                Work::IfThen(jf, b) => {
+                Work::If(branches, otherwise) => {
+                    let Some(((from, condition, body), rest)) = branches.split_first() else {
+                        work.push(Work::Scoped(otherwise));
+                        continue;
+                    };
+                    *at = *from;
+                    terminal = false;
+                    require(self.expr(condition)?, Type::Bool)?;
+                    let jf = self.emit(Op::JumpFalse(0))?;
+                    work.push(Work::IfThen(jf, rest, otherwise));
+                    work.push(Work::Scoped(body));
+                    continue;
+                }
+                Work::IfThen(jf, rest, otherwise) => {
                     let ta = terminal;
-                    let jump = if !ta && !b.is_empty() {
+                    let jump = if !ta && (!rest.is_empty() || !otherwise.is_empty()) {
                         Some(self.emit(Op::Jump(0))?)
                     } else {
                         None
                     };
                     self.patch(jf)?;
                     work.push(Work::IfElse(jf, ta, jump));
-                    work.push(Work::Scoped(b));
+                    work.push(Work::If(rest, otherwise));
                     continue;
                 }
                 Work::IfElse(jf, ta, jump) => {
@@ -5982,12 +5830,12 @@ impl Generator<'_, '_> {
                         let Op::JumpFalse(other) = self.code[jf] else {
                             return Err("internal conditional patch".into());
                         };
-                        let end = u16::try_from(self.code.len()).map_err(|_| "jump range")?;
+                        let end = u64::try_from(self.code.len()).map_err(|_| "jump range")?;
                         // A terminal true arm may have no closing Jump. A
                         // Return delimiter is the independently verifiable form.
                         if other == end
                             || jump.is_some()
-                            || matches!(self.code[other as usize - 1], Op::Return)
+                            || matches!(self.code[limits::position(other) - 1], Op::Return)
                         {
                             self.code[jf] = Op::JumpFalseBlock(other, end);
                         }
@@ -6022,7 +5870,7 @@ impl Generator<'_, '_> {
                         self.emit(Op::Add(Type::Int))?;
                         self.emit(Op::StoreLocal(index))?;
                         self.emit(Op::LoopBack(
-                            u16::try_from(entry).map_err(|_| "loop entry range")?,
+                            u64::try_from(entry).map_err(|_| "loop entry range")?,
                         ))?;
                     }
                     self.patch(exit)?;
@@ -6030,8 +5878,8 @@ impl Generator<'_, '_> {
                         self.patch(i)?;
                     }
                     self.loop_regions.push((
-                        u16::try_from(entry).map_err(|_| "loop entry range")?,
-                        u16::try_from(self.code.len()).map_err(|_| "loop end range")?,
+                        u64::try_from(entry).map_err(|_| "loop entry range")?,
+                        u64::try_from(self.code.len()).map_err(|_| "loop end range")?,
                         nexa::execution::LoopKind::Range,
                     ));
                     self.release_temp(source, &source_type)?;
@@ -6059,7 +5907,7 @@ impl Generator<'_, '_> {
                             return Err("loop update must not terminate".into());
                         }
                         self.emit(Op::LoopBack(
-                            u16::try_from(entry).map_err(|_| "loop entry range")?,
+                            u64::try_from(entry).map_err(|_| "loop entry range")?,
                         ))?;
                     }
                     self.patch(exit)?;
@@ -6067,8 +5915,8 @@ impl Generator<'_, '_> {
                         self.patch(i)?;
                     }
                     self.loop_regions.push((
-                        u16::try_from(entry).map_err(|_| "loop entry range")?,
-                        u16::try_from(self.code.len()).map_err(|_| "loop end range")?,
+                        u64::try_from(entry).map_err(|_| "loop entry range")?,
+                        u64::try_from(self.code.len()).map_err(|_| "loop end range")?,
                         kind,
                     ));
                     self.release_instance_scope(&names)?;
@@ -6471,7 +6319,7 @@ impl Generator<'_, '_> {
                             return Err(format!("unknown variable {n}"));
                         };
                         self.emit(Op::LoadLocal(slot))?;
-                        self.emit(Op::Field(i as u16))?;
+                        self.emit(Op::Field(i as u64))?;
                         if let Op::StoreLocal(slot) = op {
                             self.store_local_value(slot)?;
                         } else {
@@ -6525,10 +6373,7 @@ impl Generator<'_, '_> {
                         value.validate()?;
                         self.emit(Op::Const(value))?;
                     }
-                    if self.locals.len() >= MAX_LOCALS {
-                        return Err("local limit".into());
-                    }
-                    let i = self.locals.len() as u16;
+                    let i = self.locals.len() as u64;
                     self.locals.push(self.instance_local_type(n, &t));
                     self.prepare_nested_instances(i, n, &t)?;
                     self.names.insert(n.clone(), (i, t));
@@ -6592,11 +6437,8 @@ impl Generator<'_, '_> {
                     self.emit(Op::Return)?;
                     true
                 }
-                Stmt::If(e, a, b) => {
-                    require(self.expr(e)?, Type::Bool)?;
-                    let jf = self.emit(Op::JumpFalse(0))?;
-                    work.push(Work::IfThen(jf, b));
-                    work.push(Work::Scoped(a));
+                Stmt::If(branches, otherwise) => {
+                    work.push(Work::If(branches, otherwise));
                     continue;
                 }
             };
@@ -6626,13 +6468,13 @@ fn builtin(n: &str) -> Option<(Op, usize)> {
 
 /// Finds field `n` (`&str`) in struct type `t` (`&Type`).
 ///
-/// Returns `Result<u16>` containing the zero-based field index, or an error for a non-struct
+/// Returns `Result<u64>` containing the zero-based field index, or an error for a non-struct
 /// type or unknown field.
-fn field_index(t: &Type, n: &str) -> Result<u16> {
+fn field_index(t: &Type, n: &str) -> Result<u64> {
     if let Type::Struct(_, f) = t {
         f.iter()
             .position(|(name, _)| name == n)
-            .map(|i| i as u16)
+            .map(|i| i as u64)
             .ok_or_else(|| format!("unknown field {n}"))
     } else {
         Err("expected struct".into())
@@ -6711,7 +6553,7 @@ fn aggregate_expected(t: &Type, count: usize) -> Vec<Option<&Type>> {
 
 /// Resolves named and aggregate types in post-order, using an explicit worklist and an
 /// active-name path to reject recursive declarations. Generic template normalization retains
-/// its existing substitution and identity rules. A type that expands to more than 65535
+/// its existing substitution and identity rules. A type that expands to more than 1000000
 /// parts is rejected: structs that contain each other several times double its size
 /// with every level.
 fn resolve_type(t: &Type, types: &BTreeMap<String, Type>, path: &mut Vec<String>) -> Result<Type> {
@@ -6738,7 +6580,7 @@ fn resolve_type_impl(
     enum Step<'a> {
         Visit(&'a Type),
         Tuple(usize),
-        Array(u16),
+        Array(u64),
         Slice,
         Map,
         Optional,
@@ -6942,10 +6784,10 @@ fn resolve_type_impl(
     Ok(resolved)
 }
 
-/** Rejects a struct type that expands to more than 65535 parts. */
+/** Rejects a struct type that expands to too many parts. */
 fn checked_size(ty: Type) -> Result<Type> {
     if exceeds_type_limit(&ty, usize::MAX) {
-        return Err("type is too large: more than 65535 nested parts".into());
+        return Err("type is too large: more than 1000000 nested parts".into());
     }
     Ok(ty)
 }
@@ -7445,9 +7287,6 @@ fn binding(
     expected: Option<Type>,
     args: &[(String, Type)],
 ) -> Result<(Id, Type)> {
-    if output.len() >= FORMAT_COUNT || args.len() > MAX_LOCALS {
-        return Err("generated function limit".into());
-    }
     let name = format!("_nexa_binding_{}", output.len());
     let id = Id::symbol("function", &name);
     let owner = env.owner;
@@ -7463,7 +7302,7 @@ fn binding(
         names: args
             .iter()
             .enumerate()
-            .map(|(i, (n, t))| (n.clone(), (i as u16, t.clone())))
+            .map(|(i, (n, t))| (n.clone(), (i as u64, t.clone())))
             .collect(),
         locals: args.iter().map(|(_, t)| t.clone()).collect(),
         code: vec![],
@@ -7522,7 +7361,7 @@ fn event_listener(
         return Err("event handler must be void".into());
     }
     let arguments = if let Some(expressions) = arguments {
-        if expressions.len() != sig.args.len() || expressions.len() > ui::MAX_EVENT_ARGS {
+        if expressions.len() != sig.args.len() {
             return Err("event argument count mismatch".into());
         }
         let mut ids = Vec::new();
@@ -7551,9 +7390,6 @@ fn event_listener(
 /// Returns `Result<Id>` identifying the setter. Rejects unsupported assignment targets, invalid
 /// assignments and function limits; may update environment metadata during generation.
 fn setter(env: &mut Env<'_>, output: &mut Vec<Function>, target: &Expr, ty: Type) -> Result<Id> {
-    if output.len() >= FORMAT_COUNT {
-        return Err("generated setter limit".into());
-    }
     let name = format!("_nexa_setter_{}", output.len());
     let id = Id::symbol("function", &name);
     let owner = env.owner;
@@ -7626,9 +7462,6 @@ fn compile_body(
     name: String,
     exported: bool,
 ) -> Result<()> {
-    if output.len() >= FORMAT_COUNT {
-        return Err("function limit".into());
-    }
     let (id, sig) = env
         .functions
         .get(&d.name)
@@ -7669,7 +7502,7 @@ fn compile_body(
             || g.env.computed.contains_key(n)
             || g.env.readonly.contains(n)
             || g.names
-                .insert(n.clone(), (g.locals.len() as u16, source_type))
+                .insert(n.clone(), (g.locals.len() as u64, source_type))
                 .is_some()
         {
             return Err(format!("duplicate parameter {n}"));
@@ -7684,7 +7517,7 @@ fn compile_body(
         if matches!(ty, Type::Reference(_)) {
             continue;
         }
-        let argument = u16::try_from(index).map_err(|_| "parameter slot limit")?;
+        let argument = u64::try_from(index).map_err(|_| "parameter slot limit")?;
         let reference = Type::Reference(ReferenceType::StructInstance(Arc::new(ty.clone())));
         let needs_identity = g.instance_group(ty).is_some()
             && (g.instance_names.contains(n)
@@ -7732,21 +7565,18 @@ fn compile_body(
 struct ComponentInfo {
     id: Id,
     events: Vec<ui::EventDef>,
-    props: Vec<(String, Type, u16, Id)>,
+    props: Vec<(String, Type, u64, Id)>,
     slots: Vec<(String, Id)>,
-    states: Vec<(String, Type, u16)>,
+    states: Vec<(String, Type, u64)>,
 }
 
 /// Appends a state entry named `name` (`String`) with initial `value` (`Value`) to `m` (`&mut
 /// Vec<State>`).
 ///
-/// Returns `Result<u16>` containing its zero-based index. Rejects insertion if the state limit
+/// Returns `Result<u64>` containing its zero-based index. Rejects insertion if the state limit
 /// is reached; uses the default state storage class.
-fn insert_state(m: &mut Vec<State>, name: String, value: Value) -> Result<u16> {
-    if m.len() >= MAX_LOCALS {
-        return Err("state limit".into());
-    }
-    let i = m.len() as u16;
+fn insert_state(m: &mut Vec<State>, name: String, value: Value) -> Result<u64> {
+    let i = m.len() as u64;
     m.push(State {
         name,
         initial: value,
@@ -7784,6 +7614,7 @@ fn reserved(n: &str) -> bool {
             "none",
             "if",
             "else",
+            "elseif",
             "for",
             "slot",
             "scheduleTimer",
@@ -8324,9 +8155,6 @@ fn compile_with_contract_config(
             }
         }
     }
-    if ast.functions.len() > FORMAT_COUNT {
-        return Err("declaration limit".into());
-    }
     // Validate dependency identities before resolving imports.
     let mut libs = BTreeMap::new();
     for (alias, b) in libraries {
@@ -8729,7 +8557,7 @@ fn compile_with_contract_config(
         let v = declared_state(s, &types, &constants, false, disabled)?;
         let t = v.ty();
         let i = insert_state(&mut states, s.name.clone(), v)?;
-        states[i as usize].storage = s.storage;
+        states[limits::position(i)].storage = s.storage;
         global_states.insert(s.name.clone(), (i, t));
     }
     for f in &ast.functions {
@@ -8956,7 +8784,7 @@ fn compile_with_contract_config(
                         let id = Id::symbol(&format!("component-import:{path}"), &c.name);
                         let mut props = vec![];
                         for (p, n) in c.props.iter().zip(&c.prop_names) {
-                            let t = lib.states[p.state as usize].initial.ty();
+                            let t = lib.states[limits::position(p.state)].initial.ty();
                             let state = insert_state(
                                 &mut states,
                                 format!(
@@ -9473,9 +9301,6 @@ fn extract_members(
                     let (event, handler, args, _) =
                         child.events.pop().ok_or("event directive missing")?;
                     events.push((event, handler, args, guards));
-                    if events.len() > ui::MAX_EVENTS {
-                        return Err("UI event limit".into());
-                    }
                     returned = Some(Return::Member(None, None));
                     continue;
                 }
@@ -9488,9 +9313,6 @@ fn extract_members(
                 }
                 let condition = attr(&child, "when")?.clone();
                 let index = conditions.len();
-                if index >= ui::MAX_EVENTS {
-                    return Err("UI condition limit".into());
-                }
                 conditions.push(condition.clone());
                 let mut yes = guards.clone();
                 yes.push((index, true));
@@ -9738,7 +9560,7 @@ impl NodeCompiler<'_, '_, '_> {
         .ok_or_else(|| format!("unknown slot {name}"))
     }
 
-    /// Compiles UI node `n` (`&UiNode`) into the template. `parent` (`Option<u16>`) is the
+    /// Compiles UI node `n` (`&UiNode`) into the template. `parent` (`Option<u64>`) is the
     /// parent index; `dest` (`Option<(Dest, Id)>`) is the inherited destination and default
     /// slot; `args` (`&[(String, Type)]`) supplies lexical binding arguments; `else_allowed`
     /// (`bool`) permits a final else branch.
@@ -9749,7 +9571,7 @@ impl NodeCompiler<'_, '_, '_> {
     fn node(
         &mut self,
         n: &UiNode,
-        parent: Option<u16>,
+        parent: Option<u64>,
         dest: Option<(Dest, Id)>,
         args: &[(String, Type)],
         else_allowed: bool,
@@ -9776,15 +9598,12 @@ impl NodeCompiler<'_, '_, '_> {
     fn node_single(
         &mut self,
         n: &UiNode,
-        parent: Option<u16>,
+        parent: Option<u64>,
         dest: Option<(Dest, Id)>,
         args: &[(String, Type)],
         else_allowed: bool,
-    ) -> Result<(u16, Option<(Dest, Id)>, Vec<(String, Type)>, bool)> {
-        if self.nodes.len() >= ui::MAX_NODES {
-            return Err("UI template node limit".into());
-        }
-        let index = self.nodes.len() as u16;
+    ) -> Result<(u64, Option<(Dest, Id)>, Vec<(String, Type)>, bool)> {
+        let index = self.nodes.len() as u64;
         let mut names = BTreeSet::new();
         if n.properties.iter().any(|(n, _)| !names.insert(n)) {
             return Err("duplicate UI property".into());
@@ -10058,7 +9877,7 @@ impl NodeCompiler<'_, '_, '_> {
 fn substitute(t: &Type, bindings: &BTreeMap<String, Type>) -> Type {
     enum Step<'a> {
         Visit(&'a Type),
-        Array(u16),
+        Array(u64),
         Slice,
         Optional,
         Map,
@@ -10135,7 +9954,7 @@ fn substitute(t: &Type, bindings: &BTreeMap<String, Type>) -> Type {
     output.pop().expect("type stack")
 }
 /**
- * Whether a type has more than 65535 parts or is nested deeper than
+ * Whether a type has more than TYPE_PARTS_GUARD parts or is nested deeper than
  * `max_depth` levels. Type arguments are limited to 256 levels, because a
  * generic that calls itself with a larger type, such as `F[T[]]` inside
  * `F[T]`, would otherwise be specialized forever.
@@ -10145,7 +9964,7 @@ fn exceeds_type_limit(ty: &Type, max_depth: usize) -> bool {
     let mut parts = 0usize;
     while let Some((ty, depth)) = pending.pop() {
         parts += 1;
-        if depth > max_depth || parts > FORMAT_COUNT {
+        if depth > max_depth || parts > limits::TYPE_PARTS_GUARD {
             return true;
         }
         let depth = depth + 1;
@@ -10201,7 +10020,7 @@ struct Specializer<'a> {
     constants: &'a BTreeMap<String, Value>,
     functions: BTreeMap<String, (Id, Signature)>,
     async_ids: BTreeSet<Id>,
-    states: BTreeMap<String, (u16, Type)>,
+    states: BTreeMap<String, (u64, Type)>,
     names: BTreeMap<String, Type>,
     component_functions: BTreeMap<String, (Id, Signature)>,
     component_async: BTreeSet<Id>,
@@ -10259,9 +10078,6 @@ impl Specializer<'_> {
         let owner = resolve_type(ty, self.types, &mut vec![])?;
         if self.struct_events.iter().any(|group| group.owner == owner) {
             return Ok(());
-        }
-        if self.struct_events.len() >= FORMAT_COUNT {
-            return Err("struct event owner count limit".into());
         }
         let Type::Struct(nominal, _) = &owner else {
             return Err("invalid specialized event owner".into());
@@ -10327,7 +10143,7 @@ impl Specializer<'_> {
             if let Some(t) = &mut d.result {
                 *t = substitute(t, &bindings);
             }
-            if self.functions.len() >= FORMAT_COUNT {
+            if self.functions.len() >= limits::SPECIALIZATION_GUARD {
                 return Err("specialized function limit".into());
             }
             let sig = signature(&d, self.types)?;
@@ -10360,9 +10176,6 @@ impl Specializer<'_> {
     fn probe(&self, e: &Expr) -> Result<Option<Type>> {
         if self.templates.is_empty() {
             return Ok(None);
-        }
-        if self.names.len() > MAX_LOCALS {
-            return Err("generic inference local limit".into());
         }
         let mut functions = self.functions.clone();
         functions.extend(self.component_functions.clone());
@@ -10406,7 +10219,7 @@ impl Specializer<'_> {
                 .names
                 .iter()
                 .enumerate()
-                .map(|(i, (n, t))| (n.clone(), (i as u16, t.clone())))
+                .map(|(i, (n, t))| (n.clone(), (i as u64, t.clone())))
                 .collect(),
             constants: BTreeMap::new(),
             locals: self.names.values().cloned().collect(),
@@ -10538,7 +10351,7 @@ impl Specializer<'_> {
                 "generic instantiation of {name} does not end or its type is too large"
             ));
         }
-        if self.functions.len() >= FORMAT_COUNT {
+        if self.functions.len() >= limits::SPECIALIZATION_GUARD {
             return Err("specialized function limit".into());
         }
         let mut bindings = BTreeMap::new();
@@ -10871,6 +10684,7 @@ impl Specializer<'_> {
             Restore(BTreeMap<String, Type>),
             Labels(&'s mut [Expr]),
             LoopCondition(&'s mut Expr),
+            Condition(At, &'s mut Expr),
             Check,
         }
         let mut work = vec![Work::Block(body)];
@@ -10900,6 +10714,11 @@ impl Specializer<'_> {
                     self.expr(condition, bindings)?;
                     continue;
                 }
+                Work::Condition(from, condition) => {
+                    *at = from;
+                    self.expr(condition, bindings)?;
+                    continue;
+                }
                 Work::Labels(labels) => {
                     for label in labels {
                         self.expr(label, bindings)?;
@@ -10907,9 +10726,6 @@ impl Specializer<'_> {
                     continue;
                 }
                 Work::Check => {
-                    if self.names.len() > MAX_LOCALS {
-                        return Err("generic inference local limit".into());
-                    }
                     continue;
                 }
             };
@@ -10999,10 +10815,12 @@ impl Specializer<'_> {
                         self.expr(e, bindings)?;
                     }
                 }
-                Stmt::If(e, a, b) => {
-                    self.expr(e, bindings)?;
-                    work.push(Work::Block(b));
-                    work.push(Work::Block(a));
+                Stmt::If(branches, otherwise) => {
+                    work.push(Work::Block(otherwise));
+                    for (from, condition, body) in branches.iter_mut().rev() {
+                        work.push(Work::Block(body));
+                        work.push(Work::Condition(*from, condition));
+                    }
                 }
                 Stmt::Loop(init, condition, post, body, _) => {
                     work.push(Work::Restore(self.names.clone()));
@@ -11233,7 +11051,7 @@ fn specialize(
         .map(|(i, s)| {
             Ok((
                 s.name.clone(),
-                (i as u16, resolve_type(&s.ty, types, &mut vec![])?),
+                (i as u64, resolve_type(&s.ty, types, &mut vec![])?),
             ))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
@@ -11346,7 +11164,7 @@ fn specialize(
     while let Some((mut d, bindings)) = sp.queue.pop() {
         sp.declaration(&mut d, &bindings)?;
         concrete.push(d);
-        if concrete.len() > FORMAT_COUNT {
+        if concrete.len() > limits::SPECIALIZATION_GUARD {
             return Err("specialized function limit".into());
         }
     }
@@ -11503,10 +11321,6 @@ fn prepare_interfaces(
                 Type::Error,
             ]);
         }
-        // The tag itself consumes one of the u16-encoded struct fields.
-        if variants.len() >= FORMAT_COUNT {
-            return Err("interface variant format limit".into());
-        }
         let mut fields = vec![("_nexa_iface_tag".into(), Type::Int)];
         for (i, t) in variants.iter().enumerate() {
             fields.push((
@@ -11589,9 +11403,6 @@ fn prepare_interfaces(
         }
     }
     ast.functions.extend(generated);
-    if ast.functions.len() > FORMAT_COUNT {
-        return Err("interface dispatcher limit".into());
-    }
     Ok(())
 }
 

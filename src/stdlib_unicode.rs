@@ -1,5 +1,5 @@
 //! Bounded Unicode operations; no locale or host ICU dependency.
-use crate::{data::MAX_COLLECTION, Result, MAX_TEXT};
+use crate::Result;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -9,9 +9,6 @@ pub(super) fn normalize(s: &str, form: u8) -> Result<String> {
         for c in iter {
             let mut buf = [0; 4];
             let encoded = c.encode_utf8(&mut buf);
-            if out.len() + encoded.len() > MAX_TEXT {
-                return Err("Unicode output limit".into());
-            }
             out.push_str(encoded);
         }
         Ok(out)
@@ -28,9 +25,6 @@ pub(super) fn normalize(s: &str, form: u8) -> Result<String> {
 pub(super) fn graphemes(s: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for g in s.graphemes(true) {
-        if out.len() >= MAX_COLLECTION {
-            return Err("grapheme count limit".into());
-        }
         out.push(g.to_owned());
     }
     Ok(out)
@@ -56,8 +50,5 @@ pub(super) fn class(s: &str, kind: u8) -> bool {
 // Default full, non-Turkic folding, with compiled Unicode tables on both targets.
 pub(super) fn case_fold(s: &str) -> Result<String> {
     let out = icu_casemap::CaseMapper::new().fold_string(s).into_owned();
-    if out.len() > MAX_TEXT {
-        return Err("Unicode output limit".into());
-    }
     Ok(out)
 }

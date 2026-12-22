@@ -1,5 +1,5 @@
 //! Instance-local filesystem routing. Providers receive paths relative to their mount.
-use crate::{fs_contract::FsOp, Result, Type, Value, MAX_PATH};
+use crate::{fs_contract::FsOp, limits, Result, Type, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -34,7 +34,12 @@ pub trait FileSystemProvider: Send + Sync {
     fn call(&mut self, op: FsOp, args: &[Value]) -> Result<Value>;
 }
 const ALL: u32 = (1 << 18) - 1;
-const LIMIT: usize = crate::data::MAX_COLLECTION;
+/// One byte more than the memory budget allows, so that a larger file is refused before
+/// all of it has been read.
+#[cfg(not(target_arch = "wasm32"))]
+fn readable() -> usize {
+    (limits::allowance() / 64).saturating_add(1)
+}
 fn text(v: &Value) -> Result<&str> {
     if let Value::String(s) = v {
         Ok(s)
@@ -50,10 +55,7 @@ fn integer(v: &Value) -> Result<u64> {
     }
 }
 fn count(n: u64) -> Result<usize> {
-    usize::try_from(n)
-        .ok()
-        .filter(|n| *n <= LIMIT)
-        .ok_or_else(|| "filesystem value size limit".into())
+    usize::try_from(n).map_err(|_| "filesystem size out of range".into())
 }
 fn size(n: u64) -> Result<Value> {
     Ok(Value::Int(
@@ -76,11 +78,10 @@ fn bytes(v: &Value) -> Result<Vec<u8>> {
     }
 }
 fn byte_value(b: &[u8]) -> Result<Value> {
-    count(b.len() as u64)?;
-    Value::make(
-        Type::Slice(Arc::new(Type::Byte)),
-        b.iter().copied().map(Value::Byte).collect(),
-    )
+    limits::admit(b.len(), 64)?;
+    let mut items = limits::room(b.len())?;
+    items.extend(b.iter().copied().map(Value::Byte));
+    Value::make(Type::Slice(Arc::new(Type::Byte)), items)
 }
 fn listing(names: impl IntoIterator<Item = String>) -> Result<Value> {
     let names: Vec<_> = names
@@ -100,7 +101,7 @@ fn ok() -> Result<Value> {
 }
 /// Restricted paths deliberately reject parent traversal instead of resolving it.
 fn normalize(path: &str) -> Result<String> {
-    if path.len() > MAX_PATH || path.contains(['\0', '\\', ':', '\r', '\n']) {
+    if path.contains(['\0', '\\', ':', '\r', '\n']) {
         return Err("invalid virtual filesystem path".into());
     }
     let mut parts = Vec::new();
@@ -718,9 +719,9 @@ impl FileSystemProvider for NativeProvider {
                 }
                 let n = if op == ReadFileRange {
                     f.seek(SeekFrom::Start(integer(&a[1])?)).map_err(ioerr)?;
-                    count(integer(&a[2])?)?
+                    count(integer(&a[2])?)?.min(readable())
                 } else {
-                    LIMIT + 1
+                    readable()
                 };
                 let mut b = vec![];
                 f.take(n as u64).read_to_end(&mut b).map_err(ioerr)?;
@@ -820,9 +821,6 @@ impl FileSystemProvider for NativeProvider {
                             .into_string()
                             .map_err(|_| "non-UTF8 filename")?,
                     );
-                    if names.len() > LIMIT {
-                        return Err("directory listing limit".into());
-                    }
                 }
                 listing(names)
             }

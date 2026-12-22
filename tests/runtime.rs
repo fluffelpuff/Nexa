@@ -56,8 +56,8 @@ fn txt(s: &str) -> Value {
 }
 
 /// Returns `bool` indicating whether batch `b` (`&Batch`) contains a set patch for `node`
-/// (`u16`), `property` (`u128`) and text `value` (`&str`).
-fn has(b: &Batch, node: u16, property: u128, value: &str) -> bool {
+/// (`u64`), `property` (`u128`) and text `value` (`&str`).
+fn has(b: &Batch, node: u64, property: u128, value: &str) -> bool {
     b.patches.contains(&Patch::Set {
         node,
         property: id(property),
@@ -65,9 +65,9 @@ fn has(b: &Batch, node: u16, property: u128, value: &str) -> bool {
     })
 }
 
-/// Dispatches the click event to node `node` (`u16`) in generation `g` (`u64`) of mutable VM
+/// Dispatches the click event to node `node` (`u64`) in generation `g` (`u64`) of mutable VM
 /// `v` (`&mut Vm`). Returns `Execution` and may change VM state or start a host request.
-fn click(v: &mut Vm, g: u64, node: u16) -> Execution {
+fn click(v: &mut Vm, g: u64, node: u64) -> Execution {
     v.dispatch(
         g,
         node,

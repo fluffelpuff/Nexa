@@ -27,9 +27,9 @@ async function check() {
     addEventListener('error', event => errors.push(event.message));
     const wait = ms => new Promise(done => setTimeout(done, ms));
     const lines = () => [...document.querySelectorAll('h2, p')].map(element => element.textContent);
-    const shows = async expected => {
+    const shows = async (expected, times = 1) => {
         for (let i = 0; i < 200; i++) {
-            if (lines().includes(expected)) return;
+            if (lines().filter(line => line === expected).length >= times) return;
             await wait(50);
         }
         throw Error(`"${expected}" not shown; page: ${lines().join(' | ')}; ${errors.join('; ')}`);
@@ -54,8 +54,11 @@ async function check() {
         click('Add 10 from Angular');
         await shows('Count: 14');
         await shows('More than ten');
-        // A program that links a library the host supplied without naming its path.
-        await shows('Tripled: 42');
+        // A program that links a library the host supplied without naming its path, and
+        // the same program with the library inside.
+        await shows('Tripled: 42', 2);
+        // Arguments and environment variables the page passes; index 0 is the program itself.
+        await shows('Arguments: 3, city: Köln');
         // A program that uses a feature the application switched off is stopped.
         for (let i = 0; i < 200 && !lines().some(line => line.startsWith('Stopped: ')); i++) await wait(50);
         const stopped = lines().find(line => line.startsWith('Stopped: '));

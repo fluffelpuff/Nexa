@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { value } from '../dist/codec.js';
 import { browserFetchProvider, callNetworkProvider, networkOperations, networkRequest, networkResult, permissionTarget } from '../dist/network.js';
+import { NETWORK_MESSAGE_BYTES } from '../dist/limits.js';
 const base=0x4e455841535444000000000000005100n;
 const signal=()=>new AbortController().signal;
 const get=(url,restricted=true,awaited=true)=>({functionId:base+1n,sequence:1n,origin:null,args:[value('bool',restricted),value('bool',awaited),value('string',url)]});
@@ -32,7 +33,7 @@ test('browser provider reads local HTTP, denies redirects, and bounds response b
     const server=createServer((req,res)=>{
         if(req.url==='/redirect'){res.writeHead(302,{Location:'/redirected'});res.end();}
         else if(req.url==='/redirected'){redirected++;res.end('wrong');}
-        else if(req.url==='/large'){res.end(Buffer.alloc(65536));}
+        else if(req.url==='/large'){res.end(Buffer.alloc(NETWORK_MESSAGE_BYTES+1));}
         else {res.writeHead(200,{'X-Nexa':'yes'});res.end('Nexa');}
     });
     server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -44,7 +45,7 @@ test('browser provider reads local HTTP, denies redirects, and bounds response b
         const result=await callNetworkProvider(req,provider,signal());
         assert.equal(result.value[0],200n);assert.deepEqual(result.value[2],[78,101,120,97]);
         await assert.rejects(callNetworkProvider(get(origin+'/redirect'),provider,signal()));assert.equal(redirected,0);
-        await assert.rejects(callNetworkProvider(get(origin+'/large'),provider,signal()),/collection limit/);
+        await assert.rejects(callNetworkProvider(get(origin+'/large'),provider,signal()),/limit of the host/);
     }finally{server.closeAllConnections();server.close();await once(server,'close');}
 });
 

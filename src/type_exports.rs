@@ -173,7 +173,7 @@ pub fn normalize(
     ) -> Result<Type> {
         enum Step<'a> {
             Visit(&'a Type),
-            Array(u16),
+            Array(u64),
             Slice,
             Optional,
             Map,
@@ -275,7 +275,7 @@ pub fn instantiate(t: &Type, args: Vec<Type>) -> Result<Type> {
     fn subst(t: &Type, b: &BTreeMap<String, Type>) -> Type {
         enum Step<'a> {
             Visit(&'a Type),
-            Array(u16),
+            Array(u64),
             Slice,
             Optional,
             Map,
@@ -357,7 +357,7 @@ pub(crate) fn validate_template(t: &Type) -> Result<()> {
     while let Some(ty) = pending.pop() {
         match ty {
             Type::Struct(n, fields) => {
-                if !valid_name(n) || fields.len() > MAX_LOCALS {
+                if !valid_name(n) {
                     return Err("invalid generic wire type".into());
                 }
                 for (name, _) in fields.iter() {
@@ -373,9 +373,6 @@ pub(crate) fn validate_template(t: &Type) -> Result<()> {
                 pending.push(k);
             }
             Type::Tuple(ts) => {
-                if ts.len() > MAX_LOCALS {
-                    return Err("generic wire tuple limit".into());
-                }
                 pending.extend(ts.iter().rev());
             }
             _ => {}
@@ -385,7 +382,7 @@ pub(crate) fn validate_template(t: &Type) -> Result<()> {
     let Type::Struct(name, fields) = t else {
         return Err("expected generic struct".into());
     };
-    if !valid_name(name) || fields.len() > MAX_LOCALS {
+    if !valid_name(name) {
         return Err("generic type declaration limit".into());
     }
     let mut names = BTreeSet::new();
@@ -409,13 +406,7 @@ pub(crate) fn validate_template(t: &Type) -> Result<()> {
         while let Some(ty) = pending.pop() {
             match ty {
                 Type::Struct(n, f) if f.is_empty() && params.iter().any(|(p, _)| p == n) => {}
-                Type::Array(n, e) => {
-                    if *n as usize > data::MAX_COLLECTION {
-                        return Err("generic array limit".into());
-                    }
-                    pending.push(e);
-                }
-                Type::Slice(e) | Type::Optional(e) => pending.push(e),
+                Type::Array(_, e) | Type::Slice(e) | Type::Optional(e) => pending.push(e),
                 Type::Map(k, v) => {
                     if !k.key()
                         && !matches!(k.as_ref(), Type::Struct(n, f) if f.is_empty() && params.iter().any(|(p, c)| p == n && c == "comparable"))
@@ -426,7 +417,7 @@ pub(crate) fn validate_template(t: &Type) -> Result<()> {
                     pending.push(k);
                 }
                 Type::Tuple(ts) => {
-                    if ts.len() < 2 || ts.len() > MAX_LOCALS {
+                    if ts.len() < 2 {
                         return Err("generic tuple limit".into());
                     }
                     pending.extend(ts.iter().rev());
@@ -487,23 +478,21 @@ fn verify_contract(path: &str, c: &TypeExport) -> Result<()> {
     let tagged = fields
         .first()
         .is_some_and(|(n, t)| n == "_nexa_iface_tag" && t == &Type::Int);
-    if tagged != c.interface
-        || (!c.interface && !c.methods.is_empty())
-        || c.methods.len() > MAX_LOCALS
-    {
+    if tagged != c.interface || (!c.interface && !c.methods.is_empty()) {
         return Err("invalid exported interface contract".into());
     }
     if c.interface
-        && (fields.len() > FORMAT_COUNT
-            || fields.iter().skip(1).enumerate().any(|(i, (n, t))| {
-                n != &format!("_nexa_iface_{i}") || !matches!(t, Type::Optional(_))
-            }))
+        && fields
+            .iter()
+            .skip(1)
+            .enumerate()
+            .any(|(i, (n, t))| n != &format!("_nexa_iface_{i}") || !matches!(t, Type::Optional(_)))
     {
         return Err("invalid interface variant table".into());
     }
     let mut methods = BTreeSet::new();
     for (n, sig) in &c.methods {
-        if !valid_name(n) || !methods.insert(n) || sig.args.len() >= MAX_LOCALS {
+        if !valid_name(n) || !methods.insert(n) {
             return Err("invalid interface method".into());
         }
         for t in sig.args.iter().chain(sig.result.iter()) {
@@ -523,9 +512,6 @@ pub(crate) fn method_name(ty: &str, name: &str) -> String {
 /// rejects invalid library identity, oversized or duplicate contracts, missing
 /// interface dispatchers, undeclared dependencies, and invalid imported contracts.
 pub(crate) fn verify(m: &Module) -> Result<()> {
-    if m.type_exports.len() > FORMAT_COUNT || m.type_imports.len() > FORMAT_COUNT {
-        return Err("type contract limit".into());
-    }
     if let Some(path) = &m.identity {
         if !m.library || !valid_import_path(path) || stdlib::reserved_path(path) {
             return Err("invalid library identity".into());

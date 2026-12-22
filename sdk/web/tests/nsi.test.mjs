@@ -124,8 +124,8 @@ test('SDK services NSI, retains prepared replies, and reconciles committed event
                             if (pending === 2n && blocked) { blocked = false; throw Error('synchronous host call still pending'); }
                             pending = 0n; return encodeValues(decodeValues(r), new Writer().u8(0));
                         }
-                        case 'nexa_pending_requests': return pending ? new Writer().u16(1).uint(pending, 8).finish() : new Writer().u16(0).finish();
-                        case 'nexa_ui_take': return new Writer().uint(0n, 8).u16(0).finish();
+                        case 'nexa_pending_requests': return pending ? new Writer().uint(1n, 8).uint(pending, 8).finish() : new Writer().uint(0n, 8).finish();
+                        case 'nexa_ui_take': return new Writer().uint(0n, 8).uint(0n, 8).finish();
                         case 'nexa_nsi_subscriptions': return subscribed ? putRow(new Writer().u8(1).uint(subscribed === HOST_READY ? 2n : 1n, 8), subscribed).finish() : Uint8Array.of(1);
                         case 'nexa_nsi_event_enqueue': {
                             const r = new Reader(call.input); assert.equal(r.uint(8), subscribed === HOST_READY ? 2n : 1n);

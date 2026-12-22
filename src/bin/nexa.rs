@@ -68,7 +68,8 @@ fn load_dynamic_libraries(
     if root.1 {
         return Err("root must be an app".into());
     }
-    let result = dynamic_loader::resolve(root_path, &root, explicit)?;
+    let contained = binary::nxbf::contained_libraries(bytes)?;
+    let result = dynamic_loader::resolve(root_path, &root, &contained, explicit)?;
     if let Some((name, reason)) = result.missing.iter().next() {
         return Err(format!("missing library: {name}: {reason}"));
     }
@@ -121,7 +122,14 @@ fn declared_host(
 /// source or binary files, writes a new compiled file, prints results or starts the interactive
 /// console. Output files or terminal output may remain after a failure.
 fn run() -> Result<()> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| format!("argument is not valid UTF-8: {}", a.to_string_lossy()))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter();
     #[cfg(feature = "compiler-cli")]
     let usage =
         "usage: nexac compile|fmt|verify|disasm|link-check|exports|std-list|bundle-list ...";
@@ -150,6 +158,12 @@ fn run() -> Result<()> {
     let mut fs_mode: Option<String> = None;
     let mut net_mode: Option<String> = None;
     #[cfg(feature = "runtime-cli")]
+    let mut env_mode: Option<String> = None;
+    #[cfg(feature = "runtime-cli")]
+    let mut env_names = Vec::<String>::new();
+    #[cfg(feature = "runtime-cli")]
+    let mut program_arguments = Vec::<String>::new();
+    #[cfg(feature = "runtime-cli")]
     let mut net_permissions = Vec::<String>::new();
     #[cfg(feature = "runtime-cli")]
     let mut fs_shares: Vec<(bool, String)> = vec![];
@@ -158,6 +172,8 @@ fn run() -> Result<()> {
     let mut libs = vec![];
     let mut output = None;
     let mut library = false;
+    #[cfg(feature = "compiler-cli")]
+    let mut static_libs = std::collections::BTreeSet::new();
     #[cfg(feature = "compiler-cli")]
     let mut standalone = false;
     #[cfg(feature = "compiler-cli")]
@@ -285,6 +301,37 @@ fn run() -> Result<()> {
                 net_mode = Some(mode);
             }
             #[cfg(feature = "runtime-cli")]
+            "--" => {
+                if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
+                    return Err("program arguments require run, console or ui-preview".into());
+                }
+                program_arguments = args.by_ref().collect();
+            }
+            #[cfg(feature = "runtime-cli")]
+            "--env-mode" => {
+                let mode = args.next().ok_or("missing environment mode")?;
+                if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
+                    return Err("--env-mode requires run, console or ui-preview".into());
+                }
+                if !matches!(mode.as_str(), "full" | "restricted" | "disabled")
+                    || env_mode.is_some()
+                {
+                    return Err("invalid or duplicate environment mode".into());
+                }
+                env_mode = Some(mode);
+            }
+            #[cfg(feature = "runtime-cli")]
+            "--env" => {
+                if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
+                    return Err("--env requires run, console or ui-preview".into());
+                }
+                let name = args.next().ok_or("missing environment variable name")?;
+                if name.is_empty() || name.contains('=') {
+                    return Err("--env expects the name of a variable".into());
+                }
+                env_names.push(name);
+            }
+            #[cfg(feature = "runtime-cli")]
             "--allow-connect" => {
                 if !matches!(command.as_str(), "run" | "ui-preview" | "console") {
                     return Err("--allow-connect requires run or ui-preview".into());
@@ -330,12 +377,16 @@ fn run() -> Result<()> {
             #[cfg(feature = "payload-cli")]
             "--lib" => return Err("payload VM uses only embedded Nexa libraries".into()),
             #[cfg(not(feature = "payload-cli"))]
-            "--lib" => {
+            option @ ("--lib" | "--static-lib") => {
                 #[cfg(feature = "compiler-cli")]
                 {
+                    let contained = option == "--static-lib";
+                    if contained && command != "compile" {
+                        return Err("--static-lib requires compile".into());
+                    }
                     let path = args.next().ok_or("missing .nxdynlb path")?;
                     if Path::new(&path).extension().and_then(|s| s.to_str()) != Some("nxdynlb") {
-                        return Err("--lib expects a .nxdynlb file, not alias=path".into());
+                        return Err(format!("{option} expects a .nxdynlb file, not alias=path"));
                     }
                     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
                     let module = binary::decode(&bytes)?;
@@ -352,13 +403,19 @@ fn run() -> Result<()> {
                             "{path}: invalid or duplicate library identity {identity}"
                         ));
                     }
+                    if contained {
+                        static_libs.insert(identity.clone());
+                    }
                     libs.push((identity, bytes));
                 }
                 #[cfg(not(feature = "compiler-cli"))]
                 {
+                    if option != "--lib" {
+                        return Err("--static-lib requires nexac compile".into());
+                    }
                     let path = args.next().ok_or("missing .nxdynlb path")?;
                     if Path::new(&path).extension().and_then(|s| s.to_str()) != Some("nxdynlb") {
-                        return Err("--lib expects a .nxdynlb file, not alias=path".into());
+                        return Err(format!("{option} expects a .nxdynlb file, not alias=path"));
                     }
                     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
                     let identity = binary::read_linking_metadata(&bytes)?
@@ -372,7 +429,7 @@ fn run() -> Result<()> {
                 let s = args.next().ok_or("missing node:event")?;
                 let (n, id) = s.split_once(':').ok_or("expected node:event")?;
                 event = Some((
-                    n.parse::<u16>().map_err(|_| "invalid node")?,
+                    n.parse::<u64>().map_err(|_| "invalid node")?,
                     Id::parse(id)?,
                 ));
             }
@@ -442,8 +499,27 @@ fn run() -> Result<()> {
         }
     }
     #[cfg(feature = "runtime-cli")]
-    let configure_fs = |vm: &mut Vm, standalone: bool| -> Result<()> {
+    if !env_names.is_empty() && env_mode.as_deref() != Some("restricted") {
+        return Err("--env requires --env-mode restricted".into());
+    }
+    #[cfg(feature = "runtime-cli")]
+    let configure_vm = |vm: &mut Vm, program: &str, standalone: bool| -> Result<()> {
+        use nexa::launch::Environment;
         vm.disable_features(&disabled_features)?;
+        vm.set_arguments(program, &program_arguments)?;
+        vm.set_environment(match env_mode.as_deref() {
+            Some("disabled") => None,
+            Some("restricted") => Some(Environment::of_process(|name| {
+                env_names.iter().any(|n| {
+                    if cfg!(windows) {
+                        n.to_uppercase() == name.to_uppercase()
+                    } else {
+                        n == name
+                    }
+                })
+            })?),
+            _ => Some(Environment::of_process(|_| true)?),
+        })?;
         network_host::register(vm)?;
         if let Some(mode) = &net_mode {
             vm.set_network_mode(nexa::network::NetworkMode::parse(mode)?)?;
@@ -604,8 +680,17 @@ fn run() -> Result<()> {
                 sources.push(String::from_utf8(b).map_err(|_| "source utf8")?);
             }
             let refs: Vec<_> = sources.iter().map(String::as_str).collect();
+            // The compiler needs every library by name, also those inside others.
+            let known_libs = nexa::linker::with_contained(&libs)?;
+            // Contained libraries are no dynamic ones. The linker below checks the rest,
+            // so the compiler must not reject them for this feature.
+            let checked_features: Vec<String> = disabled_features
+                .iter()
+                .filter(|name| library || static_libs.is_empty() || *name != "dynlibs")
+                .cloned()
+                .collect();
             let language = language.ok_or("expected source files")?;
-            let m = if assembly == Some(true) {
+            let mut m = if assembly == Some(true) {
                 let disabled = compiler::compiler_profile(&disabled_features)?;
                 features::require_compiler_feature(&disabled, "assembly")?;
                 if !definitions.is_empty() {
@@ -615,7 +700,7 @@ fn run() -> Result<()> {
                     &refs,
                     library,
                     module_path.as_deref(),
-                    &libs,
+                    &known_libs,
                     &registry,
                     library_version,
                     wasm_target,
@@ -647,46 +732,54 @@ fn run() -> Result<()> {
                         &refs,
                         library,
                         module_path.as_deref(),
-                        &libs,
+                        &known_libs,
                         &registry,
                         language,
                         library_version,
                         config.as_deref(),
                         &definitions,
                         &directories,
-                        &disabled_features,
+                        &checked_features,
                     )
                 } else if !library && !standalone && module_path.is_none() {
                     compiler::compile_application_binary(
                         &refs,
-                        &libs,
+                        &known_libs,
                         &registry,
                         language,
                         &definitions,
                         &directories,
-                        &disabled_features,
+                        &checked_features,
                     )
                 } else {
                     compiler::compile_with_feature_profile(
                         &refs,
                         library,
                         module_path.as_deref(),
-                        &libs,
+                        &known_libs,
                         &registry,
                         language,
                         library_version,
                         config.as_deref(),
                         &definitions,
                         &directories,
-                        &disabled_features,
+                        &checked_features,
                     )
                 };
                 compiled.map_err(|e| compiler::name_sources(&e, &positional))?
             };
-            let bytes = if let Some(target) = standalone_target.as_deref().filter(|_| standalone) {
-                standalone_elf::compile(target, &binary::nxbf::encode_module(&m)?, &libs)?
-            } else {
+            // Assembly already carries the whole profile.
+            m.execution.disabled_features = compiler::compiler_profile(&disabled_features)?;
+            let bytes = if static_libs.is_empty() {
                 binary::nxbf::encode_module(&m)?
+            } else {
+                nexa::static_link::link(&m, &libs, &static_libs)?
+            };
+            let bytes = if let Some(target) = standalone_target.as_deref().filter(|_| standalone) {
+                libs.retain(|(path, _)| !static_libs.contains(path));
+                standalone_elf::compile(target, &bytes, &libs)?
+            } else {
+                bytes
             };
             // Use exclusive creation to avoid overwriting an existing compiled artifact.
             let mut options = fs::OpenOptions::new();
@@ -734,11 +827,12 @@ fn run() -> Result<()> {
             }
             match command.as_str() {
                 "verify" => {
-                    #[cfg(feature = "compiler-cli")]
-                    let m = binary::nxbf::decode_verified(&bytes)?;
-                    #[cfg(not(feature = "compiler-cli"))]
-                    let m = binary::decode(&bytes)?;
-                    println!("valid NXBF: {} functions", m.functions.len());
+                    let (m, contained) = binary::nxbf::decode_with_libraries(&bytes)?;
+                    print!("valid NXBF: {} functions", m.functions.len());
+                    if !contained.is_empty() {
+                        print!(", {} contained libraries", contained.len());
+                    }
+                    println!();
                 }
                 "link-check" => {
                     #[cfg(feature = "runtime-cli")]
@@ -805,11 +899,11 @@ fn run() -> Result<()> {
                     }
                 }
                 "disasm" => {
-                    #[cfg(feature = "compiler-cli")]
-                    let m = binary::nxbf::decode_verified(&bytes)?;
-                    #[cfg(not(feature = "compiler-cli"))]
-                    let m = binary::decode(&bytes)?;
+                    let (m, contained) = binary::nxbf::decode_with_libraries(&bytes)?;
                     println!("{m:#?}");
+                    for (_, library) in contained {
+                        println!("{library:#?}");
+                    }
                 }
                 #[cfg(feature = "runtime-cli")]
                 "console" => {
@@ -825,7 +919,7 @@ fn run() -> Result<()> {
                         explicit_entry,
                         host,
                         &mut providers,
-                        |vm| configure_fs(vm, true),
+                        |vm| configure_vm(vm, &positional[0], true),
                     )?;
                 }
                 #[cfg(feature = "runtime-cli")]
@@ -838,7 +932,7 @@ fn run() -> Result<()> {
                             ..host
                         },
                     )?;
-                    configure_fs(&mut vm, false)?;
+                    configure_vm(&mut vm, &positional[0], false)?;
                     vm.set_nsi_providers(vec![])?;
                     vm.mount()?;
                     let batch = vm.take_patches();
@@ -902,7 +996,7 @@ fn run() -> Result<()> {
                             ..host
                         },
                     )?;
-                    configure_fs(&mut vm, true)?;
+                    configure_vm(&mut vm, &positional[0], true)?;
                     providers.configure_vm(&mut vm)?;
                     // Keep the original execution path for applications without foreign bindings.
                     #[cfg(feature = "vmscript")]

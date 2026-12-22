@@ -13,9 +13,6 @@ pub(super) fn compile(pattern: &str) -> Result<Regex> {
 pub(super) fn find_all(re: &Regex, s: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for m in re.find_iter(s) {
-        if out.len() == crate::data::MAX_COLLECTION {
-            return Err("regex result exceeds slice format".into());
-        }
         out.push(m.as_str().to_owned());
     }
     Ok(out)
@@ -24,9 +21,6 @@ pub(super) fn find_all(re: &Regex, s: &str) -> Result<Vec<String>> {
 pub(super) fn split(re: &Regex, s: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for field in re.split(s) {
-        if out.len() == crate::data::MAX_COLLECTION {
-            return Err("regex result exceeds slice format".into());
-        }
         out.push(field.to_owned());
     }
     Ok(out)
@@ -35,16 +29,9 @@ pub(super) fn split(re: &Regex, s: &str) -> Result<Vec<String>> {
 pub(super) fn capture(re: &Regex, s: &str) -> Result<Vec<String>> {
     // Group zero is the entire match. Missing optional groups are empty strings.
     let mut out = Vec::new();
-    let mut remaining = crate::data::MAX_VALUE_BYTES;
     if let Some(c) = re.captures(s) {
         for m in c.iter() {
             let text = m.map_or("", |m| m.as_str());
-            if out.len() == crate::data::MAX_COLLECTION {
-                return Err("regex result exceeds slice format".into());
-            }
-            remaining = remaining
-                .checked_sub(text.len())
-                .ok_or("regex result value size limit")?;
             out.push(text.to_owned());
         }
     }

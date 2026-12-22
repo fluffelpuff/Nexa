@@ -142,7 +142,6 @@ pub struct ForeignBinding {
 pub fn relative(path: &str) -> Result<String> {
     let path = path.strip_suffix('/').unwrap_or(path);
     if path.is_empty()
-        || path.len() > MAX_PATH
         || path.contains('\\')
         || path.contains(':')
         || path.contains('\0')
@@ -234,7 +233,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
     if m.execution.source_features.is_none() || (m.library && m.identity.is_none()) {
         return Err("foreign binary sections require a native source module".into());
     }
-    limits::count16(bindings.len()).map_err(|_| "foreign block count overflow")?;
     let mut blocks = BTreeSet::new();
     let mut registry = contracts::Registry::default();
     let mut total = 0usize;
@@ -245,10 +243,7 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
             || b.block != Id::symbol("foreign-block", &b.namespace)
             || !blocks.insert(b.block)
             || b.files.is_empty()
-            || limits::count16(b.files.len()).is_err()
             || b.functions.is_empty()
-            || b.functions.len() > MAX_CONTRACTS
-            || b.callbacks.len() > MAX_CONTRACTS
         {
             return Err("invalid foreign binding".into());
         }
@@ -285,7 +280,7 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         }
         total = limits::add_size(total, bytes).map_err(|_| "foreign source size overflow")?;
         for c in &b.functions {
-            if c.id != Id::symbol(&b.namespace, &c.name) || c.signature.args.len() > MAX_CONTRACTS {
+            if c.id != Id::symbol(&b.namespace, &c.name) {
                 return Err("invalid foreign export contract".into());
             }
             registry.register_function(HostFunction {
@@ -312,7 +307,6 @@ pub(crate) fn verify(m: &Module) -> Result<()> {
         let mut callbacks = BTreeSet::new();
         for c in &b.callbacks {
             if !callbacks.insert(c.id)
-                || c.signature.args.len() > MAX_CONTRACTS
                 || !m.functions.iter().any(|f| {
                     f.id == c.id
                         && f.name == c.name

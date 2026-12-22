@@ -106,10 +106,11 @@ pub(crate) fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>> {
 }
 
 pub(crate) fn bytes(length: i64) -> Result<Zeroizing<Vec<u8>>> {
-    if !(1..=crate::data::MAX_COLLECTION as i64).contains(&length) {
-        return Err("random byte length limit".into());
+    let length = crate::limits::length(length)?;
+    if length == 0 {
+        return Err("random byte length must be positive".into());
     }
-    let mut out = Zeroizing::new(vec![0; length as usize]);
+    let mut out = Zeroizing::new(crate::limits::zeros(length)?);
     rng()?.fill_bytes(&mut out);
     Ok(out)
 }

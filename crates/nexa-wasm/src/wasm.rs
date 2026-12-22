@@ -4,6 +4,7 @@
 //! Each thread owns a session with staged inputs and a linked VM. The host
 //! exchanges bounded byte payloads and numeric transport status codes.
 use crate::{
+    limits::with_load_budget,
     linker::Program,
     vm::{Execution, HostCapabilities, Limits, MemoryLimits, Vm},
     *,
@@ -21,6 +22,8 @@ struct Session {
     memory: MemoryLimits,
     shared_fuel: Option<u64>,
     shared_memory: Option<u64>,
+    /// Logical bytes that reading and linking the staged binaries may use.
+    load: Option<u64>,
     host: HostCapabilities,
     nsi_functions: Vec<(contracts::NsiFunction, String)>,
     nsi_events: Vec<(contracts::NsiEvent, String)>,
@@ -43,6 +46,7 @@ impl Session {
             memory: MemoryLimits::default(),
             shared_fuel: None,
             shared_memory: None,
+            load: None,
             host: HostCapabilities::default(),
             nsi_functions: vec![],
             nsi_events: vec![],
@@ -220,7 +224,7 @@ pub extern "C" fn nexa_load_app_as(profile: u32) -> u32 {
     })
 }
 
-/// Stages a library from the input buffer, encoded as a little-endian u16 alias length, UTF-8 alias and
+/// Stages a library from the input buffer, encoded as a little-endian u64 alias length, UTF-8 alias and
 /// binary payload. An alias length of zero takes the identity the library declares. Returns `u32`
 /// status 0 or 1. Rejects invalid or duplicate aliases, malformed binaries, non-libraries,
 /// mismatched declared identities and calls after linking.
@@ -232,22 +236,15 @@ pub extern "C" fn nexa_add_library() -> u32 {
         if s.vm.is_some() {
             return Err("already linked".into());
         }
-        // Read the alias length before slicing so malformed host payloads are rejected safely.
-        let n = u16::from_le_bytes(
-            s.input
-                .get(..2)
-                .ok_or("missing alias length")?
-                .try_into()
-                .map_err(|_| "alias length")?,
-        ) as usize;
-        let alias = std::str::from_utf8(s.input.get(2..2 + n).ok_or("truncated alias")?)
+        let (alias, bytes) = prefixed(&s.input).ok_or("invalid alias length")?;
+        let n = alias.len();
+        let alias = std::str::from_utf8(alias)
             .map_err(|_| "invalid alias utf8")?
             .to_owned();
         // Reject duplicate aliases to keep library resolution unambiguous.
         if n != 0 && (!valid_import_path(&alias) || s.libs.iter().any(|(a, _)| a == &alias)) {
             return Err("invalid/duplicate alias".into());
         }
-        let bytes = s.input.get(2 + n..).ok_or("missing binary")?;
         let module = binary::decode(bytes)?;
         foreign::verify_wasm_target(&module)?;
         if !module.library {
@@ -315,14 +312,15 @@ pub extern "C" fn nexa_set_memory_limits() -> u32 {
     })
 }
 
-/// Sets optional VM-wide fuel and logical memory caps, before linking only.
+/// Sets optional VM-wide fuel and logical memory caps and the load budget for reading
+/// and linking the staged binaries, before linking only.
 /// Each field is a presence byte followed by a little-endian u64. An absent
 /// field must have a zero payload; a present zero is a real zero allowance.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn nexa_set_shared_budgets() -> u32 {
     consume_input(|s| {
-        if s.vm.is_some() || s.input.len() != 18 {
+        if s.vm.is_some() || s.input.len() != 27 {
             return Err("invalid shared budget configuration".into());
         }
         fn decode(field: &[u8]) -> Result<Option<u64>> {
@@ -338,9 +336,11 @@ pub extern "C" fn nexa_set_shared_budgets() -> u32 {
             }
         }
         let fuel = decode(&s.input[..9])?;
-        let memory = decode(&s.input[9..])?;
+        let memory = decode(&s.input[9..18])?;
+        let load = decode(&s.input[18..])?;
         s.shared_fuel = fuel;
         s.shared_memory = memory;
+        s.load = load;
         Ok(vec![])
     })
 }
@@ -376,11 +376,10 @@ pub extern "C" fn nexa_link(fuel: u32) -> u32 {
         if s.vm.is_some() {
             return Err("already linked".into());
         }
-        let p = Program::link_with_registry(
-            s.app.as_ref().ok_or("app missing")?,
-            &s.libs,
-            &s.registry,
-        )?;
+        let app = s.app.as_ref().ok_or("app missing")?;
+        let p = with_load_budget(s.load, || {
+            Program::link_with_registry(app, &s.libs, &s.registry)
+        })?;
         for op in p.system_instructions() {
             if let Op::SubscribeNSI(e, _) = op {
                 if !s.nsi_events.iter().any(|(c, _)| c == e) {
@@ -404,6 +403,7 @@ pub extern "C" fn nexa_link(fuel: u32) -> u32 {
         )?;
         vm.set_shared_memory_budget(s.shared_memory)?;
         vm.set_shared_fuel_budget(s.shared_fuel);
+        vm.set_arguments("web://", &[])?;
         s.vm = Some(vm);
         // Release staged inputs only after linking and VM initialization succeed.
         s.app = None;
@@ -530,7 +530,7 @@ pub extern "C" fn nexa_register_contract() -> u32 {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn nexa_register_host_handlers() -> u32 {
-    consume_input_with_limit(Some(FORMAT_COUNT * 16), |s| {
+    consume_input(|s| {
         if s.input.len() % 16 != 0 {
             return Err("invalid host handler IDs".into());
         }
@@ -564,6 +564,61 @@ pub extern "C" fn nexa_disable_features() -> u32 {
         s.vm.as_mut()
             .ok_or("not linked")?
             .disable_features(&names)?;
+        Ok(vec![])
+    })
+}
+
+/// Splits input that begins with a little-endian `u64` length into the bytes of that
+/// length and the rest.
+fn prefixed(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (length, rest) = input.split_first_chunk::<8>()?;
+    rest.split_at_checked(usize::try_from(u64::from_le_bytes(*length)).ok()?)
+}
+
+/// Splits input into strings, each a `u64` little-endian byte length and UTF-8 bytes.
+fn strings(mut input: &[u8]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    while !input.is_empty() {
+        let (text, rest) = prefixed(input).ok_or("invalid string list")?;
+        out.push(
+            std::str::from_utf8(text)
+                .map_err(|_| "string list utf8")?
+                .to_owned(),
+        );
+        input = rest;
+    }
+    Ok(out)
+}
+
+/// Sets the program arguments of the linked VM: the program name, then the arguments.
+/// Input is a string list. Fails once the program has read its arguments.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn nexa_set_arguments() -> u32 {
+    consume_input(|s| {
+        let list = strings(&s.input)?;
+        let (program, arguments) = list.split_first().ok_or("missing program name")?;
+        s.vm.as_mut()
+            .ok_or("not linked")?
+            .set_arguments(program, arguments)?;
+        Ok(vec![])
+    })
+}
+
+/// Replaces the environment variables of the linked VM. Input is a string list of
+/// alternating names and values. Fails once the program has used its environment.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn nexa_set_environment() -> u32 {
+    consume_input(|s| {
+        let list = strings(&s.input)?;
+        if list.len() % 2 != 0 {
+            return Err("environment variable without a value".into());
+        }
+        let variables = nexa::launch::Environment::new(list.chunks(2).map(|v| (&v[0], &v[1])))?;
+        s.vm.as_mut()
+            .ok_or("not linked")?
+            .set_environment(Some(variables))?;
         Ok(vec![])
     })
 }
@@ -715,7 +770,7 @@ pub extern "C" fn nexa_network_configure() -> u32 {
     })
 }
 
-/// Share raw bytes as one VM-owned file. Header: rights byte, u16 path length, UTF-8 path.
+/// Share raw bytes as one VM-owned file. Header: rights byte, u64 path length, UTF-8 path.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn nexa_fs_share_file() -> u32 {
@@ -727,21 +782,16 @@ pub extern "C" fn nexa_fs_share_file() -> u32 {
         }
         #[cfg(not(feature = "without-fs"))]
         {
-            if s.input.len() < 3 || s.input[0] > 1 {
-                return Err("invalid filesystem file header".into());
-            }
-            let end = 3 + u16::from_le_bytes([s.input[1], s.input[2]]) as usize;
-            let path =
-                std::str::from_utf8(s.input.get(3..end).ok_or("invalid filesystem file path")?)
-                    .map_err(|_| "filesystem path utf8")?;
-            let data = s
-                .input
-                .get(end..)
-                .ok_or("invalid filesystem file payload")?
-                .to_vec();
+            let (writable, rest) = match s.input.split_first() {
+                Some((rights @ (0 | 1), rest)) => (*rights == 1, rest),
+                _ => return Err("invalid filesystem file header".into()),
+            };
+            let (path, data) = prefixed(rest).ok_or("invalid filesystem file path")?;
+            let path = std::str::from_utf8(path).map_err(|_| "filesystem path utf8")?;
+            let data = data.to_vec();
             s.vm.as_mut()
                 .ok_or("not linked")?
-                .share_file(path, data, s.input[0] == 1)?;
+                .share_file(path, data, writable)?;
             Ok(vec![])
         }
     })
@@ -907,19 +957,16 @@ pub extern "C" fn nexa_nsi_subscriptions() -> u32 {
 }
 
 /// Delivers a host event the program declares to its subscriptions; the handlers
-/// run at the next poll. Input: little-endian `u16` name length, the UTF-8 name
+/// run at the next poll. Input: little-endian `u64` name length, the UTF-8 name
 /// `alias::name`, then the encoded arguments. Writes the number of subscriptions
 /// that received it as a little-endian `u32`.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn nexa_host_event() -> u32 {
     consume_input(|s| {
-        let b = &s.input;
-        let length =
-            u16::from_le_bytes(b.get(..2).ok_or("name")?.try_into().map_err(|_| "name")?) as usize;
-        let name = std::str::from_utf8(b.get(2..2 + length).ok_or("name")?)
-            .map_err(|_| "event name utf8")?;
-        let args = read_values(&b[2 + length..])?;
+        let (name, args) = prefixed(&s.input).ok_or("name")?;
+        let name = std::str::from_utf8(name).map_err(|_| "event name utf8")?;
+        let args = read_values(args)?;
         let count =
             s.vm.as_mut()
                 .ok_or("not linked")?
@@ -1009,7 +1056,7 @@ pub extern "C" fn nexa_abi_version() -> u32 {
     crate::ABI_VERSION_CODE
 }
 
-/// Exact source pairing for the ABI 1.0.0 release candidate.
+/// Exact source pairing for the ABI.
 ///
 /// Writes the embedded source-pairing fingerprint as UTF-8 bytes without trailing whitespace to
 /// the output buffer. Returns `u32` status 0. Does not require a linked VM.
@@ -1032,7 +1079,7 @@ pub extern "C" fn nexa_abi_fingerprint() -> u32 {
 pub extern "C" fn nexa_requirements() -> u32 {
     operation(|s| {
         let app = s.app.as_ref().ok_or("app missing")?;
-        let required = Program::requirements(app, &s.libs)?;
+        let required = with_load_budget(s.load, || Program::requirements(app, &s.libs))?;
         Ok(contracts::write(&required).into_bytes())
     })
 }
@@ -1089,7 +1136,7 @@ pub extern "C" fn nexa_ui_take() -> u32 {
     })
 }
 
-/// Dispatches a UI event from the input buffer: little-endian generation (`u64`), node (`u16`),
+/// Dispatches a UI event from the input buffer: little-endian generation (`u64`), node (`u64`),
 /// event ID (`u128`) and encoded arguments. Returns `u32` status 0 or 1 and writes the encoded
 /// execution outcome or error. Rejects malformed input, missing VM and invalid event routes;
 /// consumes the payload and may execute guest code.
@@ -1104,14 +1151,14 @@ pub extern "C" fn nexa_ui_dispatch() -> u32 {
                 .try_into()
                 .map_err(|_| "generation")?,
         );
-        let node = u16::from_le_bytes(b.get(8..10).ok_or("node")?.try_into().map_err(|_| "node")?);
+        let node = u64::from_le_bytes(b.get(8..16).ok_or("node")?.try_into().map_err(|_| "node")?);
         let event = Id::new(u128::from_le_bytes(
-            b.get(10..26)
+            b.get(16..32)
                 .ok_or("event")?
                 .try_into()
                 .map_err(|_| "event")?,
         ))?;
-        let args = read_values(&b[26..])?;
+        let args = read_values(&b[32..])?;
         let vm = s.vm.as_mut().ok_or("not linked")?;
         let result = vm.dispatch(generation, node, event, &args)?;
         encode_execution(&s.nsi_functions, result)
@@ -1154,7 +1201,7 @@ pub extern "C" fn nexa_clock_advance(milliseconds: u32) -> u32 {
     })
 }
 
-/// Queues a UI event from the input buffer: little-endian generation (`u64`), node (`u16`),
+/// Queues a UI event from the input buffer: little-endian generation (`u64`), node (`u64`),
 /// event ID (`u128`) and encoded arguments. Returns `u32` status 0 or 1. Rejects malformed
 /// payloads, missing VM, invalid routes or scheduler errors; consumes the input and queues work
 /// without directly dispatching it.
@@ -1169,14 +1216,14 @@ pub extern "C" fn nexa_event_enqueue() -> u32 {
                 .try_into()
                 .map_err(|_| "generation")?,
         );
-        let node = u16::from_le_bytes(b.get(8..10).ok_or("node")?.try_into().map_err(|_| "node")?);
+        let node = u64::from_le_bytes(b.get(8..16).ok_or("node")?.try_into().map_err(|_| "node")?);
         let event = Id::new(u128::from_le_bytes(
-            b.get(10..26)
+            b.get(16..32)
                 .ok_or("event")?
                 .try_into()
                 .map_err(|_| "event")?,
         ))?;
-        let args = read_values(&b[26..])?;
+        let args = read_values(&b[32..])?;
         s.vm.as_mut()
             .ok_or("not linked")?
             .enqueue_event(generation, node, event, &args)?;
@@ -1199,7 +1246,7 @@ pub extern "C" fn nexa_poll() -> u32 {
     })
 }
 
-/// Writes pending host request sequences as a little-endian `u16` count followed by
+/// Writes pending host request sequences as a little-endian `u64` count followed by
 /// little-endian `u64` identifiers. Returns `u32` status 0 or 1 when no VM is linked. Does not
 /// consume pending requests.
 #[allow(unsafe_code)]
@@ -1208,9 +1255,7 @@ pub extern "C" fn nexa_pending_requests() -> u32 {
     operation(|s| {
         let ids = s.vm.as_ref().ok_or("not linked")?.pending_requests();
         // Prefix the request identifiers with their count for host-side decoding.
-        let count =
-            u16::try_from(ids.len()).map_err(|_| "pending request count exceeds wire format")?;
-        let mut out = count.to_le_bytes().to_vec();
+        let mut out = (ids.len() as u64).to_le_bytes().to_vec();
         for id in ids {
             out.extend(id.to_le_bytes());
         }
@@ -1299,7 +1344,7 @@ mod tests {
             .contains_key(binary::nxbf::FOREIGN));
         nexa_reset();
         let alias = b"demo/foreign";
-        let mut payload = (alias.len() as u16).to_le_bytes().to_vec();
+        let mut payload = (alias.len() as u64).to_le_bytes().to_vec();
         payload.extend_from_slice(alias);
         payload.extend_from_slice(&bytes);
         input(&payload);
@@ -1863,7 +1908,7 @@ export fn Unchecked() int {
             vec![Value::text("child").unwrap()]
         );
         assert_eq!(nexa_pending_requests(), 0);
-        let mut pending = 1u16.to_le_bytes().to_vec();
+        let mut pending = 1u64.to_le_bytes().to_vec();
         pending.extend(sequence.to_le_bytes());
         assert_eq!(output(), pending);
         input(&sequence.to_le_bytes());
@@ -1872,7 +1917,7 @@ export fn Unchecked() int {
         assert_eq!(nexa_poll(), 0);
         assert_eq!(output(), vec![2]);
         assert_eq!(nexa_pending_requests(), 0);
-        assert_eq!(output(), vec![0, 0]);
+        assert_eq!(output(), vec![0; 8]);
         nexa_reset();
     }
 
@@ -1953,17 +1998,17 @@ export fn Unchecked() int {
     #[test]
     fn host_shared_budget_configuration_and_link() {
         nexa_reset();
-        let mut config = [0u8; 18];
+        let mut config = [0u8; 27];
         config[0] = 1; // Explicit zero fuel is distinct from unlimited.
         config[9] = 1;
-        config[10..].copy_from_slice(&u64::MAX.to_le_bytes());
+        config[10..18].copy_from_slice(&u64::MAX.to_le_bytes());
         input(&config);
         assert_eq!(nexa_set_shared_budgets(), 0);
         assert_eq!(nexa_input_byte(0, 0), 1);
         config[9] = 0; // Noncanonical absent field.
         input(&config);
         assert_eq!(nexa_set_shared_budgets(), 1);
-        input(&config[..17]);
+        input(&config[..26]);
         assert_eq!(nexa_set_shared_budgets(), 1);
         SESSION.with(|s| {
             let s = s.borrow();
@@ -1988,7 +2033,7 @@ export fn Unchecked() int {
             assert_eq!(vm.shared_fuel_remaining(), Some(0));
             assert_eq!(vm.shared_memory_budget(), Some(u64::MAX));
         });
-        input(&[0; 18]);
+        input(&[0; 27]);
         assert_eq!(nexa_set_shared_budgets(), 1);
         input(&Id::symbol("function", "Answer").bytes());
         assert_eq!(nexa_invoke(), 1);
@@ -2017,7 +2062,7 @@ export fn Unchecked() int {
         .unwrap();
         input(&binary::nxbf::encode_module(&module).unwrap());
         assert_eq!(nexa_load_app_as(Language::PlusPlus as u32), 0);
-        let mut config = [0u8; 18];
+        let mut config = [0u8; 27];
         config[9] = 1;
         input(&config);
         assert_eq!(nexa_set_shared_budgets(), 0);
@@ -2030,7 +2075,7 @@ export fn Unchecked() int {
             assert!(s.vm.is_none());
             assert!(s.app.is_some());
         });
-        input(&[0; 18]);
+        input(&[0; 27]);
         assert_eq!(nexa_set_shared_budgets(), 0);
         assert_eq!(nexa_link(100000), 0);
         nexa_reset();
@@ -2055,7 +2100,7 @@ export fn Unchecked() int {
         ).unwrap();
         let app = binary::nxbf::encode_module(&app).unwrap();
         let stage = |identity: &str, bytes: &[u8]| {
-            let mut payload = (identity.len() as u16).to_le_bytes().to_vec();
+            let mut payload = (identity.len() as u64).to_le_bytes().to_vec();
             payload.extend_from_slice(identity.as_bytes());
             payload.extend_from_slice(bytes);
             input(&payload);
@@ -2153,20 +2198,20 @@ export fn Unchecked() int {
         assert_eq!(nexa_ui_take(), 0);
         let initial = output();
         assert_eq!(&initial[..8], &1u64.to_le_bytes());
-        assert_eq!(initial[10], 1);
+        assert_eq!(initial[16], 1);
         let mut event = 1u64.to_le_bytes().to_vec();
-        event.extend(3u16.to_le_bytes());
+        event.extend(3u64.to_le_bytes());
         event.extend(contracts::component_event_id("button", "click").bytes());
         input(&event);
         assert_eq!(nexa_ui_dispatch(), 0);
         assert_eq!(output(), vec![0]);
         assert_eq!(nexa_ui_take(), 0);
         let update = output();
-        assert_eq!(&update[8..10], &2u16.to_le_bytes());
-        assert_eq!(update[10], 2);
+        assert_eq!(&update[8..16], &2u64.to_le_bytes());
+        assert_eq!(update[16], 2);
         assert_eq!(nexa_ui_unmount(), 0);
         assert_eq!(nexa_ui_take(), 0);
-        assert_eq!(output()[10], 0);
+        assert_eq!(output()[16], 0);
         input(&event);
         assert_eq!(nexa_ui_dispatch(), 1);
         assert_eq!(nexa_ui_mount(), 0);
@@ -2203,7 +2248,7 @@ export fn Unchecked() int {
         assert_eq!(nexa_poll(), 0);
         assert_eq!(output(), vec![0]);
         assert_eq!(nexa_ui_take(), 0);
-        assert_eq!(output()[10], 2);
+        assert_eq!(output()[16], 2);
         assert_eq!(nexa_ui_suspend(), 0);
         assert_eq!(nexa_ui_take(), 0);
         assert_eq!(nexa_clock_advance(5000), 0);
@@ -2212,7 +2257,7 @@ export fn Unchecked() int {
         assert_eq!(nexa_ui_resume(), 0);
         assert_eq!(nexa_ui_take(), 0);
         assert_eq!(nexa_pending_requests(), 0);
-        assert_eq!(output(), vec![0, 0]);
+        assert_eq!(output(), vec![0; 8]);
         assert_eq!(nexa_ui_unmount(), 0);
         assert_eq!(nexa_ui_take(), 0);
         assert_eq!(nexa_clock_advance(1000), 1);
@@ -2353,15 +2398,15 @@ pub extern "C" fn nexa_view_close() -> u32 {
     })
 }
 
-/// Writes the current view roots as a little-endian `u16` count followed by pairs of
-/// little-endian window handles (`u64`) and node IDs (`u16`). Returns `u32` status 0 or 1 for a
+/// Writes the current view roots as a little-endian `u64` count followed by pairs of
+/// little-endian window handles (`u64`) and node IDs (`u64`). Returns `u32` status 0 or 1 for a
 /// missing VM. Does not alter the view tree.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn nexa_view_roots() -> u32 {
     operation(|s| {
         let roots = s.vm.as_ref().ok_or("not linked")?.view_roots();
-        let mut out = (roots.len() as u16).to_le_bytes().to_vec();
+        let mut out = (roots.len() as u64).to_le_bytes().to_vec();
         for (h, node) in roots {
             out.extend(h.to_le_bytes());
             out.extend(node.to_le_bytes());

@@ -1,7 +1,6 @@
 //! Standalone payload container. NXBF modules are stored without re-encoding.
-use crate::{binary, embedded, foreign::BuildFeatures, linker, Module, Result, FORMAT_COUNT};
+use crate::{binary, embedded, foreign::BuildFeatures, linker, Result};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 
 pub const HEADER_SIZE: usize = 120;
 const MAGIC: &[u8; 8] = b"NXPAY001";
@@ -113,17 +112,12 @@ fn pack_impl(
     libraries: &[(String, Vec<u8>)],
     build: Option<BuildFeatures>,
 ) -> Result<Vec<u8>> {
-    let app = binary::decode(root)?;
+    let (app, contained) = binary::nxbf::decode_with_libraries(root)?;
     if app.library {
         return Err("standalone root must be an app".into());
     }
     linker::Program::check_links(root, libraries)?;
-    let mut modules = BTreeMap::<String, Module>::new();
-    let mut source = BTreeMap::new();
-    for (name, bytes) in libraries {
-        modules.insert(name.clone(), binary::decode(bytes)?);
-        source.insert(name.as_str(), bytes.as_slice());
-    }
+    let mut modules = linker::Libraries::collect(contained, libraries)?.modules;
     embedded::complete(&mut modules, &app.dependencies)?;
     let order = linker::dependency_order(&app, &modules)?;
     if let Some(build) = build {
@@ -136,17 +130,25 @@ fn pack_impl(
                 .map_err(|e| format!("standalone template {path}: {e}"))?;
         }
     }
-    let included: Vec<_> = order
-        .iter()
-        .filter_map(|name| source.get(name.as_str()).copied())
-        .collect();
-    if included.len() > FORMAT_COUNT {
-        return Err("too many standalone libraries".into());
+    let mut included = Vec::new();
+    for (name, bytes) in libraries {
+        // A file may only be needed for a library it contains.
+        let inner = binary::nxbf::contained_libraries(bytes)?;
+        let names = std::iter::once(name).chain(inner.iter().map(|(path, _)| path));
+        let position = names
+            .filter_map(|name| order.iter().position(|path| path == name))
+            .min();
+        if let Some(position) = position {
+            included.push((position, name, bytes.as_slice()));
+        }
     }
+    // The output does not depend on the order of the options.
+    included.sort_unstable();
     let mut out = Vec::new();
     append_module(&mut out, root);
-    out.extend_from_slice(&(included.len() as u32).to_le_bytes());
-    for bytes in included {
+    let count = u32::try_from(included.len()).map_err(|_| "too many standalone libraries")?;
+    out.extend_from_slice(&count.to_le_bytes());
+    for (_, _, bytes) in included {
         append_module(&mut out, bytes);
     }
     Ok(out)
@@ -176,7 +178,7 @@ pub fn unpack(mut payload: &[u8]) -> Result<(Vec<u8>, Libraries)> {
         return Err("standalone root must be an app".into());
     }
     let count = u32::from_le_bytes(take(&mut payload, 4)?.try_into().unwrap()) as usize;
-    if count > FORMAT_COUNT || count > payload.len() / 8 {
+    if count > payload.len() / 8 {
         return Err("invalid standalone library count".into());
     }
     let mut libs = Vec::new();

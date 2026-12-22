@@ -109,7 +109,7 @@ mod tests {
     }
 
     fn payload(execution: &ExecutionDescriptors) -> (Vec<u8>, Vec<u8>) {
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write(&mut w, execution, &mut Vec::new()).unwrap();
         (w.0, w.1.unwrap().encode())
     }

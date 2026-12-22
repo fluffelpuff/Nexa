@@ -16,7 +16,7 @@ const round = v => decodeValues(new Reader(encodeValues(v)));
  * @throws {Error} An assertion fails.
  */
 test('exact wire scalars and signed integers', () => {
-    assert.deepEqual([...encodeValues([value('int', -1n), value('bool', true), value('string', 'ä')])], [1, 255, 255, 255, 255, 255, 255, 255, 255, 2, 1, 3, 2, 0, 195, 164]);
+    assert.deepEqual([...encodeValues([value('int', -1n), value('bool', true), value('string', 'ä')])], [1, 255, 255, 255, 255, 255, 255, 255, 255, 2, 1, 3, 0x0b, 2, 195, 164]);
     assert.deepEqual(round([value('int', -(1n << 63n)), value('int', (1n << 63n) - 1n), value('float64', 42.5)]), [value('int', -(1n << 63n)), value('int', (1n << 63n) - 1n), value('float64', 42.5)]);
     assert.deepEqual(round([value('[]byte', new Uint8Array([0, 255]))]), [value('[]byte', [0, 255])]);
 });
@@ -69,7 +69,7 @@ test('invalid wire, values and sizes', () => {
              */
             () => decodeValues(new Reader(Uint8Array.from(a))));
     for (const v of [
-        value('int', 42), value('int', 1n << 63n), value('float64', Infinity), value('string', 'a'.repeat(65536)), value('string', '\ud800'), value('[]int', Array(65536).fill(1n))
+        value('int', 42), value('int', 1n << 63n), value('float64', Infinity), value('string', '\ud800'), value('[70000]int', Array(65536).fill(1n))
     ])
         assert.throws(
             /**
@@ -79,12 +79,12 @@ test('invalid wire, values and sizes', () => {
              */
             () => round([v]));
 });
-/** The former aggregate byte ceiling must not reject valid u16 string vectors. */
+/** The former aggregate byte ceiling must not reject long string vectors. */
 test('aggregate values larger than 8 MiB use available memory', () => {
     const v = value('[]string', Array(129).fill('a'.repeat(65535)));
     assert.deepEqual(round([v]), [v]);
 });
-/** The former aggregate-node cap must not reject nested u16 collections. */
+/** The former aggregate-node cap must not reject nested collections. */
 test('nested aggregates may contain more than 131071 value nodes', () => {
     const v = value('[][]byte', Array.from({ length: 3 }, () => Array(45000).fill(7)));
     assert.deepEqual(round([v]), [v]);
@@ -102,9 +102,9 @@ test('registry and patch state reject invalid contracts and stale listeners', ()
     });
     assert.match(reg.text, /function 1 demo Echo int int/);
     const s = new PatchState(reg);
-    const w = new Writer().uint(1n, 8).u16(3).u8(1).u16(0).id(2n).u16(65535).uint(0n, 16).u8(0).u8(1).u16(1).id(4n).u16(0).id(3n).u8(0).u8(3).u16(1).id(6n);
+    const w = new Writer().uint(1n, 8).uint(3n, 8).u8(1).uint(0n, 8).id(2n).uint(2n ** 64n - 1n, 8).uint(0n, 16).u8(0).u8(1).uint(1n, 8).id(4n).uint(0n, 8).id(3n).u8(0).u8(3).uint(1n, 8).id(6n);
     s.apply(decodeBatch(w.finish()));
-    assert.equal(s.event(1n, 1, 6n, []).length, 26);
+    assert.equal(s.event(1n, 1, 6n, []).length, 32);
     assert.throws(
         /**
          * Attempts to dispatch using an obsolete generation.
@@ -127,7 +127,7 @@ test('registry and patch state reject invalid contracts and stale listeners', ()
          * @returns {never} Expected to throw.
          */
         () => s.apply({ generation: 2n, patches: [{ kind: 'set', node: 1, property: 5n, value: value('int', 1n) }] }));
-    assert.equal(s.event(1n, 1, 6n, []).length, 26);
+    assert.equal(s.event(1n, 1, 6n, []).length, 32);
     assert.throws(
         /**
          * Attempts a host request with an invalid origin.
@@ -182,7 +182,7 @@ test('conditional listener patches preserve nodes, advance generation and reject
     s.apply({
         generation: 1n, patches: [{ kind: 'create', node: 0, component: 4n, parent: null, slot: null, sensitive: false }, { kind: 'listen', node: 0, event: 6n }]
     });
-    const replacement = new Writer().uint(2n, 8).u16(2).u8(6).u16(0).id(6n).u8(3).u16(0).id(6n).finish();
+    const replacement = new Writer().uint(2n, 8).uint(2n, 8).u8(6).uint(0n, 8).id(6n).u8(3).uint(0n, 8).id(6n).finish();
     const batch = decodeBatch(replacement);
     assert.deepEqual(batch.patches.map(
         /**
@@ -199,7 +199,7 @@ test('conditional listener patches preserve nodes, advance generation and reject
          * @returns {never} Expected to throw.
          */
         () => s.event(1n, 0, 6n, []));
-    assert.equal(s.event(2n, 0, 6n, []).length, 26);
+    assert.equal(s.event(2n, 0, 6n, []).length, 32);
     assert.throws(
         /**
          * Attempts to remove the same listener twice in one batch.
@@ -208,7 +208,7 @@ test('conditional listener patches preserve nodes, advance generation and reject
          */
         () => s.apply({ generation: 3n, patches: [{ kind: 'unlisten', node: 0, event: 6n }, { kind: 'unlisten', node: 0, event: 6n }] }));
     assert.equal(s.generation, 2n);
-    assert.equal(s.event(2n, 0, 6n, []).length, 26);
+    assert.equal(s.event(2n, 0, 6n, []).length, 32);
     s.apply({ generation: 3n, patches: [{ kind: 'unlisten', node: 0, event: 6n }] });
     assert.throws(
         /**
@@ -218,7 +218,7 @@ test('conditional listener patches preserve nodes, advance generation and reject
          */
         () => s.event(3n, 0, 6n, []));
     s.apply({ generation: 4n, patches: [{ kind: 'listen', node: 0, event: 6n }] });
-    assert.equal(s.event(4n, 0, 6n, []).length, 26);
+    assert.equal(s.event(4n, 0, 6n, []).length, 32);
 });
 
 /**
@@ -251,20 +251,31 @@ test('declarations bind to the host by name without inheriting permissions', () 
 });
 
 /**
- * Verifies full u16 boundaries and unchanged little-endian lengths.
+ * Verifies the widths of counts around their boundaries.
  * @returns {void} Completes after round-tripping all boundary values.
  * @throws {Error} If encoding, decoding or an assertion fails.
  */
 test('expanded format boundaries', () => {
     const text = value('string', 'x'.repeat(65535));
     const bytes = encodeValues([text]);
-    assert.deepEqual([...bytes.slice(0, 3)], [3, 255, 255]);
+    assert.deepEqual([...bytes.slice(0, 3)], [3, 0x22, 255]);
+    assert.deepEqual([...encodeValues([value('string', 'x'.repeat(65536))]).slice(0, 6)], [3, 0x23, 0, 0, 1, 0]);
+    // Providers of the NSI keep their 16-bit counts and get a wide form only for more.
+    for (const [length, prefix] of [[2, [2, 0]], [65535, [255, 255, 255, 255, 0, 0, 0, 0, 0, 0]]]) {
+        const v = value('string', 'x'.repeat(length));
+        const native = encodeValues([v], new Writer(true));
+        assert.deepEqual([...native.slice(1, 1 + prefix.length)], prefix);
+        assert.deepEqual(decodeValues(new Reader(native, true)), [v]);
+    }
+    // Counts must use the smallest width and cannot exceed the input.
+    for (const bad of [[3, 0x22, 1, 0, 65], [3, 0x0c, 0], [5, 1, 0x24, 0, 0, 0, 0, 0, 1, 0, 0], [5, 1, 0x23, 255, 255, 255, 127]])
+        assert.throws(() => decodeValues(new Reader(Uint8Array.from(bad))));
     assert.deepEqual(round([text]), [text]);
     const array = value('[65535]byte', new Uint8Array(65535));
     assert.equal(round([array])[0].value.length, 65535);
-    const map = value('map[int]byte', Array.from({ length: 65535 },
+    const map = value('map[int]byte', Array.from({ length: 65536 },
         /**
-         * Generates a unique map entry for each u16 count position.
+         * Generates a unique map entry for each position.
          * @param {unknown} _ - Unused array item.
          * @param {number} i - Zero-based entry index.
          * @returns {[bigint, number]} Integer key and zero byte value.
@@ -283,13 +294,13 @@ test('wire buffers use u32 lengths rather than the former MiB ceilings', () => {
     assert.equal(reader.u8(), 42);
 });
 
-test('identifiers use the u16 field and library paths use the intentional 16,384-byte profile', () => {
+test('identifiers and library paths may exceed 16 bits', () => {
     const long = 'A'.repeat(129);
     const v = value(`struct(${long},${long}:int)`, [42n]);
     assert.deepEqual(round([v]), [v]);
-    assert.throws(() => canonicalType(`struct(${'A'.repeat(65536)},a:int)`));
-    assert.equal(path('A'.repeat(65535)), 'A'.repeat(65535));
-    assert.throws(() => path('A'.repeat(65536)));
+    const longer = 'A'.repeat(65536);
+    assert.equal(canonicalType(`struct(${longer},a:int)`), `struct(${longer},a:int)`);
+    assert.equal(path(longer), longer);
 });
 
 test('nominal enum wire uses the integer base and preserves its type', () => {
@@ -297,7 +308,7 @@ test('nominal enum wire uses the integer base and preserves its type', () => {
     const int = 'enum(Signed,int,Negative:-9223372036854775808,Positive:9223372036854775807)';
     const vals = [value(byte, 255), value(int, -(1n << 63n)), value('[]' + byte, [0, 255])];
     assert.deepEqual(round(vals), vals);
-    assert.deepEqual([...encodeValues([value(byte, 255)])], [19, 1, 0, 69, 11, 2, 0, 1, 0, 65, 0, 1, 0, 66, 255, 255]);
+    assert.deepEqual([...encodeValues([value(byte, 255)])], [19, 0x0b, 1, 69, 11, 0x0b, 2, 0x0b, 1, 65, 0, 0x0b, 1, 66, 255, 255]);
     assert.equal(canonicalType(byte), byte);
 });
 

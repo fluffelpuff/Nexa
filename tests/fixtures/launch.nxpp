@@ -1,0 +1,55 @@
+@use args
+@use env
+@use strings
+@use text
+
+fn status(error e) string {
+	if e != nil {
+		return errorMessage(e);
+	}
+	return "";
+}
+
+fn Main() {
+	text::PrintLine(Arguments());
+}
+
+export fn Count() int {
+	return args::Count();
+}
+
+export fn Arguments() string {
+	return strings::Join(args::All(), "|");
+}
+
+export fn Argument(int index) string {
+	string value, error e = args::Get(index);
+	if e != nil {
+		return errorMessage(e);
+	}
+	return value;
+}
+
+export fn Get(string name) string {
+	string value, error e = env::Get(name);
+	if e != nil {
+		return errorMessage(e);
+	}
+	return value;
+}
+
+export fn Has(string name) bool {
+	return env::Has(name);
+}
+
+export fn Names() string {
+	return strings::Join(env::Names(), "|");
+}
+
+export fn Set(string name, string value) string {
+	return status(env::Set(name, value));
+}
+
+export fn Remove(string name) string {
+	return status(env::Remove(name));
+}

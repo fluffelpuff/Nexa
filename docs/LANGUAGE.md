@@ -221,8 +221,10 @@ fn Main() {
 	int total = 0;
 	if total == 0 {
 		total = 1;
-	} else {
+	} else if total < 10 {
 		total = 2;
+	} else {
+		total = 3;
 	}
 
 	/** Three-part loop. Each part may be empty. **/
@@ -258,7 +260,7 @@ fn Main() {
 
 | Statement | Rules |
 |---|---|
-| `if` / `else` | The condition is `bool`, without parentheses. There is no `else if`; put an `if` inside `else`. |
+| `if` / `else` | The condition is `bool`, without parentheses. `else if` adds further conditions; the first one that is true decides. `elseif` means the same; `nexac fmt` writes it as `else if`. |
 | `for T i, U v = range x` | `x` is a slice, array or map. With one variable you get the index or key. `_` discards a name. The variables may not shadow other names. |
 | `break` | Leaves the innermost loop or `switch`. |
 | `continue` | Next round of the innermost loop. |
@@ -701,15 +703,15 @@ Questions about the running program and VM are answered by the
 
 ## Not in this language
 
-`while`, `else if`, `+=` and similar, bit operators, function values and closures,
+`while`, `+=` and similar, bit operators, function values and closures,
 type inference for variables or generic calls, inheritance, function overloading,
 `//` and `/* */` comments.
 
 ## Limits
 
-Locals, code, names, collections and most other counts are limited to 65,535 per
-item by the binary format.
+Locals, instructions, functions, texts and collections have no fixed maximum. Memory
+and the budgets of the host limit them, see [Limits in HOSTING.md](HOSTING.md#limits).
 
-A struct type may expand to at most 65,535 parts. Every field is a part, and a
+A struct type may expand to at most 1,000,000 parts. Every field is a part, and a
 field that holds another struct, array element, tuple or optional adds the parts
 of that type.

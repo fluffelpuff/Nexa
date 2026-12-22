@@ -1178,7 +1178,7 @@ impl CallStorage {
     pub(crate) fn stage_machine_field_input(
         &mut self,
         signature: &Signature,
-        field: u16,
+        field: u64,
         remaining: usize,
     ) -> Result<usize> {
         let [owner @ (Type::Struct(..) | Type::Tuple(_))] = signature.args.as_slice() else {
@@ -1192,7 +1192,9 @@ impl CallStorage {
         let Shape::Fields(fields) = owner_layout.shape else {
             return Err("invalid native field layout".into());
         };
-        let selected = fields.get(usize::from(field)).ok_or("field index")?;
+        let selected = fields
+            .get(crate::limits::position(field))
+            .ok_or("field index")?;
         let size = self
             .output
             .as_ref()
@@ -1226,7 +1228,7 @@ impl CallStorage {
     pub(crate) fn new_machine_context_input(
         signature: &Signature,
         slots: &Signature,
-        slot: u16,
+        slot: u64,
         value: &Value,
         remaining: &mut usize,
     ) -> Result<(Self, usize)> {
@@ -1234,7 +1236,7 @@ impl CallStorage {
             return Err("invalid native context input signature".into());
         };
         if slots.result.is_some()
-            || slots.args.get(usize::from(slot)) != Some(ty)
+            || slots.args.get(crate::limits::position(slot)) != Some(ty)
             || signature.result.as_ref() != Some(ty)
             || value.ty() != *ty
         {
@@ -1245,7 +1247,9 @@ impl CallStorage {
         let Shape::Fields(fields) = layout.shape else {
             return Err("invalid native context input layout".into());
         };
-        let selected = fields.get(usize::from(slot)).ok_or("context slot index")?;
+        let selected = fields
+            .get(crate::limits::position(slot))
+            .ok_or("context slot index")?;
         let size = type_layout(ty)?.layout.size;
         if selected.layout.size != size
             || selected
@@ -1403,7 +1407,7 @@ impl CallStorage {
         &mut self,
         signature: &Signature,
         owner: &Type,
-        field: u16,
+        field: u64,
         remaining: &mut usize,
     ) -> Result<usize> {
         let [ty] = signature.args.as_slice() else {
@@ -1431,14 +1435,14 @@ impl CallStorage {
         &mut self,
         signature: &Signature,
         slots: &Signature,
-        slot: u16,
+        slot: u64,
         remaining: &mut usize,
     ) -> Result<usize> {
         let [ty] = signature.args.as_slice() else {
             return Err("invalid native context output signature".into());
         };
         if slots.result.is_some()
-            || slots.args.get(usize::from(slot)) != Some(ty)
+            || slots.args.get(crate::limits::position(slot)) != Some(ty)
             || signature.result.as_ref() != Some(ty)
             || self.output_written
         {
@@ -1458,13 +1462,15 @@ impl CallStorage {
     fn stage_machine_member_output(
         &mut self,
         layout: super::TypeLayout,
-        field: u16,
+        field: u64,
         remaining: &mut usize,
     ) -> Result<usize> {
         let Shape::Fields(fields) = layout.shape else {
             return Err("invalid native field output layout".into());
         };
-        let selected = fields.get(usize::from(field)).ok_or("field index")?;
+        let selected = fields
+            .get(crate::limits::position(field))
+            .ok_or("field index")?;
         let size = self
             .output
             .as_ref()

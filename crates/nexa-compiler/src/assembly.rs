@@ -26,8 +26,8 @@ fn number(p: &mut Parser) -> Result<u128> {
     }
     u128::try_from(n).map_err(|_| "negative operand".into())
 }
-fn word16(p: &mut Parser) -> Result<u16> {
-    u16::try_from(number(p)?).map_err(|_| "u16 operand overflow".into())
+fn operand(p: &mut Parser) -> Result<u64> {
+    u64::try_from(number(p)?).map_err(|_| "operand must not be negative".into())
 }
 fn resolve(t: &Type, declared: &BTreeMap<String, Type>) -> Result<Type> {
     resolve_type_impl(t, declared, &mut vec![], true)
@@ -244,10 +244,13 @@ const OPCODE_NAMES: &[&str] = &[
     "RestrictOpcode",
     "Info",
 ];
+fn feature_id(p: &mut Parser) -> Result<u16> {
+    u16::try_from(number(p)?).map_err(|_| "feature ID out of range".into())
+}
 fn restriction(p: &mut Parser) -> Result<Op> {
     let name = p.name()?;
     let target = if name == "Feature" && p.sym("(") {
-        let id = word16(p)?;
+        let id = feature_id(p)?;
         p.expect(")")?;
         RestrictionTarget::Feature(id)
     } else {
@@ -335,9 +338,6 @@ impl Assembly<'_> {
                     return Err("duplicate generic type parameter".into());
                 }
                 generic.push((parameter, constraint));
-                if generic.len() > MAX_LOCALS {
-                    return Err("generic parameter limit".into());
-                }
                 if p.sym("]") {
                     break;
                 }
@@ -354,9 +354,6 @@ impl Assembly<'_> {
         let mut fields = vec![];
         while !p.sym("}") {
             fields.push((p.name()?, p.ty_impl(true)?));
-            if fields.len() > MAX_LOCALS {
-                return Err("struct field limit".into());
-            }
             p.expect(";")?;
         }
         let nominal = if exported {
@@ -475,9 +472,6 @@ impl Assembly<'_> {
             } else {
                 return Err("invalid execution descriptor declaration".into());
             }
-            if slots.len() > FORMAT_COUNT || members.len() > FORMAT_COUNT {
-                return Err("execution descriptor member limit".into());
-            }
             p.expect(";")?;
         }
         if stack {
@@ -503,10 +497,10 @@ impl Assembly<'_> {
         use Op::*;
         Ok(match name {
             "Const" => Const(literal(p, &self.declarations.types)?),
-            "LoadLocal" => LoadLocal(word16(p)?),
-            "StoreLocal" => StoreLocal(word16(p)?),
-            "LoadState" => LoadState(word16(p)?),
-            "StoreState" => StoreState(word16(p)?),
+            "LoadLocal" => LoadLocal(operand(p)?),
+            "StoreLocal" => StoreLocal(operand(p)?),
+            "LoadState" => LoadState(operand(p)?),
+            "StoreState" => StoreState(operand(p)?),
             "Add" => Add(ty(p, &self.declarations.types)?),
             "Sub" => Sub(ty(p, &self.declarations.types)?),
             "Mul" => Mul(ty(p, &self.declarations.types)?),
@@ -523,15 +517,15 @@ impl Assembly<'_> {
             "AwaitCall" => AwaitCall(local_id(p)?),
             "DeferCall" => DeferCall(local_id(p)?),
             "FunctionRef" => FunctionRef(local_id(p)?),
-            "Jump" => Jump(word16(p)?),
-            "JumpFalse" => JumpFalse(word16(p)?),
+            "Jump" => Jump(operand(p)?),
+            "JumpFalse" => JumpFalse(operand(p)?),
             "JumpFalseBlock" => {
-                let otherwise = word16(p)?;
+                let otherwise = operand(p)?;
                 p.expect(",")?;
-                JumpFalseBlock(otherwise, word16(p)?)
+                JumpFalseBlock(otherwise, operand(p)?)
             }
             "LoopEnter" => LoopEnter,
-            "LoopBack" => LoopBack(word16(p)?),
+            "LoopBack" => LoopBack(operand(p)?),
             "Pop" => Pop,
             "Return" => Return,
             "ToText" => ToText,
@@ -540,10 +534,10 @@ impl Assembly<'_> {
             "Make" => {
                 let t = ty(p, &self.declarations.types)?;
                 p.expect(",")?;
-                Make(t, word16(p)?)
+                Make(t, operand(p)?)
             }
-            "Field" => Field(word16(p)?),
-            "SetField" => SetField(word16(p)?),
+            "Field" => Field(operand(p)?),
+            "SetField" => SetField(operand(p)?),
             "Index" => Index,
             "Len" => Len,
             "Append" => Append,
@@ -580,8 +574,8 @@ impl Assembly<'_> {
                         .id,
                 )
             }
-            "ContextLoad" => ContextLoad(word16(p)?),
-            "ContextStore" => ContextStore(word16(p)?),
+            "ContextLoad" => ContextLoad(operand(p)?),
+            "ContextStore" => ContextStore(operand(p)?),
             "ContextFunctionRef" => ContextFunctionRef(local_id(p)?),
             "CallContext" => CallContext(local_id(p)?),
             "AwaitContext" => AwaitContext(local_id(p)?),
@@ -695,7 +689,7 @@ impl Assembly<'_> {
             "UnsubscribeHost" => UnsubscribeHost,
             "UnsubscribeNSI" => UnsubscribeNSI,
             "Feature" => {
-                let id = word16(p)?;
+                let id = feature_id(p)?;
                 p.expect(",")?;
                 Feature(id, hex_bytes(p)?)
             }
@@ -906,9 +900,6 @@ impl Assembly<'_> {
         p.expect("{")?;
         let mut code = vec![];
         while !p.sym("}") {
-            if code.len() >= MAX_CODE {
-                return Err("function code limit".into());
-            }
             let instruction = p.name()?;
             let op = self
                 .instruction(p, &instruction)

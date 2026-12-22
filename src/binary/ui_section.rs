@@ -150,7 +150,7 @@ mod tests {
     }
 
     fn payload(view: &ui::View) -> (Vec<u8>, Vec<u8>) {
-        let mut w = Writer(vec![42], Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(vec![42]);
         let bytes = encode_section(&mut w, Some(view)).unwrap().unwrap();
         assert_eq!(w.0, [42]);
         (bytes, w.1.unwrap().encode())
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn named_ui_optional_visual_virtual_and_library_views() {
-        let mut w = Writer(vec![42], Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(vec![42]);
         assert!(encode_section(&mut w, None).unwrap().is_none());
         assert_eq!(w.0, [42]);
         let mut absent = nxbf::Container {
@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn ui_parent_indices_use_variable_width_but_keep_internal_type() {
+    fn ui_parent_indices_use_variable_width() {
         let node = ui::Node {
             component: id("component"),
             sensitive: false,
@@ -290,7 +290,7 @@ mod tests {
             bindings: vec![],
             listeners: vec![],
         };
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write_nodes(&mut w, &[node.clone()]).unwrap();
         assert_eq!(&w.0[6..9], &[0x22, 0, 1]);
         let tables = w.1.unwrap().encode();
@@ -301,15 +301,14 @@ mod tests {
         bytes.splice(6..9, [0x23, 0, 0, 1, 0]);
         let mut r = Reader::raw(&bytes);
         load_linking_tables(&mut r, &tables).unwrap();
-        assert!(read_nodes(&mut r).is_err());
+        assert_eq!(read_nodes(&mut r).unwrap()[0].parent, Some(65_536));
     }
 
     #[test]
-    fn existing_ui_codec_preserves_fixed_width_layout() {
+    fn ui_codec_roundtrip_without_tables() {
         let view = empty(false);
-        let mut w = Writer(Vec::new(), None);
+        let mut w = Writer::message(Vec::new());
         write_ui(&mut w, Some(&view)).unwrap();
-        assert_eq!(w.0, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let mut r = Reader::raw(&w.0);
         assert_eq!(read_ui(&mut r, 0).unwrap(), Some(view));
         assert_eq!(r.pos, w.0.len());
@@ -322,9 +321,8 @@ mod tests {
             bindings: vec![],
             listeners: vec![],
         };
-        let mut w = Writer(Vec::new(), None);
+        let mut w = Writer::message(Vec::new());
         write_nodes(&mut w, &[node.clone()]).unwrap();
-        assert_eq!(&w.0[20..22], &[0, 1]);
         assert_eq!(read_nodes(&mut Reader::raw(&w.0)).unwrap(), vec![node]);
     }
 }

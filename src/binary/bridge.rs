@@ -80,7 +80,7 @@ impl WireAggregate {
         {
             return Err("invalid NBP reference aggregate".into());
         }
-        let mut r = Reader::raw(&body);
+        let mut r = Reader::descriptor(&body);
         let value = read_aggregate_body(&mut r, &ty, |reference, _| {
             Ok(Value::NullReference(reference.clone()))
         })?;
@@ -107,7 +107,7 @@ impl WireAggregate {
         {
             return Err("invalid NBP reference aggregate".into());
         }
-        let mut w = Writer(Vec::new(), None);
+        let mut w = Writer::descriptor(Vec::new());
         w.value_body_with(value, |w, v| write_handle(w, grant(v)?))?;
         if w.0.len() > MAX_PAYLOAD {
             return Err("NBP payload limit".into());
@@ -124,7 +124,7 @@ impl WireAggregate {
         remaining: &mut usize,
         resolve: impl FnMut(&ReferenceType, Option<usize>) -> Result<Value>,
     ) -> Result<Value> {
-        let mut r = Reader::raw(&self.body);
+        let mut r = Reader::descriptor(&self.body);
         let available = (*remaining).min(MAX_PAYLOAD);
         r.expanded = available;
         let value = read_aggregate_body(&mut r, &self.ty, resolve)?;
@@ -214,7 +214,7 @@ pub struct Frame {
 }
 
 fn text(w: &mut Writer, s: &str) -> Result<()> {
-    if s.len() > crate::MAX_TEXT {
+    if s.len() > crate::limits::NBP_TEXT {
         return Err("NBP text limit".into());
     }
     w.index(s.len());
@@ -223,7 +223,7 @@ fn text(w: &mut Writer, s: &str) -> Result<()> {
 }
 fn read_text(r: &mut Reader<'_>) -> Result<String> {
     let n = r.index()?;
-    if n > crate::MAX_TEXT {
+    if n > crate::limits::NBP_TEXT {
         return Err("NBP text limit".into());
     }
     Ok(std::str::from_utf8(r.take(n)?)
@@ -449,7 +449,7 @@ impl Frame {
 
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate_id()?;
-        let mut w = Writer(vec![], None);
+        let mut w = Writer::descriptor(vec![]);
         let tag = match &self.message {
             Message::Hello => {
                 w.0.extend_from_slice(b"NBP");
@@ -539,7 +539,7 @@ impl Frame {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let mut r = Reader::raw(bytes);
+        let mut r = Reader::descriptor(bytes);
         let tag = r.byte()?;
         let len = r.index()?;
         if len > MAX_PAYLOAD {
@@ -554,7 +554,7 @@ impl Frame {
     }
 
     fn decode_payload(tag: u8, id: usize, payload: &[u8]) -> Result<Self> {
-        let mut r = Reader::raw(payload);
+        let mut r = Reader::descriptor(payload);
         r.expanded = MAX_PAYLOAD;
         let message = match tag {
             1 => {
@@ -653,7 +653,7 @@ impl Frame {
             stream
                 .read_exact(&mut bytes[1..=width])
                 .map_err(|e| e.to_string())?;
-            Reader::raw(&bytes[..=width]).index()
+            Reader::descriptor(&bytes[..=width]).index()
         }
         let mut tag = [0u8];
         stream.read_exact(&mut tag).map_err(|e| e.to_string())?;

@@ -325,7 +325,7 @@ fn stack_event_fixture(source: &str, fuel: i64) -> Module {
             visibility: Visibility::Public,
         }],
     });
-    let worker = module.states.len() as u16;
+    let worker = module.states.len() as u64;
     let ty = Type::Reference(ReferenceType::VStack(DescriptorRef {
         module: None,
         name: "Worker".into(),

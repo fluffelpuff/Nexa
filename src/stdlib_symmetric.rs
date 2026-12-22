@@ -54,13 +54,8 @@ fn crypt(
 }
 
 pub(super) fn seal(cipher: Cipher, key: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
-    if key.len() != cipher.key_len()
-        || plaintext
-            .len()
-            .checked_add(NONCE + TAG)
-            .is_none_or(|n| n > crate::data::MAX_COLLECTION)
-    {
-        return Err("invalid AEAD key or input size".into());
+    if key.len() != cipher.key_len() {
+        return Err("invalid AEAD key size".into());
     }
     // Guest callers cannot accidentally select or reuse a nonce. Keys still need rotation.
     let nonce = trusted_entropy::random::<NONCE>()?;

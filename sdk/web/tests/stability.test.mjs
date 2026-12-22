@@ -8,10 +8,10 @@ import { mockModule } from './mock-wasm.mjs';
 const app = { binary: Uint8Array.of(1), profile: 0x53 };
 const declarations = 'component 2 button\nevent 2 3 click -\n';
 const components = ['button'];
-const mount = new Writer().uint(1n, 8).u16(2)
-    .u8(1).u16(0).id(2n).u16(65535).uint(0n, 16).u8(0)
-    .u8(3).u16(0).id(3n).finish();
-const empty = new Writer().uint(1n, 8).u16(0).finish();
+const mount = new Writer().uint(1n, 8).uint(2n, 8)
+    .u8(1).uint(0n, 8).id(2n).uint(2n ** 64n - 1n, 8).uint(0n, 16).u8(0)
+    .u8(3).uint(0n, 8).id(3n).finish();
+const empty = new Writer().uint(1n, 8).uint(0n, 8).finish();
 
 // Synthetic ABI responses isolate SDK failure handling from guest execution.
 function runtimeFixture() {
@@ -30,7 +30,7 @@ function runtimeFixture() {
                         mounted = true;
                         return batch;
                     }
-                    case 'nexa_pending_requests': return Uint8Array.of(0, 0);
+                    case 'nexa_pending_requests': return new Uint8Array(8);
                     case 'nexa_ui_dispatch': return Uint8Array.of(0);
                     default: return new Uint8Array();
                 }

@@ -23,9 +23,6 @@ fn pop(s: &mut Vec<Type>, t: Type) -> Result<()> {
 ///
 /// Rejects excessive parameter counts or invalid types.
 fn signature(s: &Signature) -> Result<()> {
-    if s.args.len() > MAX_LOCALS {
-        return Err("parameter limit".into());
-    }
     for t in s.args.iter().chain(s.result.iter()) {
         t.validate()?;
     }
@@ -60,10 +57,12 @@ fn call(s: &mut Vec<Type>, sig: &Signature) -> Result<()> {
 /// resource-limit violation, or failed instruction/type/UI verification.
 pub fn verify(m: &Module) -> Result<()> {
     // Compilation and wire validation have no host execution policy attached.
-    verify_module(m)
+    verify_with_contained(m, &BTreeSet::new())
 }
 
-fn verify_module(m: &Module) -> Result<()> {
+/// Verifies a module whose binary contains the libraries `contained` names. Those are
+/// no dynamic libraries for the compiler profile.
+pub(crate) fn verify_with_contained(m: &Module, contained: &BTreeSet<&str>) -> Result<()> {
     if crate::features::compiler_profile(&m.execution.disabled_features)?
         != m.execution.disabled_features
     {
@@ -82,12 +81,7 @@ fn verify_module(m: &Module) -> Result<()> {
             .is_none_or(|mask| mask & features::SOURCE_RESOURCES == 0)
             || m.execution.embedded_resources.iter().any(|resource| {
                 !valid_name(&resource.name)
-                    || if resource.text {
-                        resource.data.len() > MAX_TEXT
-                            || std::str::from_utf8(&resource.data).is_err()
-                    } else {
-                        resource.data.len() > data::MAX_COLLECTION
-                    }
+                    || (resource.text && std::str::from_utf8(&resource.data).is_err())
             })
         {
             return Err("invalid embedded resources".into());
@@ -95,14 +89,13 @@ fn verify_module(m: &Module) -> Result<()> {
         features::require_compiler_feature(&m.execution.disabled_features, "resources")?;
     }
     if !m.execution.filesystem_resources.is_empty() {
-        if m.execution.filesystem_resources.len() > FORMAT_COUNT
-            || m.execution
-                .source_features
-                .is_none_or(|mask| mask & features::SOURCE_RESOURCES == 0)
+        if m.execution
+            .source_features
+            .is_none_or(|mask| mask & features::SOURCE_RESOURCES == 0)
             || m.execution
                 .filesystem_resources
                 .iter()
-                .any(|(name, data)| !valid_name(name) || data.len() > MAX_TEXT)
+                .any(|(name, _)| !valid_name(name))
         {
             return Err("invalid filesystem resources".into());
         }
@@ -111,7 +104,7 @@ fn verify_module(m: &Module) -> Result<()> {
     }
     crate::foreign::verify(m)?;
     verify_loop_regions(m)?;
-    verify_profile_capabilities(m)?;
+    verify_profile_capabilities(m, contained)?;
     verify_profile_types(m)?;
     if m.language == Language::PlusPlus
         && (m.ui.is_some()
@@ -124,13 +117,6 @@ fn verify_module(m: &Module) -> Result<()> {
     {
         return Err("NX++ profile forbids UI, component functions and component events".into());
     }
-    if m.hosts.len() > FORMAT_COUNT
-        || m.imports.len() > FORMAT_COUNT
-        || m.states.len() > MAX_LOCALS
-        || m.functions.len() > FORMAT_COUNT
-    {
-        return Err("module item limit".into());
-    }
     let mut names = BTreeSet::new();
     let mut imports = BTreeSet::new();
     let mut total = 0usize;
@@ -140,7 +126,7 @@ fn verify_module(m: &Module) -> Result<()> {
         if !ids.insert(h.id) {
             return Err("duplicate function ID".into());
         }
-        host_registry.register_module_function(h.clone())?;
+        host_registry.register_function(h.clone())?;
         // Embedded foreign blocks number their functions by namespace.
         let foreign = h.alias.starts_with("nexa_foreign/") && h.id == Id::symbol(&h.alias, &h.name);
         let builtin = h.alias == "text" && crate::text_host::is_text(h.id);
@@ -155,9 +141,6 @@ fn verify_module(m: &Module) -> Result<()> {
         return Err("invalid library identity: missing module identity".into());
     }
     let mut deps = BTreeSet::new();
-    if m.dependencies.len() > FORMAT_COUNT {
-        return Err("dependency limit".into());
-    }
     for p in &m.dependencies {
         if !valid_import_path(p) || stdlib::reserved_path(p) || !deps.insert(p.as_str()) {
             return Err("invalid or duplicate dependency".into());
@@ -353,9 +336,6 @@ fn verify_host_components(m: &Module) -> Result<()> {
 }
 
 fn verify_loop_regions(m: &Module) -> Result<()> {
-    if m.execution.loop_regions.len() > FORMAT_COUNT {
-        return Err("loop feature limit".into());
-    }
     let regions = &m.execution.loop_regions;
     if regions.is_empty() {
         return Ok(());
@@ -376,10 +356,10 @@ fn verify_loop_regions(m: &Module) -> Result<()> {
         for (pc, op) in f.code.iter().enumerate() {
             match op {
                 Op::LoopBack(i) => {
-                    backedges.insert(*i as usize, pc + 1);
+                    backedges.insert(crate::limits::position(*i), pc + 1);
                 }
-                Op::JumpFalse(i) | Op::JumpFalseBlock(i, _) if pc < *i as usize => {
-                    exits.insert(*i as usize, pc);
+                Op::JumpFalse(i) | Op::JumpFalseBlock(i, _) if pc < crate::limits::position(*i) => {
+                    exits.insert(crate::limits::position(*i), pc);
                 }
                 _ => {}
             }
@@ -387,7 +367,10 @@ fn verify_loop_regions(m: &Module) -> Result<()> {
         let mut active = Vec::new();
         while offset < regions.len() && regions[offset].function == id {
             let region = &regions[offset];
-            let (entry, end) = (region.entry as usize, region.end as usize);
+            let (entry, end) = (
+                crate::limits::position(region.entry),
+                crate::limits::position(region.end),
+            );
             while active.last().is_some_and(|parent| *parent <= entry) {
                 active.pop();
             }
@@ -413,7 +396,7 @@ fn verify_loop_regions(m: &Module) -> Result<()> {
 
 // Source-only constructs are checked by the compiler. Also enforce the
 // feature identities still present in a decoded binary, including assembly.
-fn verify_profile_capabilities(m: &Module) -> Result<()> {
+fn verify_profile_capabilities(m: &Module, contained: &BTreeSet<&str>) -> Result<()> {
     let disabled = &m.execution.disabled_features;
     if disabled.is_empty() {
         return Ok(());
@@ -422,7 +405,11 @@ fn verify_profile_capabilities(m: &Module) -> Result<()> {
     if let Some(name) = features::restricted_source_feature(disabled, m.execution.source_features) {
         require(name)?;
     }
-    if m.library || !m.dependencies.is_empty() {
+    if m.library
+        || m.dependencies
+            .iter()
+            .any(|path| !contained.contains(path.as_str()))
+    {
         require("dynlibs")?;
     }
     if m.language == Language::Sharp {
@@ -604,7 +591,7 @@ fn verify_profile_types(m: &Module) -> Result<()> {
 
 /// Verify the public table against the actual, independently checked functions.
 fn verify_function_exports(m: &Module) -> Result<()> {
-    if m.function_exports.len() > FORMAT_COUNT || (!m.library && !m.function_exports.is_empty()) {
+    if !m.library && !m.function_exports.is_empty() {
         return Err("invalid function export table".into());
     }
     let functions: std::collections::BTreeMap<_, _> =
@@ -700,11 +687,7 @@ fn verify_function(
             m.execution.verify_type(t)?;
         }
     }
-    if f.locals.len() > MAX_LOCALS
-        || !f.locals.starts_with(&f.signature.args)
-        || f.code.is_empty()
-        || f.code.len() > MAX_CODE
-    {
+    if !f.locals.starts_with(&f.signature.args) || f.code.is_empty() {
         return Err("invalid function shape".into());
     }
     // Every backward edge belongs to a unique, properly nested loop. An
@@ -718,7 +701,7 @@ fn verify_function(
                 entries.insert(pc);
             }
             LoopBack(i) => {
-                let start = *i as usize;
+                let start = crate::limits::position(*i);
                 if start + 1 >= pc || !entries.contains(&start) || !loop_starts.insert(start) {
                     return Err("invalid loop backedge".into());
                 }
@@ -776,7 +759,10 @@ fn verify_function(
         }
         block_at[pc] = blocks.last().copied();
         if let JumpFalseBlock(other, end) = op {
-            let (other, end) = (*other as usize, *end as usize);
+            let (other, end) = (
+                crate::limits::position(*other),
+                crate::limits::position(*end),
+            );
             if other <= pc
                 || other > end
                 || end >= f.code.len()
@@ -785,7 +771,7 @@ fn verify_function(
                     .is_some_and(|&(_, parent_end)| end > parent_end)
                 || innermost[pc] != innermost[end]
                 || (other != end
-                    && !matches!(f.code.get(other - 1), Some(Jump(i)) if *i as usize == end)
+                    && !matches!(f.code.get(other - 1), Some(Jump(i)) if crate::limits::position(*i) == end)
                     && !matches!(f.code.get(other - 1), Some(Return)))
             {
                 return Err("invalid structured conditional region".into());
@@ -811,9 +797,12 @@ fn verify_function(
     };
     for (pc, op) in f.code.iter().enumerate() {
         let targets = match op {
-            Jump(i) | JumpFalse(i) => [Some(*i as usize), None],
-            JumpFalseBlock(other, end) => [Some(*other as usize), Some(*end as usize)],
-            LoopBack(i) => [Some(*i as usize + 1), None],
+            Jump(i) | JumpFalse(i) => [Some(crate::limits::position(*i)), None],
+            JumpFalseBlock(other, end) => [
+                Some(crate::limits::position(*other)),
+                Some(crate::limits::position(*end)),
+            ],
+            LoopBack(i) => [Some(crate::limits::position(*i) + 1), None],
             _ => [None, None],
         };
         for target in targets.into_iter().flatten() {
@@ -859,7 +848,7 @@ fn verify_function(
                 if *query == crate::features::QUERY {
                     if let Ok(id) = crate::features::query_target(bytes) {
                         if let JumpFalse(other) | JumpFalseBlock(other, _) = &f.code[pc] {
-                            let (start, end) = (pc + 1, *other as usize);
+                            let (start, end) = (pc + 1, crate::limits::position(*other));
                             if start < end {
                                 let (mut l, mut r) = (leaf_count + start, leaf_count + end);
                                 let (mut min, mut max) = (usize::MAX, 0usize);
@@ -898,8 +887,8 @@ fn verify_function(
                     let Some(StoreLocal(slot)) = f.code.get(pc + 1) else {
                         return Err("struct instance null must clear a local".into());
                     };
-                    if usize::from(*slot) < f.signature.args.len()
-                        || f.locals.get(usize::from(*slot)) != Some(&ty)
+                    if crate::limits::position(*slot) < f.signature.args.len()
+                        || f.locals.get(crate::limits::position(*slot)) != Some(&ty)
                         || !m
                             .execution
                             .struct_events
@@ -913,15 +902,33 @@ fn verify_function(
                 }
                 s.push(ty);
             }
-            LoadLocal(i) => s.push(f.locals.get(i as usize).ok_or("local index")?.clone()),
+            LoadLocal(i) => s.push(
+                f.locals
+                    .get(crate::limits::position(i))
+                    .ok_or("local index")?
+                    .clone(),
+            ),
             StoreLocal(i) => pop(
                 &mut s,
-                f.locals.get(i as usize).ok_or("local index")?.clone(),
+                f.locals
+                    .get(crate::limits::position(i))
+                    .ok_or("local index")?
+                    .clone(),
             )?,
-            LoadState(i) => s.push(m.states.get(i as usize).ok_or("state index")?.initial.ty()),
+            LoadState(i) => s.push(
+                m.states
+                    .get(crate::limits::position(i))
+                    .ok_or("state index")?
+                    .initial
+                    .ty(),
+            ),
             StoreState(i) => pop(
                 &mut s,
-                m.states.get(i as usize).ok_or("state index")?.initial.ty(),
+                m.states
+                    .get(crate::limits::position(i))
+                    .ok_or("state index")?
+                    .initial
+                    .ty(),
             )?,
             Add(t) | Sub(t) | Mul(t) | Div(t) | Rem(t) | Lt(t) | Le(t) => {
                 if !data_ops::numeric(&t) {
@@ -1172,7 +1179,7 @@ fn verify_function(
             }
             UnsubscribeNSI => pop(&mut s, Type::Reference(ReferenceType::NsiSubscription))?,
             Jump(i) | JumpFalse(i) => {
-                let target = i as usize;
+                let target = crate::limits::position(i);
                 if target <= pc || target >= f.code.len() {
                     return Err("invalid/ backward jump".into());
                 }
@@ -1185,9 +1192,9 @@ fn verify_function(
             }
             JumpFalseBlock(other, end) => {
                 pop(&mut s, Type::Bool)?;
-                next.push(other as usize);
+                next.push(crate::limits::position(other));
                 // Verify the SKIP edge against all ordinary stack merges.
-                next.push(end as usize);
+                next.push(crate::limits::position(end));
             }
             LoopEnter => {
                 if !s.is_empty() {
@@ -1262,7 +1269,8 @@ fn verify_function(
     }
     for (pc, op) in f.code.iter().enumerate() {
         if let JumpFalseBlock(_, end) = op {
-            if ordinary_predecessor[*end as usize].is_none_or(|source| source < pc) {
+            if ordinary_predecessor[crate::limits::position(*end)].is_none_or(|source| source < pc)
+            {
                 return Err("structured conditional has no ordinary join".into());
             }
         }

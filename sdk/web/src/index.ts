@@ -86,14 +86,34 @@ export interface InstanceOptions extends HostBindings {
         task?: number;
         /** Aggregate logical bytes for the VM, including retained tasks and snapshots. */
         shared?: bigint | number;
+        /** Logical bytes for reading and linking the program and its libraries. */
+        load?: bigint | number;
     }>;
     /** Initial irreversible VM feature restrictions, applied before guest execution. */
     disabledFeatures?: readonly string[];
+    /** Arguments the program reads with the package `args`, from index 1 on. **/
+    args?: readonly string[];
+    /** Variables the program reads with the package `env`. It sees nothing else of the host. **/
+    env?: Readonly<Record<string, string>>;
     /** Host-call timeout in milliseconds. */
     hostTimeoutMs?: number;
     /** Optional trusted authorization policy evaluated before dispatching a host request. */
     authorize?: (request: Request) => boolean | Promise<boolean>;
 }
+/** Encodes strings as the guest reads them: a `u64` byte length before each. **/
+function stringList(values: readonly string[]): Uint8Array {
+    const parts = values.map(textBytes);
+    const out = new Uint8Array(parts.reduce((size, part) => size + 8 + part.length, 0));
+    const view = new DataView(out.buffer);
+    let at = 0;
+    for (const part of parts) {
+        view.setBigUint64(at, BigInt(part.length), true);
+        out.set(part, at + 8);
+        at += 8 + part.length;
+    }
+    return out;
+}
+
 /**
  * Reads the `nexavm.wasm` that packaging embedded in this SDK, so that an application needs no
  * file for it. The module is only loaded when no other source is given.
@@ -156,6 +176,8 @@ export interface App {
     profile: 0x53 | 0x2b;
     /** Explicitly supplied dynamic libraries, including transitive dependencies; no automatic search. */
     libraries?: readonly Library[];
+    /** Name of the program, for example `Demo.nxb`; it reads `web://Demo.nxb` as argument 0. **/
+    name?: string;
 }
 /**
  * Host privacy observations; 0 means unknown, 1 means no and 2 means yes.
@@ -953,11 +975,11 @@ export class NexaInstance {
                 }
                 const b = binary(l.binary);
                 const a = p === undefined ? new Uint8Array() : textBytes(p);
-                check(2 + a.length + b.length <= 0xffffffff, 'ABI input limit');
-                const input = new Uint8Array(2 + a.length + b.length);
-                new DataView(input.buffer).setUint16(0, a.length, true);
-                input.set(a, 2);
-                input.set(b, 2 + a.length);
+                check(8 + a.length + b.length <= 0xffffffff, 'ABI input limit');
+                const input = new Uint8Array(8 + a.length + b.length);
+                new DataView(input.buffer).setBigUint64(0, BigInt(a.length), true);
+                input.set(a, 8);
+                input.set(b, 8 + a.length);
                 return input;
             });
         const memory = this.options.memory;
@@ -970,9 +992,9 @@ export class NexaInstance {
         ];
         for (let i = 0; i < budgets.length; i++)
             view.setUint32(i * 4, limit(budgets[i], 0, 0xfffffffe), true);
-        const sharedInput = new Uint8Array(18);
+        const sharedInput = new Uint8Array(27);
         const sharedView = new DataView(sharedInput.buffer);
-        const sharedBudgets = [this.options.sharedFuel, memory?.shared];
+        const sharedBudgets = [this.options.sharedFuel, memory?.shared, memory?.load];
         for (let i = 0; i < sharedBudgets.length; i++) {
             const value = sharedBudgets[i];
             if (value === undefined) continue;
@@ -1045,6 +1067,10 @@ export class NexaInstance {
             for(const op of networkOperations('webrtc',provider)) await this.raw('nexa_network_configure',textBytes(`provider\n${op.id}\n${op.available?2:0}`));
             this.networkProviders.set('webrtc',provider);
         }
+        if (app.name !== undefined || this.options.args?.length)
+            await this.raw('nexa_set_arguments', stringList([`web://${app.name ?? ''}`, ...this.options.args ?? []]));
+        const env = Object.entries(this.options.env ?? {});
+        if (env.length) await this.raw('nexa_set_environment', stringList(env.flat()));
         const p = await this.raw('nexa_language');
         check(p.length === 1 && p[0] === app.profile, 'unexpected VM profile');
     }
@@ -1065,7 +1091,8 @@ export class NexaInstance {
      */
     private async refreshPending() {
         const r = new Reader(await this.raw('nexa_pending_requests'));
-        const n = r.u16();
+        const n = r.index();
+        check(r.remaining === n * 8, 'invalid request count');
         const ids = new Set<bigint>();
         for (let i = 0; i < n; i++) {
             const id = r.uint(8);
@@ -1313,7 +1340,7 @@ export class NexaInstance {
             const output = await this.nsiCall(NsiOp.PollEvent, token, row);
             if (output[0] === 0) {
                 // Decode with the existing value codec, then let the VM check the exact event signature.
-                const args = decodeValues(new Reader(output.subarray(1)));
+                const args = decodeValues(new Reader(output.subarray(1), true));
                 await this.raw('nexa_nsi_event_enqueue', encodeValues(args, new Writer().uint(token, 8)));
             }
         }
@@ -1331,12 +1358,12 @@ export class NexaInstance {
                     if (!prepared) {
                         const first = !p.started;
                         p.started = true;
-                        const output = await this.nsiCall(first ? NsiOp.Call : NsiOp.PollCall, request.sequence, request.contract, first ? encodeValues(request.args) : new Uint8Array());
+                        const output = await this.nsiCall(first ? NsiOp.Call : NsiOp.PollCall, request.sequence, request.contract, first ? encodeValues(request.args, new Writer(true)) : new Uint8Array());
                         if (output[0] === 1) {
                             check(request.contract.trim().split(/\s+/)[5] === 'async', 'synchronous NSI call returned pending');
                             return undefined;
                         }
-                        const values = decodeValues(new Reader(output.subarray(1)));
+                        const values = decodeValues(new Reader(output.subarray(1), true));
                         check(values.length <= 1, 'invalid NSI response arity');
                         prepared = encodeValues(values, new Writer().uint(request.sequence, 8));
                         p.started = false;
@@ -1434,7 +1461,7 @@ export class NexaInstance {
         const captured = snapshotValues(args);
         return this.serial(async () => {
             const { output } = await this.mutate('nexa_host_event',
-                encodeValues(captured, new Writer().u16(name.length).raw(name)));
+                encodeValues(captured, new Writer().uint(BigInt(name.length), 8).raw(name)));
             const reader = new Reader(output);
             const received = Number(reader.uint(4));
             reader.end();
@@ -1634,12 +1661,12 @@ export class NexaInstance {
         return this.serial(
             // Decode the bounded list of view roots and require full buffer consumption.
             async () => {
-                const r = new Reader(await this.raw('nexa_view_roots')), n = r.u16(), a: Root[] = [];
-                check(r.remaining === n * 10, 'invalid root count');
+                const r = new Reader(await this.raw('nexa_view_roots')), n = r.index(), a: Root[] = [];
+                check(r.remaining === n * 16, 'invalid root count');
                 const handles = new Set<bigint>(), nodes = new Set<number>();
                 for (let i = 0; i < n; i++) {
-                    const handle = r.uint(8), node = r.u16();
-                    check(node < 65535 && !handles.has(handle) && !nodes.has(node), 'invalid view root');
+                    const handle = r.uint(8), node = r.index();
+                    check(!handles.has(handle) && !nodes.has(node), 'invalid view root');
                     handles.add(handle);
                     nodes.add(node);
                     a.push({ handle, node });

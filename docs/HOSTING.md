@@ -117,6 +117,40 @@ view; without it use `ui-preview`.
 `--no-text-output` refuse them; an embedding host decides the same through its
 settings.
 
+## Arguments and environment variables
+
+```bash
+nxvm run app.nxb -- first second
+```
+
+```bash
+nxvm run --env-mode restricted --env HOME --env LANG app.nxb
+```
+
+The program reads both with the packages [`args`](STDLIB.md#args-program-arguments)
+and [`env`](STDLIB.md#env-environment-variables).
+
+> `nxvm` and standalone executables show a program **all** environment variables of
+> their process, access tokens included. For a program you do not trust use
+> `--env-mode disabled` or `--env-mode restricted`.
+
+With `restricted`, the program sees only the variables named with `--env`; others
+are missing from `env::Names` too. With `disabled` it sees none and cannot set any.
+An argument that is not valid UTF-8 stops `nxvm` before the program starts.
+
+An embedding host passes both itself. Without that, the environment is empty:
+
+| Host | Arguments | Variables |
+|---|---|---|
+| Angular | `[args]` on `nexa-view`, or `args` in `provideNexa` | `[env]`, or `env` |
+| Web SDK | `args` in the options, `name` of the program | `env` |
+| Rust | `Vm::set_arguments` | `Vm::set_environment` |
+| C | `nexa_set_arguments` | `nexa_set_environment` |
+| Go | `SetArguments` | `SetEnvironment` |
+
+Each VM has its own copy. A host can replace it until the program first reads it;
+C and Go hosts until `nexa_link` or `Link`.
+
 ## Switching features off
 
 ```bash
@@ -127,7 +161,8 @@ A disabled feature is checked when the program is loaded and when it runs. Names
 are capability names such as `fs`, `fs.full`, `network`, `network.full`, `fetch`,
 `websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `nsi`, `ndi`, `dynlibs`,
 `assembly`, `resources`, `async`, `await`, `events`, `generics`, `interfaces` and
-`methods`. A program can also give up features itself with `restrictFeature`, see
+`methods`. `dynlibs` concerns libraries that come from outside the program file; those
+[inside it](COMPILING.md#libraries-inside-the-output) keep working. A program can also give up features itself with `restrictFeature`, see
 [LANGUAGE.md](LANGUAGE.md#system-functions).
 
 ## Source information in modules
@@ -147,8 +182,10 @@ How to load and run programs from your own application in Angular, Rust, C or Go
 |---|---|
 | Instructions per execution quantum | 100,000; then the task pauses and can be resumed. |
 | Logical memory for state and per task | No cap. A host can set both, and VM-wide budgets. |
-| Items per binary table, locals, code, names | 65,535 |
-| Parts of one struct type, counting the parts of nested types | 65,535 |
+| Logical memory for reading and linking binaries | No cap. A host can set a load budget. Without one, the types a binary refers to may expand to 64 MiB or 64 times its size, whichever is more. |
+| Instructions, locals, functions, names, texts, collections | None of their own; they count against the budgets above. Sizes and indices are 64 bits wide in the file format. A library function that needs more memory than the system gives stops with `out of memory`. |
+| Parts of one struct type, counting the parts of nested types | 1,000,000, checked by the compiler |
+| One network message or HTTP response | 256 MiB |
 
 The `nxvm` command line has no options for memory budgets. Untrusted programs need
 a host that sets them through the Rust API, the C or Go interface or the Web SDK. The budgets count

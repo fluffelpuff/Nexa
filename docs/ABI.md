@@ -42,11 +42,11 @@ Stage, link, run. Calls marked "before link" fail once a VM exists.
 |---|---|
 | `nexa_load_app` | Application binary. |
 | `nexa_load_app_as(profile)` | Application binary that must have the given execution profile: `0x53` with UI, `0x2b` without. |
-| `nexa_add_library` | `u16` alias length, UTF-8 alias, library binary. The alias must match the identity the library declares. An alias length of `0` takes the declared identity. |
+| `nexa_add_library` | `u64` alias length, UTF-8 alias, library binary. The alias must match the identity the library declares. An alias length of `0` takes the declared identity. |
 | `nexa_register_contract` | UTF-8 host contract document. Replaces the staged registry. |
 | `nexa_register_nsi` | UTF-8 rows of kind `nsi-function`, `nsi-event` or `host-event`. Declarations only; grants come from the contract document. |
 | `nexa_set_memory_limits` | `u32` state budget, `u32` task budget, in logical bytes. `0` removes a cap. |
-| `nexa_set_shared_budgets` | 18 bytes: VM-wide fuel, then VM-wide logical memory, each as a presence byte and a `u64`. An absent field has a zero payload; a present zero is an allowance of zero. |
+| `nexa_set_shared_budgets` | 27 bytes: VM-wide fuel, VM-wide logical memory, then the load budget, each as a presence byte and a `u64`. An absent field has a zero payload; a present zero is an allowance of zero. The load budget is what `nexa_requirements` and `nexa_link` may each use to read the binaries. |
 | `nexa_set_host_capabilities(flags)` | No input. Bits: `1` text input, `2` text output, `4` UI, `8` source metadata of the whole program has been verified by the host. |
 
 ### Link
@@ -61,13 +61,15 @@ registry are released.
 |---|---|---|
 | `nexa_register_host_handlers` | 16-byte IDs of host functions the host implements. | |
 | `nexa_disable_features` | Newline-separated feature names. Only tightens. | |
+| `nexa_set_arguments` | Strings, each a `u64` byte length and UTF-8: the program name, then the arguments. Refused once the program has read them. Without it the list is `web://`. | |
+| `nexa_set_environment` | Strings in the same form, alternating name and value. Replaces all variables. Refused once the program has used them. | |
 | `nexa_invoke` | 16-byte function ID, then arguments. | Execution outcome. |
 | `nexa_resume` | `u64` sequence, then at most one value. | Execution outcome. |
 | `nexa_reject` | `u64` sequence. | |
 | `nexa_poll` | | Execution outcome, or the single byte `2` when idle. |
 | `nexa_clock_advance(milliseconds)` | No input. Elapsed time as reported by the host. | |
 | `nexa_task_cancel` | `u64` request sequence of the task. | |
-| `nexa_pending_requests` | | `u16` count, then `u64` sequences. |
+| `nexa_pending_requests` | | `u64` count, then `u64` sequences. |
 | `nexa_pending_origin` | `u64` sequence. | UTF-8 library identity, empty for the application. |
 | `nexa_language` | | One byte: the execution profile. Also works on a staged application. |
 
@@ -79,7 +81,7 @@ registry are released.
 | `nexa_reject_nsi` | `u64` sequence. | |
 | `nexa_nsi_subscriptions` | | One byte "work can be polled", then per subscription: `u64` token, `u32` length, declaration row. |
 | `nexa_nsi_event_enqueue` | `u64` token, then the event arguments. | |
-| `nexa_host_event` | `u16` name length, the name `alias::name`, then the event arguments. | `u32`: subscriptions that received it. |
+| `nexa_host_event` | `u64` name length, the name `alias::name`, then the event arguments. | `u32`: subscriptions that received it. |
 
 ### Filesystem and network policy
 
@@ -94,7 +96,7 @@ unshare\n<path>\n<file|dir>
 ```
 
 `nexa_fs_share_file` shares raw bytes as one file owned by the VM: one rights byte
-(`0` read only, `1` writable), `u16` path length, UTF-8 path, file content.
+(`0` read only, `1` writable), `u64` path length, UTF-8 path, file content.
 
 `nexa_network_configure` takes newline-separated fields, one of:
 
@@ -115,13 +117,13 @@ tcp-live | udp-live | tls-live | websocket-live | webrtc-live | ssh-live
 |---|---|---|
 | `nexa_ui_mount`, `nexa_ui_unmount` | | |
 | `nexa_ui_suspend`, `nexa_ui_resume` | | |
-| `nexa_ui_take` | | Encoded patch batch; reading consumes it. |
-| `nexa_ui_dispatch` | `u64` generation, `u16` node, 16-byte event ID, arguments. | Execution outcome. |
+| `nexa_ui_take` | | Encoded [patch batch](#patch-batch); reading consumes it. |
+| `nexa_ui_dispatch` | `u64` generation, `u64` node, 16-byte event ID, arguments. | Execution outcome. |
 | `nexa_event_enqueue` | Same as `nexa_ui_dispatch`; queues instead of running. | |
 | `nexa_view_open` | 16-byte component ID. | `u64` window handle. |
 | `nexa_view_close` | `u64` window handle. | |
 | `nexa_view_suspend`, `nexa_view_resume` | `u64` window handle, `0` is the main view. | |
-| `nexa_view_roots` | | `u16` count, then pairs of `u64` handle and `u16` node ID. |
+| `nexa_view_roots` | | `u64` count, then pairs of `u64` handle and `u64` node ID. |
 
 ### Persistence, privacy, contracts
 
@@ -150,21 +152,48 @@ The first byte is a tag.
 A value is its type, followed by its body. Live references (contexts, VStacks,
 connections, subscriptions, functions) cannot cross the boundary.
 
+Lengths and numbers of elements, written *count* below, are a width tag and the
+number in the smallest width that holds it:
+
+| Width tag | Number |
+|---|---|
+| `0x0b` | `u8` |
+| `0x22` | `u16` |
+| `0x23` | `u32` |
+| `0x24` | `u64` |
+
+A wider form than necessary is refused.
+
 | Type tag | Type | Type operands | Body |
 |---|---|---|---|
 | `1` | `int` | | 8 bytes. |
 | `2` | `bool` | | 1 byte. |
-| `3` | `string` | | `u16` length, UTF-8. |
-| `4` | array `T[n]` | `u16` length, element type | `u16` count, element bodies. |
-| `5` | slice `T[]` | element type | `u16` count, element bodies. |
-| `6` | `map[K, V]` | key type, value type | `u16` count, key and value bodies. |
+| `3` | `string` | | *count*, UTF-8. |
+| `4` | array `T[n]` | *count*, element type | *count*, element bodies. |
+| `5` | slice `T[]` | element type | *count*, element bodies. |
+| `6` | `map[K, V]` | key type, value type | *count*, key and value bodies. |
 | `7` | `?T` | element type | 1 presence byte, then the body if present. |
-| `8` | struct | name, `u16` count, field name and type each | `u16` count, field bodies. |
-| `9` | `error` | | 1 presence byte, then `u16` length and UTF-8 if present. |
-| `10` | tuple | `u16` count, types | `u16` count, element bodies. |
+| `8` | struct | name, *count*, field name and type each | *count*, field bodies. |
+| `9` | `error` | | 1 presence byte, then *count* and UTF-8 if present. |
+| `10` | tuple | *count*, types | *count*, element bodies. |
 | `11` | `byte` | | 1 byte. |
 | `12` | `float64` | | 8 bytes. |
-| `19` | enum | name, base (`11` byte, `1` int), `u16` count, name and number each | Number: 1 byte or 8 bytes, per base. |
+| `19` | enum | name, base (`11` byte, `1` int), *count*, name and number each | Number: 1 byte or 8 bytes, per base. |
 | `20` to `25` | `float8`, `float16`, `float32`, `float128`, `float256`, `float512` | | 1, 2, 4, 16, 32, 64 bytes. |
 
-Names inside a type are a `u16` length followed by UTF-8.
+Names inside a type are a *count* followed by UTF-8.
+
+## Patch batch
+
+A `u64` generation and a `u64` number of patches, then the patches. Each starts with a
+tag; all but the first continue with the `u64` node.
+
+| Tag | Patch | Followed by |
+|---|---|---|
+| `0` | Clear the view | Nothing, not even a node. |
+| `1` | Create a node | 16-byte component ID, `u64` parent, 16-byte slot ID, one byte "sensitive". A root has the parent `2^64 - 1` and the slot ID `0`. |
+| `2` | Set a property | 16-byte property ID, value. |
+| `3` | Listen to an event | 16-byte event ID. |
+| `4` | Remove a node | Nothing. |
+| `5` | Move a node | `u64` index in the logical order. |
+| `6` | Stop listening | 16-byte event ID. |

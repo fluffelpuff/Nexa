@@ -7,6 +7,9 @@ mod common;
 use common::{compiler, Program};
 use std::sync::Arc;
 
+/// One more than a 16-bit field can count.
+const LARGE: usize = 65_536;
+
 /// Round-trips the maximum slot count and executes the highest valid local index.
 /// Panics on a compilation, validation, linking or execution regression.
 #[test]
@@ -22,8 +25,8 @@ fn full_slot_count() {
         .iter_mut()
         .find(|f| f.name == "Evaluate")
         .unwrap();
-    f.locals = vec![Type::Int; 65_535];
-    f.code = vec![Op::LoadLocal(65_534), Op::Return];
+    f.locals = vec![Type::Int; LARGE + 1];
+    f.code = vec![Op::LoadLocal(LARGE as u64), Op::Return];
     let b = binary::encode(&m).unwrap();
     assert_eq!(binary::encode(&binary::decode(&b).unwrap()).unwrap(), b);
     let limits = Limits {
@@ -35,25 +38,17 @@ fn full_slot_count() {
     };
     let mut vm = Vm::new(Program::link(&b, &[]).unwrap(), limits).unwrap();
     assert_eq!(vm.invoke("Evaluate", &[]).unwrap(), Some(Value::Int(0)));
-    let f = m
-        .functions
-        .iter_mut()
-        .find(|f| f.name == "Evaluate")
-        .unwrap();
-    f.locals.push(Type::Int);
-    assert!(verifier::verify(&m).is_err());
 }
 
-/// Accepts full u16 string and flat collection lengths; rejects one beyond the wire count.
-/// Panics if valid values fail validation or malformed values are accepted.
+/// Strings and flat collections may be longer than a 16-bit field can count.
 #[test]
 fn full_value_counts() {
-    assert!(Value::text(&"x".repeat(65_535)).is_ok());
-    assert!(Value::text(&"x".repeat(65_536)).is_err());
+    assert!(Value::text(&"x".repeat(LARGE)).is_ok());
     let t = Type::Slice(Arc::new(Type::Byte));
-    assert!(Value::make(t.clone(), vec![Value::Byte(0); 65_535]).is_ok());
-    assert!(Value::make(t, vec![Value::Byte(0); 65_536]).is_err());
-    assert!(Type::Array(65_535, Arc::new(Type::Byte)).validate().is_ok());
+    assert!(Value::make(t, vec![Value::Byte(0); LARGE]).is_ok());
+    assert!(Type::Array(1 << 40, Arc::new(Type::Byte))
+        .validate()
+        .is_ok());
     // Nested dimensions are valid types; allocation remains subject to available memory.
     assert!(
         Type::Array(65_535, Arc::new(Type::Array(65_535, Arc::new(Type::Byte))))
@@ -85,10 +80,7 @@ fn deep_type_descriptor_roundtrip() {
 #[test]
 fn large_nested_value_uses_collection_format_counts() {
     let inner_type = Type::Slice(Arc::new(Type::Byte));
-    let inner = Value::Sequence(
-        inner_type.clone(),
-        vec![Value::Byte(1); FORMAT_COUNT].into(),
-    );
+    let inner = Value::Sequence(inner_type.clone(), vec![Value::Byte(1); LARGE].into());
     let value = Value::Sequence(
         Type::Slice(Arc::new(inner_type)),
         vec![inner.clone(), inner].into(),
@@ -268,7 +260,7 @@ fn constant_count_uses_available_memory() {
     )
     .unwrap();
     assert!(binary::decode(&binary::encode(&module).unwrap()).is_ok());
-    let mut large = format!("const string base = \"{}\";\n", "x".repeat(MAX_TEXT));
+    let mut large = format!("const string base = \"{}\";\n", "x".repeat(LARGE));
     for i in 0..130 {
         large.push_str(&format!("const string copy{i} = base;\n"));
     }
@@ -497,7 +489,7 @@ fn template_nodes_share_module_allowance() {
     // Retained templates may exceed the former fixed 8 MiB accounting threshold.
     let nodes = &mut oversized.ui.as_mut().unwrap().nodes;
     let child = nodes[1].clone();
-    nodes.resize(FORMAT_COUNT, child);
+    nodes.resize(LARGE, child);
     assert!(verifier::verify(&oversized).is_ok());
 }
 
@@ -556,13 +548,6 @@ fn static_ui_members_share_admission_budget() {
     );
     let bytes = binary::encode(&module).unwrap();
     assert_eq!(binary::decode(&bytes).unwrap(), module);
-    let mut invalid = module;
-    let node = &mut invalid.ui.as_mut().unwrap().nodes[1];
-    let listener = node.listeners[0].clone();
-    node.listeners.resize(ui::MAX_EVENTS + 1, listener);
-    assert!(verifier::verify(&invalid)
-        .unwrap_err()
-        .contains("UI member limit"));
 }
 
 /// The former metadata item count is not a module-vector limit.
@@ -626,18 +611,12 @@ fn module_metadata_uses_format_count() {
     let mut expected = m.clone();
     expected.language = Language::PlusPlus;
     assert_eq!(binary::decode(&bytes).unwrap(), expected);
-    // Reject a count that cannot be represented, even before validating entries.
-    let f = m.functions[0].clone();
-    m.functions.resize(FORMAT_COUNT + 1, f);
-    assert!(verifier::verify(&m)
-        .unwrap_err()
-        .contains("module item limit"));
 }
 
 /// Valid NXBC larger than the former file limit round-trips and links.
 #[test]
 fn binary_and_linked_bytes_use_available_memory() {
-    let text = "x".repeat(MAX_TEXT);
+    let text = "x".repeat(LARGE);
     let mut source = String::new();
     for i in 0..130 {
         source.push_str(&format!(
@@ -678,14 +657,14 @@ fn binary_and_linked_bytes_use_available_memory() {
 fn identifiers_and_paths_follow_wire_profile() {
     assert!(valid_name(&"A".repeat(129)));
     assert!(valid_name(&"A".repeat(u16::MAX as usize)));
-    assert!(!valid_name(&"A".repeat(u16::MAX as usize + 1)));
+    assert!(valid_name(&"A".repeat(LARGE)));
     assert!(valid_import_path(&"A".repeat(65_535)));
-    assert!(!valid_import_path(&"A".repeat(65_536)));
+    assert!(valid_import_path(&"A".repeat(LARGE)));
 }
 
 /// Closed-world interfaces accept more than sixteen concrete implementations.
 #[test]
-fn interface_variant_count_follows_u16_format() {
+fn interface_variant_count_follows_format() {
     let mut source = String::from("interface Reader {\n\tRead() int;\n}\n");
     for i in 0..20 {
         source.push_str(&format!(

@@ -1,14 +1,11 @@
 //! Percent codec for individual URL components, not entire URLs or form bodies.
-use crate::{Result, MAX_TEXT};
+use crate::Result;
 
 pub(super) fn encode(text: &str) -> Result<String> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::new();
     for b in text.bytes() {
         let plain = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
-        if out.len() + (if plain { 1 } else { 3 }) > MAX_TEXT {
-            return Err("string size limit".into());
-        }
         if plain {
             out.push(char::from(b));
         } else {

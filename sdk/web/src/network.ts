@@ -1,7 +1,7 @@
 /** Trusted client providers. The guest VM authorizes the target before dispatch. */
 import { check, matchValues, readText, textBytes, value, type Value } from './codec.js';
 import type { Request } from './registry.js';
-import { FORMAT_COUNT, MAX_PATH, NETWORK_QUEUE_ENTRIES } from './limits.js';
+import { MAX_PATH, NETWORK_MESSAGE_BYTES, NETWORK_QUEUE_ENTRIES } from './limits.js';
 export type NetworkMode = 'full' | 'restricted' | 'disabled';
 export type NetworkProtocol = 'fetch' | 'dns' | 'tcp' | 'udp' | 'tls' | 'websocket' | 'ssh' | 'webrtc';
 export type HttpHeaders = readonly (readonly [string, string])[];
@@ -212,7 +212,7 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             result=value(s.result,BigInt(count));break;
         }
         case 'tcpReceive': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid TCP receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid TCP receive length');
             const bytes=await complete(provider.tcpReceive!(tcpToken(r),max,context));
             check(bytes instanceof Uint8Array&&bytes.length<=max,'TCP receive exceeds requested length');
             result=value(s.result,Array.from(bytes));break;
@@ -242,7 +242,7 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             result=value(s.result,BigInt(count));break;
         }
         case 'udpReceive': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid UDP receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid UDP receive length');
             const bytes=await complete(provider.udpReceive!(udpToken(r),max,context));
             check(bytes instanceof Uint8Array&&bytes.length<=max,'UDP receive exceeds requested length');
             result=value(s.result,Array.from(bytes));break;
@@ -256,7 +256,7 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             try {
                 if(s.method==='webrtcCreatePeer') await complete(provider.webrtcCreatePeer!(token,context));
                 else {
-                    const label=a[4] as string; check(textBytes(label).length<=FORMAT_COUNT,'WebRTC label limit');
+                    const label=a[4] as string; check(textBytes(label).length<=NETWORK_MESSAGE_BYTES,'WebRTC label limit');
                     await complete(provider.webrtcOpenDataChannel!(token,a[3] as bigint,label,context));
                 }
                 result=value(s.result,[token,'']);
@@ -265,20 +265,20 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
         }
         case 'webrtcCreateOffer': {
             const sdp=await complete(provider.webrtcCreateOffer!(webrtcToken(r),context));
-            check(typeof sdp==='string' && sdp.length>0 && textBytes(sdp).length<=FORMAT_COUNT,'invalid WebRTC offer');
+            check(typeof sdp==='string' && sdp.length>0 && textBytes(sdp).length<=NETWORK_MESSAGE_BYTES,'invalid WebRTC offer');
             result=value(s.result,sdp);break;
         }
         case 'webrtcSetAnswer': {
-            const sdp=a[3] as string;check(sdp.length>0 && textBytes(sdp).length<=FORMAT_COUNT,'invalid WebRTC answer');
+            const sdp=a[3] as string;check(sdp.length>0 && textBytes(sdp).length<=NETWORK_MESSAGE_BYTES,'invalid WebRTC answer');
             await complete(provider.webrtcSetAnswer!(webrtcToken(r),sdp,context));result=value(s.result,true);break;
         }
         case 'webrtcSend': {
-            const bytes=Uint8Array.from(a[3] as readonly number[]);check(bytes.length<=FORMAT_COUNT,'WebRTC send limit');
+            const bytes=Uint8Array.from(a[3] as readonly number[]);check(bytes.length<=NETWORK_MESSAGE_BYTES,'WebRTC send limit');
             const count=await complete(provider.webrtcSend!(webrtcToken(r),bytes,context));
             check(count===bytes.length,'invalid WebRTC send count');result=value(s.result,BigInt(count));break;
         }
         case 'webrtcReceive': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid WebRTC receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid WebRTC receive length');
             const bytes=await complete(provider.webrtcReceive!(webrtcToken(r),max,context));
             check(bytes instanceof Uint8Array&&bytes.length<=max,'WebRTC receive exceeds requested length');result=value(s.result,Array.from(bytes));break;
         }
@@ -303,12 +303,12 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             break;
         }
         case 'sshSend': {
-            const bytes=Uint8Array.from(a[3] as readonly number[]);check(bytes.length<=FORMAT_COUNT,'SSH send limit');
+            const bytes=Uint8Array.from(a[3] as readonly number[]);check(bytes.length<=NETWORK_MESSAGE_BYTES,'SSH send limit');
             const count=await complete(provider.sshSend!(sshToken(r),bytes,context));
             check(Number.isInteger(count)&&count>=0&&count<=bytes.length,'invalid SSH send count');result=value(s.result,BigInt(count));break;
         }
         case 'sshReceive': case 'sshReceiveError': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid SSH receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid SSH receive length');
             const bytes=await complete(provider[s.method]!(sshToken(r),max,context));
             check(bytes instanceof Uint8Array&&bytes.length<=max,'SSH receive exceeds requested length');result=value(s.result,Array.from(bytes));break;
         }
@@ -337,7 +337,7 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             check(count===textBytes(str).length,'invalid WebSocket send count');result=value(s.result,BigInt(count));break;
         }
         case 'websocketReceive': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid WebSocket receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid WebSocket receive length');
             const [isText,bytes]=await complete(provider.websocketReceive!(websocketToken(r),max,context));
             check(typeof isText==='boolean'&&bytes instanceof Uint8Array&&bytes.length<=max,'invalid WebSocket message');
             if(isText)readText(bytes);
@@ -362,7 +362,7 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
             result=value(s.result,BigInt(count));break;
         }
         case 'tlsReceive': {
-            const max=Number(a[3]);check(Number.isInteger(max)&&max>=1&&max<=FORMAT_COUNT,'invalid TLS receive length');
+            const max=Math.min(Number(a[3]),NETWORK_MESSAGE_BYTES);check(max>=1,'invalid TLS receive length');
             const bytes=await complete(provider.tlsReceive!(tlsToken(r),max,context));
             check(bytes instanceof Uint8Array&&bytes.length<=max,'TLS receive exceeds requested length');
             result=value(s.result,Array.from(bytes));break;
@@ -373,7 +373,6 @@ export async function callNetworkProvider(r: Request, provider: NetworkProvider,
     }
     networkResult(r.functionId,result); return result;
 }
-const MAX_BODY=FORMAT_COUNT; // Current NXBC byte-slice and UTF-8 string limit.
 async function boundedBody(response: Response, signal: AbortSignal): Promise<Uint8Array> {
     if (!response.body) return new Uint8Array();
     const reader=response.body.getReader(); const chunks:Uint8Array[]=[];let total=0;
@@ -381,7 +380,7 @@ async function boundedBody(response: Response, signal: AbortSignal): Promise<Uin
         while(true){
             check(!signal.aborted,'network request cancelled');
             const {done,value:chunk}=await reader.read();if(done)break;
-            total+=chunk.length;check(total<=MAX_BODY,'network response exceeds NXBC collection limit');chunks.push(chunk);
+            total+=chunk.length;check(total<=NETWORK_MESSAGE_BYTES,'network response exceeds the limit of the host');chunks.push(chunk);
         }
         const out=new Uint8Array(total);let offset=0;for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.length;}return out;
     }catch(error){void reader.cancel().catch(()=>{});throw error;}finally{reader.releaseLock();}
@@ -405,7 +404,7 @@ export function browserFetchProvider(): NetworkProvider {
         const resultHeaders:[string,string][]=[];response.headers.forEach((v,k)=>resultHeaders.push([k,v]));
         return {status:response.status,headers:resultHeaders,body:await boundedBody(response,context.signal)};
     };
-    return {request,async getText(url,context){const response=await request('GET',url,[],new Uint8Array(),context);check(response.status>=200&&response.status<300,'HTTP request failed');const text=readText(response.body);check(textBytes(text).length<=MAX_BODY,'network text limit');return text;}};
+    return {request,async getText(url,context){const response=await request('GET',url,[],new Uint8Array(),context);check(response.status>=200&&response.status<300,'HTTP request failed');const text=readText(response.body);check(textBytes(text).length<=NETWORK_MESSAGE_BYTES,'network text limit');return text;}};
 }
 
 /** Browser WebSocket client. The browser does not disclose resolved domain IPs. */
@@ -453,7 +452,7 @@ export function browserWebSocketProvider(): NetworkProvider {
                 const isText=typeof e.data==='string';
                 if(!isText&&!(e.data instanceof ArrayBuffer)){fail(token,s,'invalid WebSocket message');return;}
                 const bytes=isText?textBytes(e.data):new Uint8Array(e.data);
-                if(bytes.length>MAX_BODY||s.messages.length>=NETWORK_QUEUE_ENTRIES||s.bytes+bytes.length>MAX_BODY){fail(token,s,'WebSocket receive buffer limit');return;}
+                if(bytes.length>NETWORK_MESSAGE_BYTES||s.messages.length>=NETWORK_QUEUE_ENTRIES||s.bytes+bytes.length>NETWORK_MESSAGE_BYTES){fail(token,s,'WebSocket receive buffer limit');return;}
                 s.messages.push([isText,bytes]);s.bytes+=bytes.length;s.wake?.();
             });
             socket.addEventListener('close',()=>{s.failure??=Error('WebSocket connection closed');s.wake?.();});
@@ -468,8 +467,8 @@ export function browserWebSocketProvider(): NetworkProvider {
                 check(sessions.get(token)===s&&socket.readyState===1&&!context.signal.aborted,'WebSocket connection cancelled');return peer;
             }catch(e){release(token);throw e;}
         },
-        websocketSend(token,bytes,context){const s=get(token,context);check(s.socket.readyState===1,'WebSocket connection closed');check(bytes.length<=MAX_BODY&&s.socket.bufferedAmount+bytes.length<=MAX_BODY,'WebSocket send buffer limit');s.socket.send(bytes.slice());return bytes.length;},
-        websocketSendText(token,text,context){const s=get(token,context);const size=textBytes(text).length;check(s.socket.readyState===1,'WebSocket connection closed');check(size<=MAX_BODY&&s.socket.bufferedAmount+size<=MAX_BODY,'WebSocket send buffer limit');s.socket.send(text);return size;},
+        websocketSend(token,bytes,context){const s=get(token,context);check(s.socket.readyState===1,'WebSocket connection closed');check(bytes.length<=NETWORK_MESSAGE_BYTES&&s.socket.bufferedAmount+bytes.length<=NETWORK_MESSAGE_BYTES,'WebSocket send buffer limit');s.socket.send(bytes.slice());return bytes.length;},
+        websocketSendText(token,text,context){const s=get(token,context);const size=textBytes(text).length;check(s.socket.readyState===1,'WebSocket connection closed');check(size<=NETWORK_MESSAGE_BYTES&&s.socket.bufferedAmount+size<=NETWORK_MESSAGE_BYTES,'WebSocket send buffer limit');s.socket.send(text);return size;},
         async websocketReceive(token,max,context){
             const s=get(token,context);check(!s.receiving,'WebSocket receive already pending');s.receiving=true;
             try{while(!s.messages.length){if(s.failure)throw s.failure;await wait(s,context);check(!context.signal.aborted,'network request cancelled');}const message=s.messages.shift()!;s.bytes-=message[1].length;check(message[1].length<=max,'WebSocket message exceeds requested length');return message;}catch(error){release(token);throw error;}finally{s.receiving=false;}

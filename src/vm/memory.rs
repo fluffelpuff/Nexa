@@ -395,6 +395,7 @@ impl MemoryAccount {
             self.add(128usize.saturating_add(target.len().saturating_mul(2)))?;
         }
         self.add(vm.network.connection_memory())?;
+        self.add(vm.launch.memory())?;
         if let Some(security) = &vm.active_security {
             security.account_memory(self)?;
         }

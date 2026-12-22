@@ -74,7 +74,7 @@ impl Sockets {
         #[allow(deprecated)]
         let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions().map_err(error)?.with_root_certificates(roots).with_no_client_auth();
-        let limits = WebSocketConfig::default().write_buffer_size(0).max_write_buffer_size(131072).max_message_size(Some(nexa::limits::FORMAT_COUNT)).max_frame_size(Some(nexa::limits::FORMAT_COUNT));
+        let limits = WebSocketConfig::default().write_buffer_size(0).max_message_size(Some(nexa::limits::NETWORK_MESSAGE_BYTES)).max_frame_size(Some(nexa::limits::NETWORK_MESSAGE_BYTES));
         // This performs only a single upgrade, not the redirect-following connect helper.
         let (websocket, _) = tungstenite::client_tls_with_config(request, transport, Some(limits), Some(Connector::Rustls(Arc::new(config)))).map_err(|_| "WebSocket handshake failed")?;
         let reply = Value::make(NetOp::WebSocketConnect.wire_result().ok_or("missing WebSocket reply type")?, vec![Value::Int(token), peer])?;
@@ -97,14 +97,12 @@ impl Sockets {
             match (op, rest) {
                 (NetOp::WebSocketSend, [Value::Sequence(_, bytes)]) => {
                     let bytes = bytes.iter().map(|v| match v { Value::Byte(n) => Ok(*n), _ => Err("invalid WebSocket byte".to_owned()) }).collect::<Result<Vec<_>>>()?;
-                    if bytes.len() > nexa::limits::FORMAT_COUNT { return Err("WebSocket send limit".into()); }
                     let size = bytes.len() as i64; socket.send(Message::Binary(bytes.into())).map_err(error)?; Ok(Value::Int(size))
                 },
                 (NetOp::WebSocketSendText, [Value::String(text)]) => {
-                    if text.len() > nexa::limits::FORMAT_COUNT { return Err("WebSocket send limit".into()); }
                     socket.send(Message::Text(text.to_string().into())).map_err(error)?; Ok(Value::Int(text.len() as i64))
                 },
-                (NetOp::WebSocketReceive, [Value::Int(max)]) if (1..=nexa::limits::FORMAT_COUNT as i64).contains(max) => loop {
+                (NetOp::WebSocketReceive, [Value::Int(max)]) if *max > 0 => loop {
                     match socket.read().map_err(error)? {
                         Message::Text(text) => { if text.len() > *max as usize { return Err("WebSocket message exceeds requested length".into()); } return payload(true, text.as_bytes()); },
                         Message::Binary(bytes) => { if bytes.len() > *max as usize { return Err("WebSocket message exceeds requested length".into()); } return payload(false, &bytes); },

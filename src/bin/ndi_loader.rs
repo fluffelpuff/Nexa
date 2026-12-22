@@ -379,11 +379,11 @@ impl Display {
             let received = message.is_some();
             if let Some(bytes) = message {
                 match bytes.split_first() {
-                    Some((&0, rest)) if rest.len() >= 26 => {
+                    Some((&0, rest)) if rest.len() >= 32 => {
                         let generation = u64::from_le_bytes(rest[..8].try_into().unwrap());
-                        let node = u16::from_le_bytes(rest[8..10].try_into().unwrap());
-                        let event = Id::new(u128::from_le_bytes(rest[10..26].try_into().unwrap()))?;
-                        let args = binary::read_values(&rest[26..])?;
+                        let node = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+                        let event = Id::new(u128::from_le_bytes(rest[16..32].try_into().unwrap()))?;
+                        let args = binary::read_values(&rest[32..])?;
                         let event = *self.from_provider.get(&event).unwrap_or(&event);
                         vm.vm_mut().enqueue_event(generation, node, event, &args)?;
                     }

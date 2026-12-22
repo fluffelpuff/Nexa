@@ -15,15 +15,15 @@ pub enum Protection {
 
 /// A provider never receives the actual secret, only a handle to renderer content.
 pub struct SensitiveContent {
-    pub node: u16,
+    pub node: u64,
     action: Protection,
 }
 impl SensitiveContent {
     /// Creates a renderer handle with no active protection.
     ///
-    /// `node` (`u16`) identifies the renderer content without exposing its value.
+    /// `node` (`u64`) identifies the renderer content without exposing its value.
     /// Returns a `SensitiveContent` handle initialized to `Protection::Restore`.
-    pub fn new(node: u16) -> Self {
+    pub fn new(node: u64) -> Self {
         Self {
             node,
             action: Protection::Restore,
@@ -84,14 +84,14 @@ pub trait PrivacyProvider {
 ///
 /// `provider` (`Option<&dyn PrivacyProvider>`) is the optional host policy.
 /// `state` (`PrivacyState`) supplies current privacy observations.
-/// `node` (`u16`) identifies the renderer content.
+/// `node` (`u64`) identifies the renderer content.
 /// `sensitive` (`bool`) determines whether the policy is consulted.
 /// Returns the selected `Protection`, or `Restore` when no policy is applied.
 /// May invoke provider-defined code when the node is marked sensitive.
 pub fn action(
     provider: Option<&dyn PrivacyProvider>,
     state: PrivacyState,
-    node: u16,
+    node: u64,
     sensitive: bool,
 ) -> Protection {
     let mut handle = SensitiveContent::new(node);

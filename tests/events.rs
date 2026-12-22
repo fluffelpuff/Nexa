@@ -31,9 +31,9 @@ fn make(src: &str, libs: &[(String, Vec<u8>)], r: &contracts::Registry) -> Vm {
     .unwrap()
 }
 
-/// Collects click-listener node handles from patch batch `b` (`&ui::Batch`). Returns `Vec<u16>` in
+/// Collects click-listener node handles from patch batch `b` (`&ui::Batch`). Returns `Vec<u64>` in
 /// patch order; does not mutate the batch.
-fn buttons(b: &ui::Batch) -> Vec<u16> {
+fn buttons(b: &ui::Batch) -> Vec<u64> {
     b.patches
         .iter()
         .filter_map(|p| match p {
@@ -48,9 +48,9 @@ fn buttons(b: &ui::Batch) -> Vec<u16> {
 }
 
 /// Dispatches an empty-argument click to mutable VM `v` (`&mut Vm`) for generation `g` (`u64`) and
-/// `node` (`u16`). Returns `Result<Execution>`; forwards dispatch errors and may update VM state or
+/// `node` (`u64`). Returns `Result<Execution>`; forwards dispatch errors and may update VM state or
 /// suspend execution.
-fn click(v: &mut Vm, g: u64, node: u16) -> Result<Execution> {
+fn click(v: &mut Vm, g: u64, node: u64) -> Result<Execution> {
     v.dispatch(
         g,
         node,

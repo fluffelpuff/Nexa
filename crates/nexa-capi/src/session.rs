@@ -2,6 +2,8 @@
 use nexa::{
     contracts::Registry,
     embedded,
+    launch::Environment,
+    limits::with_load_budget,
     linker::Program,
     text_host,
     ui::Patch,
@@ -44,9 +46,9 @@ pub struct NexaValue {
 #[repr(C)]
 pub struct NexaPatch {
     pub kind: c_int,
-    pub node: u32,
-    pub parent: i32,
-    pub index: u32,
+    pub node: u64,
+    pub parent: i64,
+    pub index: u64,
     pub sensitive: c_int,
     pub component: *const c_char,
     pub name: *const c_char,
@@ -163,10 +165,15 @@ pub(crate) struct Session {
     grants: Vec<String>,
     memory: MemoryLimits,
     max_quanta: u32,
+    /// Logical bytes that reading and linking the binaries may use.
+    load_budget: Option<u64>,
+    /// Program name and arguments, if the host set them.
+    arguments: Option<(String, Vec<String>)>,
+    environment: Environment,
     offered: Registry,
     vm: Option<Vm>,
     /// Component of every live view node.
-    nodes: BTreeMap<u16, Id>,
+    nodes: BTreeMap<u64, Id>,
     generation: u64,
     listing: CString,
     /// Owns the string of the last `nexa_call` result.
@@ -188,6 +195,9 @@ impl Session {
             grants: vec![],
             memory: MemoryLimits::default(),
             max_quanta: 0,
+            load_budget: None,
+            arguments: None,
+            environment: Environment::default(),
             offered: Registry::default(),
             vm: None,
             nodes: BTreeMap::new(),
@@ -229,7 +239,9 @@ impl Session {
 
     fn required(&self) -> Result<Registry> {
         let app = self.app.as_ref().ok_or("no program loaded")?;
-        Program::requirements(app, &self.libraries)
+        with_load_budget(self.load_budget, || {
+            Program::requirements(app, &self.libraries)
+        })
     }
 
     /// The names the program needs from the host, one per line.
@@ -304,6 +316,23 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn set_load_budget(&mut self, bytes: u64) -> Result<()> {
+        self.unlinked()?;
+        self.load_budget = (bytes != 0).then_some(bytes);
+        Ok(())
+    }
+
+    pub(crate) fn set_arguments(&mut self, program: &str, arguments: Vec<String>) -> Result<()> {
+        self.unlinked()?;
+        self.arguments = Some((program.into(), arguments));
+        Ok(())
+    }
+
+    pub(crate) fn set_environment(&mut self, name: &str, value: &str) -> Result<()> {
+        self.unlinked()?;
+        self.environment.set(name, value)
+    }
+
     pub(crate) fn link(&mut self) -> Result<()> {
         self.unlinked()?;
         let required = self.required()?;
@@ -337,12 +366,11 @@ impl Session {
             offered.grant_named(grant)?;
         }
         Self::check_types(&offered)?;
-        let program = Program::link_with_registry(
-            self.app.as_ref().ok_or("no program loaded")?,
-            &self.libraries,
-            &offered,
-        )?;
-        self.vm = Some(Vm::new_with_capabilities(
+        let app = self.app.as_ref().ok_or("no program loaded")?;
+        let program = with_load_budget(self.load_budget, || {
+            Program::link_with_registry(app, &self.libraries, &offered)
+        })?;
+        let mut vm = Vm::new_with_capabilities(
             program,
             Limits {
                 memory: self.memory,
@@ -353,7 +381,12 @@ impl Session {
                 ui_enabled: self.patches.is_some(),
                 ..HostCapabilities::default()
             },
-        )?);
+        )?;
+        if let Some((program, arguments)) = &self.arguments {
+            vm.set_arguments(program, arguments)?;
+        }
+        vm.set_environment(Some(self.environment.clone()))?;
+        self.vm = Some(vm);
         self.offered = offered;
         Ok(())
     }
@@ -453,13 +486,12 @@ impl Session {
         self.run_pending()
     }
 
-    pub(crate) fn dispatch(&mut self, node: u32, event: &str, args: &[NexaValue]) -> Result<()> {
+    pub(crate) fn dispatch(&mut self, node: u64, event: &str, args: &[NexaValue]) -> Result<()> {
         // Safety: the caller passed `args` as valid values.
         let args = args
             .iter()
             .map(|a| unsafe { read(a) })
             .collect::<Result<Vec<_>>>()?;
-        let node = u16::try_from(node).map_err(|_| "unknown node")?;
         let component = self.nodes.get(&node).ok_or("unknown node")?;
         let id = self
             .offered
@@ -569,7 +601,7 @@ impl Session {
         Ok(None)
     }
 
-    fn event_name(&self, node: u16, event: Id) -> Result<&str> {
+    fn event_name(&self, node: u64, event: Id) -> Result<&str> {
         self.nodes
             .get(&node)
             .and_then(|c| self.offered.component(*c))
@@ -623,8 +655,11 @@ impl Session {
                         .component(component)
                         .ok_or("view uses an unknown component")?;
                     out.kind = CREATE;
-                    out.node = node.into();
-                    out.parent = parent.map_or(-1, i32::from);
+                    out.node = node;
+                    out.parent = match parent {
+                        Some(parent) => i64::try_from(parent).map_err(|_| "node out of range")?,
+                        None => -1,
+                    };
                     out.sensitive = sensitive.into();
                     out.component = name(&definition.name);
                     // A slot belongs to the parent's component.
@@ -644,7 +679,7 @@ impl Session {
                     value,
                 } => {
                     out.kind = SET;
-                    out.node = node.into();
+                    out.node = node;
                     let property = self
                         .nodes
                         .get(&node)
@@ -656,23 +691,23 @@ impl Session {
                 }
                 Patch::Listen { node, event } => {
                     out.kind = LISTEN;
-                    out.node = node.into();
+                    out.node = node;
                     out.name = name(self.event_name(node, event)?);
                 }
                 Patch::Unlisten { node, event } => {
                     out.kind = UNLISTEN;
-                    out.node = node.into();
+                    out.node = node;
                     out.name = name(self.event_name(node, event)?);
                 }
                 Patch::Remove { node } => {
                     out.kind = REMOVE;
-                    out.node = node.into();
+                    out.node = node;
                     self.nodes.remove(&node);
                 }
                 Patch::Move { node, index } => {
                     out.kind = MOVE;
-                    out.node = node.into();
-                    out.index = index.into();
+                    out.node = node;
+                    out.index = index;
                 }
                 Patch::Clear => self.nodes.clear(),
             }

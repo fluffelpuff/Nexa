@@ -1,7 +1,4 @@
 //! Verified declarative UI templates. Host IDs never resolve to app-defined code.
-pub use crate::limits::{
-    MAX_BINDINGS, MAX_COMPONENTS, MAX_EVENTS, MAX_EVENT_ARGS, MAX_NODES, MAX_TEMPLATE_NODES,
-};
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 /// Property binding evaluated by a guest function.
@@ -42,7 +39,7 @@ pub struct Node {
     /// Whether rendered content is marked sensitive.
     pub sensitive: bool,
     /// Parent template index, or `None` for a root.
-    pub parent: Option<u16>,
+    pub parent: Option<u64>,
     /// Optional parent slot identifier.
     pub slot: Option<Id>,
     /// Property bindings evaluated during rendering.
@@ -58,13 +55,13 @@ pub struct PropDef {
     /// Component property identifier.
     pub id: Id,
     /// State slot receiving the property value.
-    pub state: u16,
+    pub state: u64,
 }
 /// Function used to initialize a component state slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Initializer {
     /// Target state slot index.
-    pub state: u16,
+    pub state: u64,
     /// Initializer function identifier.
     pub function: Id,
 }
@@ -91,7 +88,7 @@ impl Lifecycle {
     }
 }
 pub type Hooks = [Option<Id>; 5];
-pub use crate::limits::{MAX_TEMPLATE_TIMERS, MAX_TIMER_MS};
+pub use crate::limits::MAX_TIMER_MS;
 /// Declarative component or root timer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimerDef {
@@ -201,31 +198,31 @@ impl View {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Patch {
     Create {
-        node: u16,
+        node: u64,
         component: Id,
-        parent: Option<u16>,
+        parent: Option<u64>,
         slot: Option<Id>,
         sensitive: bool,
     },
     Set {
-        node: u16,
+        node: u64,
         property: Id,
         value: Value,
     },
     Listen {
-        node: u16,
+        node: u64,
         event: Id,
     },
     Unlisten {
-        node: u16,
+        node: u64,
         event: Id,
     },
     Remove {
-        node: u16,
+        node: u64,
     },
     Move {
-        node: u16,
-        index: u16,
+        node: u64,
+        index: u64,
     },
     Clear,
 }
@@ -240,7 +237,7 @@ pub struct Batch {
 #[cfg(feature = "runtime")]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum KeyPart {
-    Node(u16),
+    Node(u64),
     Int(i64),
     Byte(u8),
     Bool(bool),
@@ -327,7 +324,7 @@ impl EventRoute {
 pub(crate) struct Instance {
     pub module: usize,
     pub owner: Id,
-    pub values: BTreeMap<u16, Value>,
+    pub values: BTreeMap<u64, Value>,
     pub listeners: BTreeMap<Id, EventRoute>,
 }
 #[cfg(feature = "runtime")]
@@ -336,7 +333,7 @@ pub(crate) struct Rendered {
     pub path: Path,
     pub sensitive: bool,
     pub component: Id,
-    pub parent: Option<u16>,
+    pub parent: Option<u64>,
     pub slot: Option<Id>,
     pub values: Vec<(Id, Value)>,
     pub listeners: Vec<(Id, EventRoute)>,
@@ -351,13 +348,13 @@ pub(crate) struct EvalKey {
 #[cfg(feature = "runtime")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DependencyStep {
-    Field(u16),
+    Field(u64),
     Index(Value),
 }
 #[cfg(feature = "runtime")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Dependency {
-    pub state: u16,
+    pub state: u64,
     pub path: Vec<DependencyStep>,
     pub value: Value,
 }
@@ -374,7 +371,7 @@ pub(crate) struct Reactive {
     pub generation: u64,
     pub mounted: bool,
     pub nodes: Vec<Rendered>,
-    pub ids: Vec<u16>,
+    pub ids: Vec<u64>,
     pub cache: BTreeMap<EvalKey, Cached>,
     pub patches: Vec<Patch>,
 }
@@ -395,10 +392,10 @@ fn function(m: &Module, id: Id) -> Result<&Function> {
 /// The boolean distinguishes read-only props from mutable state.
 ///
 /// Validates component descriptors in module `m` (`&Module`) and returns
-/// `Result<BTreeMap<u16, (Id, bool)>>` mapping state slots to component owners and
+/// `Result<BTreeMap<u64, (Id, bool)>>` mapping state slots to component owners and
 /// read-only flags. Rejects invalid or duplicate declarations, invalid imported
 /// descriptors, state slots, types and resource limits.
-pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
+pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u64, (Id, bool)>> {
     let mut out = BTreeMap::new();
     let Some(v) = &m.ui else { return Ok(out) };
     let mut ids = BTreeSet::new();
@@ -406,9 +403,6 @@ pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
     let mut exported_names = BTreeSet::new();
     let mut defaults = BTreeSet::new();
     let mut private_names = BTreeSet::new();
-    if v.components.len() > MAX_COMPONENTS {
-        return Err("component limit".into());
-    }
     for c in &v.components {
         if !valid_name(&c.name)
             || c.name == "Main"
@@ -420,9 +414,6 @@ pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
                     || c.id
                         != Id::symbol("component", &versioned_component_key(&c.name, c.version))))
             || (!c.exported && (exported_names.contains(&c.name) || !private_names.insert(&c.name)))
-            || c.props.len() > MAX_LOCALS
-            || c.initializers.len() > MAX_LOCALS
-            || c.slots.len() > MAX_LOCALS
             || (c.virtual_component && !c.slots.is_empty())
             || (c.external.is_none() && c.virtual_component != c.nodes.is_empty())
         {
@@ -455,12 +446,16 @@ pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
         let mut members = BTreeSet::new();
         for p in &c.props {
             if !members.insert(p.id)
-                || m.states.get(p.state as usize).is_none()
+                || m.states.get(crate::limits::position(p.state)).is_none()
                 || out.insert(p.state, (c.id, true)).is_some()
             {
                 return Err("invalid component prop slot".into());
             }
-            if m.states[p.state as usize].initial.ty().contains_reference() {
+            if m.states[crate::limits::position(p.state)]
+                .initial
+                .ty()
+                .contains_reference()
+            {
                 return Err(
                     "component execution reference contracts are not yet verifiable".into(),
                 );
@@ -471,14 +466,10 @@ pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
                 return Err("duplicate component slot ID".into());
             }
         }
-        if c.events.len() > MAX_LOCALS {
-            return Err("component event count limit".into());
-        }
         for event in &c.events {
             if !valid_name(&event.name)
                 || !member_names.insert(&event.name)
                 || !members.insert(event.id)
-                || event.args.len() > MAX_EVENT_ARGS
             {
                 return Err("invalid component event".into());
             }
@@ -492,7 +483,7 @@ pub(crate) fn scopes(m: &Module) -> Result<BTreeMap<u16, (Id, bool)>> {
             }
         }
         for p in &c.initializers {
-            if m.states.get(p.state as usize).is_none()
+            if m.states.get(crate::limits::position(p.state)).is_none()
                 || out.insert(p.state, (c.id, false)).is_some()
             {
                 return Err("invalid component state slot".into());
@@ -554,9 +545,9 @@ fn reactive_slice_helper(f: &Function) -> bool {
 }
 
 /// Collects state slots read by reactive binding `id` (`Id`) in module `m` (`&Module`).
-/// Returns `Result<BTreeSet<u16>>`; rejects unknown functions, invalid signatures and
+/// Returns `Result<BTreeSet<u64>>`; rejects unknown functions, invalid signatures and
 /// instructions outside the allowed reactive subset.
-pub(crate) fn dependencies(m: &Module, id: Id) -> Result<BTreeSet<u16>> {
+pub(crate) fn dependencies(m: &Module, id: Id) -> Result<BTreeSet<u64>> {
     let f = function(m, id)?;
     if f.exported || f.asynchronous || f.signature.result.is_none() || f.locals != f.signature.args
     {
@@ -657,9 +648,6 @@ fn verify_listener(
     context: &[Type],
     payload: Option<&[Type]>,
 ) -> Result<()> {
-    if l.guards.len() > FORMAT_COUNT {
-        return Err("event guard depth limit".into());
-    }
     let mut seen = BTreeSet::new();
     for (id, _) in &l.guards {
         if !seen.insert(*id) {
@@ -672,7 +660,7 @@ fn verify_listener(
         return Err("invalid event handler scope/signature".into());
     }
     if let Some(ids) = &l.arguments {
-        if ids.len() != f.signature.args.len() || ids.len() > MAX_EVENT_ARGS {
+        if ids.len() != f.signature.args.len() {
             return Err("event argument count mismatch".into());
         }
         for (id, ty) in ids.iter().zip(&f.signature.args) {
@@ -703,12 +691,14 @@ fn exclusive_listeners(listeners: &[Listener]) -> Result<()> {
     Ok(())
 }
 
-/// Walks the parent chain of `nodes` (`&[Node]`) from `parent` (`Option<u16>`) to the
+/// Walks the parent chain of `nodes` (`&[Node]`) from `parent` (`Option<u64>`) to the
 /// nearest host or custom node, skipping transparent control nodes. Returns
 /// `Result<Option<&Node>>`; invalid parent indices or nondecreasing links are rejected.
-fn destination(nodes: &[Node], mut parent: Option<u16>) -> Result<Option<&Node>> {
+fn destination(nodes: &[Node], mut parent: Option<u64>) -> Result<Option<&Node>> {
     while let Some(i) = parent {
-        let n = nodes.get(i as usize).ok_or("invalid UI parent")?;
+        let n = nodes
+            .get(crate::limits::position(i))
+            .ok_or("invalid UI parent")?;
         if matches!(&n.kind, NodeKind::Host | NodeKind::Custom) {
             return Ok(Some(n));
         }
@@ -759,22 +749,24 @@ fn verify_template(
             (None, None) if index == 0 && matches!(&n.kind, NodeKind::Host | NodeKind::Custom) => {
                 vec![]
             }
-            (Some(p), Some(_)) if (p as usize) < index => scopes[p as usize].clone(),
+            (Some(p), Some(_)) if (crate::limits::position(p)) < index => {
+                scopes[crate::limits::position(p)].clone()
+            }
             _ => return Err("invalid UI parent or slot".into()),
         };
         let mut child_args = args.clone();
         if let Some(p) = n.parent {
             if matches!(
-                &nodes[p as usize].kind,
+                &nodes[crate::limits::position(p)].kind,
                 NodeKind::If(_) | NodeKind::Else | NodeKind::For { .. }
-            ) && n.slot != nodes[p as usize].slot
+            ) && n.slot != nodes[crate::limits::position(p)].slot
             {
                 return Err("transparent control cannot change destination slot".into());
             }
             if else_parents.contains(&p) {
                 return Err("else must be final child".into());
             }
-            if matches!(&nodes[p as usize].kind, NodeKind::Outlet(_)) {
+            if matches!(&nodes[crate::limits::position(p)].kind, NodeKind::Outlet(_)) {
                 return Err("outlet has children".into());
             }
         }
@@ -787,9 +779,6 @@ fn verify_template(
                     return Err("unknown custom slot".into());
                 }
             }
-        }
-        if n.bindings.len() > MAX_BINDINGS || n.listeners.len() > MAX_EVENTS {
-            return Err("UI member limit".into());
         }
         match &n.kind {
             NodeKind::Host => {
@@ -831,7 +820,7 @@ fn verify_template(
                         b.function,
                         owner,
                         &args,
-                        Some(&m.states[p.state as usize].initial.ty()),
+                        Some(&m.states[crate::limits::position(p.state)].initial.ty()),
                     )?;
                 }
                 exclusive_listeners(&n.listeners)?;
@@ -854,9 +843,9 @@ fn verify_template(
                     }
                     NodeKind::Else => {
                         let p = n.parent.ok_or("else root")?;
-                        if !matches!(&nodes[p as usize].kind, NodeKind::If(_))
+                        if !matches!(&nodes[crate::limits::position(p)].kind, NodeKind::If(_))
                             || !else_parents.insert(p)
-                            || n.slot != nodes[p as usize].slot
+                            || n.slot != nodes[crate::limits::position(p)].slot
                         {
                             return Err("invalid else placement".into());
                         }
@@ -864,9 +853,7 @@ fn verify_template(
                     NodeKind::For { source, key } => {
                         let t = bind(m, *source, owner, &args, None)?.element()?;
                         child_args.push(t);
-                        if child_args.len() > MAX_LOCALS
-                            || !bind(m, *key, owner, &child_args, None)?.key()
-                        {
+                        if !bind(m, *key, owner, &child_args, None)?.key() {
                             return Err("invalid range binding".into());
                         }
                     }
@@ -897,7 +884,7 @@ fn verify_timers(
     owner: Option<Id>,
     all: &mut BTreeSet<Id>,
 ) -> Result<()> {
-    if timers.len() > m.functions.len().min(MAX_TEMPLATE_TIMERS) {
+    if timers.len() > m.functions.len() {
         return Err("template timer limit".into());
     }
     for timer in timers {
@@ -968,6 +955,7 @@ fn verify_hooks(
                                 && crate::stdlib::reserved_path(&i.alias)
                                 && crate::stdlib::resolve_import(i).is_ok()
                                 && crate::fs_contract::FsOp::from_id(i.target).is_none()
+                                && !crate::stdlib::changes_environment(i.target)
                         }) => {}
                     Op::ScheduleTimer(_)
                     | Op::CancelTimer(_)
@@ -1001,7 +989,7 @@ pub fn verify(m: &Module) -> Result<()> {
     let state_scopes = scopes(m)?;
     if state_scopes
         .keys()
-        .any(|i| m.states[*i as usize].storage != Storage::State)
+        .any(|i| m.states[crate::limits::position(*i)].storage != Storage::State)
     {
         return Err("component state cannot be store or persist".into());
     }
@@ -1050,25 +1038,6 @@ pub fn verify(m: &Module) -> Result<()> {
     {
         return Err("library cannot have a root view".into());
     }
-    for nodes in std::iter::once(&view.nodes).chain(view.components.iter().map(|c| &c.nodes)) {
-        if nodes.len() > MAX_TEMPLATE_NODES {
-            return Err("template node format limit".into());
-        }
-        for n in nodes {
-            if n.bindings.len() > MAX_BINDINGS || n.listeners.len() > MAX_EVENTS {
-                return Err("UI member limit".into());
-            }
-            for l in &n.listeners {
-                if l.guards.len() > FORMAT_COUNT
-                    || l.arguments
-                        .as_ref()
-                        .is_some_and(|a| a.len() > MAX_EVENT_ARGS)
-                {
-                    return Err("UI listener format limit".into());
-                }
-            }
-        }
-    }
     let mut hook_ids = BTreeSet::new();
     verify_hooks(m, &view.hooks, None, &mut hook_ids)?;
     verify_timers(m, &view.timers, None, &mut hook_ids)?;
@@ -1110,7 +1079,7 @@ pub fn verify(m: &Module) -> Result<()> {
             continue;
         }
         for i in &c.initializers {
-            let t = m.states[i.state as usize].initial.ty();
+            let t = m.states[crate::limits::position(i.state)].initial.ty();
             bind(m, i.function, Some(c.id), &[], Some(&t))?;
         }
         verify_template(m, view, &c.nodes, &c.computed, Some(c.id))?;
@@ -1207,12 +1176,11 @@ pub fn verify_registry(m: &Module, r: &contracts::Registry) -> Result<()> {
 }
 
 /// Encodes UI patch batch `batch` (`&Batch`) as wire bytes (`Vec<u8>`), including the
-/// generation, patch count and operation payloads in protocol order. Expects a bounded
-/// batch; the count is cast to `u16` without a local bounds check.
+/// generation, patch count and operation payloads in protocol order.
 pub fn encode_batch(batch: &Batch) -> Vec<u8> {
     // Preserve the protocol field order and little-endian numeric encoding.
     let mut out = batch.generation.to_le_bytes().to_vec();
-    out.extend((batch.patches.len() as u16).to_le_bytes());
+    out.extend((batch.patches.len() as u64).to_le_bytes());
     for p in &batch.patches {
         match p {
             Patch::Clear => out.push(0),
@@ -1226,7 +1194,7 @@ pub fn encode_batch(batch: &Batch) -> Vec<u8> {
                 out.push(1);
                 out.extend(node.to_le_bytes());
                 out.extend(component.bytes());
-                out.extend(parent.unwrap_or(u16::MAX).to_le_bytes());
+                out.extend(parent.unwrap_or(u64::MAX).to_le_bytes());
                 if let Some(s) = slot {
                     out.extend(s.bytes());
                 } else {

@@ -1,19 +1,16 @@
 //! Foreign binding metadata for native application and library bindings.
 //! NXBF stores source files in the shared .files table.
 use super::{file_section::FileEntry, nxbf, resource_section::OwnedFile, Reader, Writer};
-use crate::{foreign::*, Result, MAX_PATH};
+use crate::{foreign::*, Result, FORMAT_COUNT};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text(w: &mut Writer, value: &str) -> Result<()> {
-    if value.len() > MAX_PATH {
-        return Err("foreign path limit".into());
-    }
     w.count(value.len())?;
     w.0.extend_from_slice(value.as_bytes());
     Ok(())
 }
 fn read_text(r: &mut Reader<'_>) -> Result<String> {
-    let len = r.count(MAX_PATH)?;
+    let len = r.count(FORMAT_COUNT)?;
     Ok(std::str::from_utf8(r.take(len)?)
         .map_err(|_| "foreign path UTF-8")?
         .to_owned())
@@ -211,9 +208,7 @@ fn read_bindings(r: &mut Reader<'_>, file_table: &[FileEntry<'_>]) -> Result<Vec
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        execution_section, file_section, linking_section, load_linking_tables, tables::WriteTables,
-    };
+    use super::super::{execution_section, file_section, linking_section, load_linking_tables};
     use super::*;
     use crate::{Id, Signature, Type};
 
@@ -257,7 +252,7 @@ mod tests {
         bindings: &[ForeignBinding],
         files: &mut Vec<OwnedFile>,
     ) -> (Vec<u8>, Vec<u8>) {
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write_references(&mut w, bindings, files).unwrap();
         (w.0, w.1.unwrap().encode())
     }
@@ -389,7 +384,7 @@ mod tests {
 
     #[test]
     fn named_foreign_section_is_optional_when_no_bindings_exist() {
-        let mut w = Writer(vec![42], Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(vec![42]);
         let mut files = vec![("Logo".into(), vec![0, 255])];
         assert!(encode_section(&mut w, &[], &mut files).unwrap().is_none());
         assert_eq!(w.0, [42]);

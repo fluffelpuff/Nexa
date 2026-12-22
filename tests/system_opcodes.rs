@@ -931,13 +931,13 @@ fn Handle(int value) {
         .unwrap();
     let mut m = source_module(source, &registry).unwrap();
     let handler = m.functions.iter().find(|f| f.name == "Handle").unwrap().id;
-    let host_slot = m.states.len() as u16;
+    let host_slot = m.states.len() as u64;
     m.states.push(State {
         name: "hostSub".into(),
         initial: Value::NullReference(ReferenceType::HostSubscription),
         storage: Storage::State,
     });
-    let nsi_slot = m.states.len() as u16;
+    let nsi_slot = m.states.len() as u64;
     m.states.push(State {
         name: "nsiSub".into(),
         initial: Value::NullReference(ReferenceType::NsiSubscription),

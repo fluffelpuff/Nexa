@@ -148,7 +148,7 @@ struct Frame {
     scope: Option<Path>,
     bound_context: Option<Value>,
     deferred: Vec<Deferred>,
-    loops: BTreeMap<u16, usize>,
+    loops: BTreeMap<u64, usize>,
     // Logical bytes of the frames and operands below this one, once measured.
     // Nothing below a frame changes while that frame exists.
     below: Option<usize>,
@@ -598,14 +598,16 @@ impl NativeCallContext<'_> {
             .checked_add(1)
             .ok_or("native instruction position overflow")?;
         let next = match (op, taken) {
-            (Op::JumpFalse(target) | Op::JumpFalseBlock(target, _), Some(true)) => *target as usize,
+            (Op::JumpFalse(target) | Op::JumpFalseBlock(target, _), Some(true)) => {
+                crate::limits::position(*target)
+            }
             (Op::JumpFalse(_) | Op::JumpFalseBlock(_, _), Some(false)) => fallthrough,
             (Op::JumpFalse(_) | Op::JumpFalseBlock(_, _), None) => {
                 return Err("native conditional branch outcome required".into())
             }
             (_, Some(_)) => return Err("native instruction is not a conditional branch".into()),
-            (Op::Jump(target), None) => *target as usize,
-            (Op::LoopBack(entry), None) => *entry as usize + 1,
+            (Op::Jump(target), None) => crate::limits::position(*target),
+            (Op::LoopBack(entry), None) => crate::limits::position(*entry) + 1,
             (
                 Op::AwaitCall(_)
                 | Op::AwaitImport(_)
@@ -625,7 +627,7 @@ impl NativeCallContext<'_> {
         if !returned && function.code.get(next).is_none() {
             return Err("invalid native instruction successor".into());
         }
-        let loop_entry = matches!(op, Op::LoopEnter).then_some(pc as u16);
+        let loop_entry = matches!(op, Op::LoopEnter).then_some(pc as u64);
         let loop_back = if let Op::LoopBack(entry) = op {
             Some(*entry)
         } else {
@@ -1212,7 +1214,7 @@ struct Projection {
     /// Evaluation context of the component supplying the content.
     caller: Context,
     /// Parent template index in that context.
-    parent: u16,
+    parent: u64,
 }
 /// Candidate render output before publication.
 #[derive(Default)]
@@ -1259,7 +1261,7 @@ pub struct Vm {
     filesystem: crate::filesystem::Vfs,
     network: crate::network::Network,
     state: Vec<Vec<Value>>,
-    state_scopes: Vec<BTreeMap<u16, (Id, bool)>>,
+    state_scopes: Vec<BTreeMap<u64, (Id, bool)>>,
     instances: BTreeMap<Path, Instance>,
     limits: Limits,
     // VM-wide lifetime instruction allowance, independent of task quanta.
@@ -1290,6 +1292,7 @@ pub struct Vm {
     suspended: bool,
     scheduler: Scheduler,
     ready_order: ReadyOrder,
+    launch: crate::launch::Launch,
     privacy: privacy::PrivacyState,
     privacy_pending: bool,
     windows: BTreeMap<u64, Id>,
@@ -1386,6 +1389,7 @@ impl Vm {
             suspended: false,
             scheduler: Scheduler::new(limits.memory.task, ready_order.clone()),
             ready_order,
+            launch: crate::launch::Launch::new()?,
             privacy: privacy::PrivacyState::default(),
             privacy_pending: false,
             windows: BTreeMap::new(),
@@ -1878,7 +1882,7 @@ impl Vm {
     fn require_function_features(&self, module: usize, function: &Function) -> Result<()> {
         self.require_module_source_features(module)?;
         let m = &self.program.modules[module];
-        if m.library {
+        if self.program.external[module] {
             self.require_vm_feature("dynlibs")?;
         }
         if m.language == Language::Sharp {
@@ -1965,6 +1969,7 @@ impl Vm {
                                 || feature_allowed("generics"))
                     })
         };
+        let library_allowed = |mi: usize| !self.program.external[mi] || feature_allowed("dynlibs");
         let module_available = |path: &str, name: Option<&str>, host_only: bool| -> Result<bool> {
             if crate::features::network_module(path) && !feature_allowed("network") {
                 return Ok(false);
@@ -2042,29 +2047,28 @@ impl Vm {
                 if standard {
                     return Ok(true);
                 }
-                if feature_allowed("dynlibs")
-                    && self.program.modules.iter().enumerate().any(|(mi, m)| {
-                        m.identity.as_deref() == Some(path)
-                            && m.function_exports.iter().any(|f| {
-                                f.default
-                                    && !f.asynchronous
-                                    && name.is_none_or(|n| f.name == n)
-                                    && export_available(mi, f)
-                            })
-                    })
-                {
+                if self.program.modules.iter().enumerate().any(|(mi, m)| {
+                    library_allowed(mi)
+                        && m.identity.as_deref() == Some(path)
+                        && m.function_exports.iter().any(|f| {
+                            f.default
+                                && !f.asynchronous
+                                && name.is_none_or(|n| f.name == n)
+                                && export_available(mi, f)
+                        })
+                }) {
                     return Ok(true);
                 }
             }
             if !host_only
-                && feature_allowed("dynlibs")
                 && feature_allowed("async")
                 && feature_allowed("await")
                 && allowed(RestrictionTarget::Opcode(binary::opcode_tag(
                     &Op::AwaitImport(Id::symbol("feature", "query")),
                 )))?
                 && self.program.modules.iter().enumerate().any(|(mi, m)| {
-                    m.identity.as_deref() == Some(path)
+                    library_allowed(mi)
+                        && m.identity.as_deref() == Some(path)
                         && m.function_exports.iter().any(|f| {
                             f.default
                                 && f.asynchronous
@@ -2845,7 +2849,7 @@ impl Vm {
         receiver: &Value,
         name: &str,
         task: &Task,
-    ) -> Result<(u16, &execution::StructEvent)> {
+    ) -> Result<(u64, &execution::StructEvent)> {
         let owner = self
             .references
             .struct_instance_record(receiver, task.vstack.as_ref())?
@@ -2861,7 +2865,7 @@ impl Vm {
             return Err("private struct event".into());
         }
         Ok((
-            u16::try_from(index).map_err(|_| "struct event index overflow")?,
+            u64::try_from(index).map_err(|_| "struct event index overflow")?,
             event,
         ))
     }
@@ -3037,13 +3041,13 @@ impl Vm {
         caller_module: usize,
         bound: Option<&Value>,
         receiver: &Value,
-        index: u16,
+        index: u64,
         write: bool,
     ) -> Result<&execution::ContextSlot> {
         let (module, descriptor) = self.context_descriptor(receiver)?;
         let slot = descriptor
             .slots
-            .get(index as usize)
+            .get(crate::limits::position(index))
             .ok_or("context slot index")?;
         let visibility = if write { slot.write } else { slot.read };
         if visibility != execution::Visibility::Public
@@ -3056,7 +3060,7 @@ impl Vm {
             }
             .into());
         }
-        if self.references.values(receiver)?[index as usize].ty() != slot.ty {
+        if self.references.values(receiver)?[crate::limits::position(index)].ty() != slot.ty {
             return Err("runtime context slot type mismatch".into());
         }
         Ok(slot)
@@ -3701,9 +3705,9 @@ impl Vm {
 
     /// Maps each current host root to its window handle (0 = Main).
     ///
-    /// Returns `Vec<(u64, u16)>` mapping window handles to current host root node IDs. Handle
+    /// Returns `Vec<(u64, u64)>` mapping window handles to current host root node IDs. Handle
     /// zero represents the main view. Does not mutate the UI.
-    pub fn view_roots(&self) -> Vec<(u64, u16)> {
+    pub fn view_roots(&self) -> Vec<(u64, u64)> {
         self.reactive
             .nodes
             .iter()
@@ -3985,6 +3989,31 @@ impl Vm {
         Ok(())
     }
 
+    /// Sets what `std/args` reports: `program` at index 0, then `arguments`. Without
+    /// this call the list holds one empty name. The list stays as it is once the
+    /// program has read it.
+    ///
+    /// # Errors
+    ///
+    /// Rejects oversized lists and a call after the program has read its arguments.
+    pub fn set_arguments(&mut self, program: &str, arguments: &[String]) -> Result<()> {
+        self.launch.set_arguments(program, arguments)
+    }
+
+    /// Sets the variables `std/env` offers; `None` switches the environment off.
+    /// Without this call the program has an empty environment. What the program
+    /// changes stays in this VM.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a call after the program has used its environment.
+    pub fn set_environment(
+        &mut self,
+        environment: Option<crate::launch::Environment>,
+    ) -> Result<()> {
+        self.launch.set_environment(environment)
+    }
+
     /// A trusted host may update its observation even while a task is waiting,
     /// the view is suspended or patches have not been drained. No provider is required.
     ///
@@ -4217,7 +4246,7 @@ impl Vm {
         }
     }
 
-    /// Resolves a listener for `generation` (`u64`, view version), `node` (`u16`, host node
+    /// Resolves a listener for `generation` (`u64`, view version), `node` (`u64`, host node
     /// ID), `event` (`Id`) and `args` (`&[Value]`, event payload). Returns
     /// `Result<&ui::EventRoute>`; rejects stale generations, unmounted views, unknown nodes,
     /// paused windows, invalid event contracts and unbound events. Does not execute the
@@ -4225,7 +4254,7 @@ impl Vm {
     fn event_target(
         &self,
         generation: u64,
-        node: u16,
+        node: u64,
         event: Id,
         args: &[Value],
     ) -> Result<&ui::EventRoute> {
@@ -4254,14 +4283,14 @@ impl Vm {
             .ok_or("event not bound".into())
     }
 
-    /// Immediately dispatches `event` (`Id`) on host `node` (`u16`) at view `generation`
+    /// Immediately dispatches `event` (`Id`) on host `node` (`u64`) at view `generation`
     /// (`u64`) with payload `args` (`&[Value]`). Returns `Result<Execution>`; propagates
     /// readiness, event validation and handler errors. May commit state changes or suspend
     /// execution at a host request.
     pub fn dispatch(
         &mut self,
         generation: u64,
-        node: u16,
+        node: u64,
         event: Id,
         args: &[Value],
     ) -> Result<Execution> {
@@ -4271,7 +4300,7 @@ impl Vm {
     fn dispatch_with_roots(
         &mut self,
         generation: u64,
-        node: u16,
+        node: u64,
         event: Id,
         args: &[Value],
         roots: &memory::Roots<'_>,
@@ -4348,9 +4377,9 @@ impl Vm {
         )
     }
 
-    /// Resolves the owning window of host `node` (`u16`). Returns `Option<u64>` with zero for
+    /// Resolves the owning window of host `node` (`u64`). Returns `Option<u64>` with zero for
     /// the main root or `None` for an unknown node; leaves the UI unchanged.
-    fn node_window(&self, node: u16) -> Option<u64> {
+    fn node_window(&self, node: u64) -> Option<u64> {
         self.reactive
             .ids
             .iter()
@@ -4358,14 +4387,14 @@ impl Vm {
             .map(|i| window_of(Some(&self.reactive.nodes[i].path)))
     }
 
-    /// Queues `event` (`Id`) for host `node` (`u16`) at `generation` (`u64`) with `args`
+    /// Queues `event` (`Id`) for host `node` (`u64`) at `generation` (`u64`) with `args`
     /// (`&[Value]`). Returns `Result<()>`; rejects global suspension, stale or invalid routes,
     /// oversized payloads and queue overflow. Copies the payload into the scheduler without
     /// executing the handler.
     pub fn enqueue_event(
         &mut self,
         generation: u64,
-        node: u16,
+        node: u64,
         event: Id,
         args: &[Value],
     ) -> Result<()> {
@@ -4730,7 +4759,7 @@ impl Vm {
     /// this invariant is violated.
     fn module_view(&self, module: usize) -> Result<&ui::View> {
         self.require_module_source_features(module)?;
-        if self.program.modules[module].library {
+        if self.program.external[module] {
             self.require_vm_feature("dynlibs")?;
         }
         self.program.modules[module]
@@ -4751,7 +4780,7 @@ impl Vm {
         path: &Path,
         module: usize,
         component: &ui::ComponentDef,
-        props: BTreeMap<u16, Value>,
+        props: BTreeMap<u64, Value>,
         listeners: BTreeMap<Id, ui::EventRoute>,
     ) -> Result<bool> {
         if let Some(instance) = self.instances.get(path) {
@@ -4790,7 +4819,7 @@ impl Vm {
                         component
                             .initializers
                             .iter()
-                            .map(|i| &self.state[module][i.state as usize])
+                            .map(|i| &self.state[module][crate::limits::position(i.state)])
                             .chain(props.values()),
                         listeners.values(),
                     ),
@@ -4805,7 +4834,12 @@ impl Vm {
             let values = component
                 .initializers
                 .iter()
-                .map(|i| (i.state, self.state[module][i.state as usize].clone()))
+                .map(|i| {
+                    (
+                        i.state,
+                        self.state[module][crate::limits::position(i.state)].clone(),
+                    )
+                })
                 .collect();
             self.instances.insert(
                 path.clone(),
@@ -4826,11 +4860,11 @@ impl Vm {
         Ok(fresh)
     }
 
-    /// Reads state slot `i` (`u16`) in linked `module` (`usize`) and optional instance `scope`
+    /// Reads state slot `i` (`u64`) in linked `module` (`usize`) and optional instance `scope`
     /// (`Option<&Path>`). Returns `Result<Value>` with a cloned value. Rejects absent slots or
     /// missing/mismatched component instances. The module index must be valid; direct
     /// scope-table indexing can panic otherwise.
-    fn read_state(&self, module: usize, scope: Option<&Path>, i: u16) -> Result<Value> {
+    fn read_state(&self, module: usize, scope: Option<&Path>, i: u64) -> Result<Value> {
         if let Some((owner, _)) = self.state_scopes[module].get(&i) {
             let instance = scope
                 .and_then(|key| self.instances.get(key))
@@ -4846,14 +4880,14 @@ impl Vm {
         }
         self.state
             .get(module)
-            .and_then(|s| s.get(i as usize))
+            .and_then(|s| s.get(crate::limits::position(i)))
             .cloned()
             .ok_or("state index".into())
     }
 
     /// Checks the optional logical state cap before changing a mutable slot.
     /// A valid linked module index is required; component properties remain read-only.
-    fn write_state(&mut self, module: usize, scope: Option<&Path>, i: u16, v: Value) -> Result<()> {
+    fn write_state(&mut self, module: usize, scope: Option<&Path>, i: u64, v: Value) -> Result<()> {
         if self.limits.memory.state != usize::MAX {
             let current = state_size(&self.state, &self.instances);
             if current > self.render_state_limit() {
@@ -4887,7 +4921,7 @@ impl Vm {
         *self
             .state
             .get_mut(module)
-            .and_then(|s| s.get_mut(i as usize))
+            .and_then(|s| s.get_mut(crate::limits::position(i)))
             .ok_or("state index")? = v;
         Ok(())
     }
@@ -5059,26 +5093,26 @@ impl Vm {
         Ok(value)
     }
 
-    /// Lists child template indices of `index` (`u16`) within `ctx` (`&Context`). Returns
-    /// `Result<Vec<u16>>` in template order; propagates missing view or component template
+    /// Lists child template indices of `index` (`u64`) within `ctx` (`&Context`). Returns
+    /// `Result<Vec<u64>>` in template order; propagates missing view or component template
     /// errors. Does not modify the VM.
     #[cfg(not(any(
         feature = "without-ndi",
         feature = "without-components",
         feature = "without-nxsharp"
     )))]
-    fn children(&self, ctx: &Context, index: u16) -> Result<Vec<u16>> {
+    fn children(&self, ctx: &Context, index: u64) -> Result<Vec<u64>> {
         Ok(self
             .module_view(ctx.module)?
             .nodes(ctx.owner)?
             .iter()
             .enumerate()
             .filter(|(_, n)| n.parent == Some(index))
-            .map(|(i, _)| i as u16)
+            .map(|(i, _)| i as u64)
             .collect())
     }
 
-    /// Looks up template node `index` (`u16`) within `ctx` (`&Context`). Returns
+    /// Looks up template node `index` (`u64`) within `ctx` (`&Context`). Returns
     /// `Result<ui::Node>` with a cloned node; rejects missing templates or out-of-range
     /// indices.
     #[cfg(not(any(
@@ -5086,10 +5120,10 @@ impl Vm {
         feature = "without-components",
         feature = "without-nxsharp"
     )))]
-    fn node(&self, ctx: &Context, index: u16) -> Result<ui::Node> {
+    fn node(&self, ctx: &Context, index: u64) -> Result<ui::Node> {
         self.module_view(ctx.module)?
             .nodes(ctx.owner)?
-            .get(index as usize)
+            .get(crate::limits::position(index))
             .cloned()
             .ok_or("template node index".into())
     }
@@ -5365,9 +5399,9 @@ impl Vm {
     fn render_node(
         &mut self,
         ctx: &Context,
-        index: u16,
+        index: u64,
         prefix: &Path,
-        parent: Option<u16>,
+        parent: Option<u64>,
         override_slot: Option<Id>,
         b: &mut RenderBuild,
         fuel: &mut u32,
@@ -5376,9 +5410,9 @@ impl Vm {
     ) -> Result<()> {
         struct Pending {
             ctx: Context,
-            index: u16,
+            index: u64,
             prefix: Path,
-            parent: Option<u16>,
+            parent: Option<u64>,
             slot: Option<Id>,
             sensitive: bool,
         }
@@ -5390,9 +5424,9 @@ impl Vm {
                 index: usize,
                 key: Id,
                 keys: BTreeSet<KeyPart>,
-                children: Vec<u16>,
+                children: Vec<u64>,
                 prefix: Path,
-                parent: Option<u16>,
+                parent: Option<u64>,
                 slot: Option<Id>,
                 sensitive: bool,
             },
@@ -5557,13 +5591,10 @@ impl Vm {
             };
             match n.kind {
                 NodeKind::Host => {
-                    if b.nodes.len() >= FORMAT_COUNT {
-                        return Err("host node ID format exhausted".into());
-                    }
                     if let Some(p) = parent {
                         let c = b
                             .nodes
-                            .get(p as usize)
+                            .get(crate::limits::position(p))
                             .ok_or("render parent missing")?
                             .component;
                         self.program
@@ -5602,7 +5633,7 @@ impl Vm {
                             account.slots(values.len(), 16)?;
                             account.values(values.iter().map(|(_, value)| value))
                         })?;
-                    let node = b.nodes.len() as u16;
+                    let node = b.nodes.len() as u64;
                     b.nodes.push(Rendered {
                         path: path.clone(),
                         sensitive,
@@ -5815,7 +5846,9 @@ impl Vm {
                 // A retained node must have the same contract and retained parent.
                 let same_parent = match (o.parent, n.parent) {
                     (None, None) => true,
-                    (Some(a), Some(b)) => matched[b as usize] == Some(a as usize),
+                    (Some(a), Some(b)) => {
+                        matched[crate::limits::position(b)] == Some(crate::limits::position(a))
+                    }
                     _ => false,
                 };
                 if same_parent
@@ -5833,7 +5866,7 @@ impl Vm {
             }
         }
         let mut ids = Vec::with_capacity(b.nodes.len());
-        let mut free = 0..u16::MAX;
+        let mut free = 0..u64::MAX;
         for m in &matched {
             let id = if let Some(j) = m {
                 old.ids[*j]
@@ -5900,7 +5933,7 @@ impl Vm {
                 patches.push(Patch::Create {
                     node,
                     component: n.component,
-                    parent: n.parent.map(|p| ids[p as usize]),
+                    parent: n.parent.map(|p| ids[crate::limits::position(p)]),
                     slot: n.slot,
                     sensitive: n.sensitive,
                 });
@@ -5930,12 +5963,9 @@ impl Vm {
                 order.insert(i, id);
                 patches.push(Patch::Move {
                     node: id,
-                    index: i as u16,
+                    index: i as u64,
                 });
             }
-        }
-        if patches.len() > FORMAT_COUNT {
-            return Err("patch count exceeds wire format".into());
         }
         // Structural changes invalidate old host event generations; value-only patches do not.
         let structural = (initial && !b.nodes.is_empty())
@@ -6223,7 +6253,7 @@ impl Vm {
             if !nsi {
                 binary::append_value(&mut response_bytes, v);
             }
-            if response_bytes.len() > u32::MAX as usize - 8 {
+            if response_bytes.len() > crate::limits::HOST_PAYLOAD_BYTES {
                 return Err("host response payload limit".into());
             }
         }
@@ -8541,7 +8571,7 @@ impl Vm {
                             return Err("restricted opcode stack underflow".into());
                         }
                         boolean(stack)?;
-                        frame.pc = *end as usize;
+                        frame.pc = crate::limits::position(*end);
                         continue;
                     }
                     CancelTimer(_) | CancelTask(_) => 0,
@@ -8909,8 +8939,8 @@ impl Vm {
                     t.subscriptions.push(SubscriptionAction::Remove(handle));
                 }
                 Const(v) => stack.push(v),
-                LoadLocal(i) => stack.push(frame.locals[i as usize].clone()),
-                StoreLocal(i) => frame.locals[i as usize] = pop(stack)?,
+                LoadLocal(i) => stack.push(frame.locals[crate::limits::position(i)].clone()),
+                StoreLocal(i) => frame.locals[crate::limits::position(i)] = pop(stack)?,
                 LoadState(i) => {
                     let value = self.read_state(module, frame.scope.as_ref(), i)?;
                     if let Some(trace) = t.trace.as_mut() {
@@ -8920,7 +8950,9 @@ impl Vm {
                             &f.code[frame.pc..],
                             &mut storage_available,
                             |op| match op {
-                                Op::LoadLocal(index) => frame.locals.get(*index as usize).cloned(),
+                                Op::LoadLocal(index) => {
+                                    frame.locals.get(crate::limits::position(*index)).cloned()
+                                }
                                 Op::LoadState(index) => {
                                     self.read_state(module, frame.scope.as_ref(), *index).ok()
                                 }
@@ -9159,7 +9191,9 @@ impl Vm {
                         index,
                         false,
                     )?;
-                    stack.push(self.references.values(&receiver)?[index as usize].clone());
+                    stack.push(
+                        self.references.values(&receiver)?[crate::limits::position(index)].clone(),
+                    );
                 }
                 #[cfg(feature = "without-reference")]
                 ContextStore(_) => return Err("feature disabled by VM profile: reference".into()),
@@ -9175,7 +9209,7 @@ impl Vm {
                         return Err("context slot type mismatch".into());
                     }
                     let mut values = self.references.values(&receiver)?.to_vec();
-                    values[index as usize] = value;
+                    values[crate::limits::position(index)] = value;
                     self.references.replace(&receiver, values)?;
                     // The next interpreter admission includes the changed cell
                     // and its rollback journal, before any subsequent opcode.
@@ -9462,10 +9496,12 @@ impl Vm {
                     let b = pop(stack)?;
                     let a = pop(stack)?;
                     if let (Value::String(a), Value::String(b)) = (a, b) {
-                        if a.len() + b.len() > MAX_TEXT {
-                            return Err("string size limit".into());
+                        let size = limits::add_size(a.len(), b.len())?;
+                        if live.saturating_add(size) > self.limits.memory.task {
+                            return Err("logical live task budget exceeded".into());
                         }
-                        let mut s = String::with_capacity(a.len() + b.len());
+                        let mut s = String::new();
+                        s.try_reserve_exact(size).map_err(|_| "out of memory")?;
                         s.push_str(&a);
                         s.push_str(&b);
                         stack.push(Value::String(s.into()));
@@ -9474,17 +9510,17 @@ impl Vm {
                     }
                 }
                 LoopEnter => {
-                    frame.loops.insert((frame.pc - 1) as u16, 0);
+                    frame.loops.insert((frame.pc - 1) as u64, 0);
                 }
                 LoopBack(i) => {
                     let count = frame.loops.get_mut(&i).ok_or("loop not entered")?;
                     *count = count.checked_add(1).ok_or("loop counter overflow")?;
-                    frame.pc = i as usize + 1;
+                    frame.pc = crate::limits::position(i) + 1;
                 }
-                Jump(i) => frame.pc = i as usize,
+                Jump(i) => frame.pc = crate::limits::position(i),
                 JumpFalse(i) | JumpFalseBlock(i, _) => {
                     if !boolean(stack)? {
-                        frame.pc = i as usize;
+                        frame.pc = crate::limits::position(i);
                     }
                 }
                 Pop => {
@@ -9642,7 +9678,7 @@ impl Vm {
                                     let mut wire = Vec::new();
                                     for arg in &args {
                                         binary::append_value(&mut wire, arg);
-                                        if wire.len() > u32::MAX as usize - 25 {
+                                        if wire.len() > crate::limits::HOST_PAYLOAD_BYTES {
                                             return Err("network payload limit".into());
                                         }
                                     }
@@ -9690,6 +9726,7 @@ impl Vm {
                                                 "filesystem disabled by caller profile".into()
                                             );
                                         }
+                                        let _allowance = limits::Allowance::new(storage_available);
                                         match self.filesystem.dispatch(
                                             fs_op,
                                             args,
@@ -9733,7 +9770,13 @@ impl Vm {
                                         &mut storage_available,
                                     )?;
                                 } else {
-                                    stdlib::execute_with_privacy(*id, stack, self.privacy)?;
+                                    let _allowance = limits::Allowance::new(storage_available);
+                                    stdlib::execute_in_vm(
+                                        *id,
+                                        stack,
+                                        self.privacy,
+                                        &mut self.launch,
+                                    )?;
                                 }
                                 continue;
                             }
@@ -9970,7 +10013,7 @@ impl Vm {
                             );
                         }
                         binary::append_value(&mut wire, arg);
-                        if wire.len() > u32::MAX as usize - 25 {
+                        if wire.len() > crate::limits::HOST_PAYLOAD_BYTES {
                             return Err("host payload limit".into());
                         }
                     }
@@ -10047,10 +10090,10 @@ fn project(mut value: Value, path: &[DependencyStep], remaining: &mut usize) -> 
         value = match step {
             DependencyStep::Field(i) => match value {
                 Value::Record(_, storage) => {
-                    storage.field_with_storage_budget(*i as usize, remaining)?
+                    storage.field_with_storage_budget(crate::limits::position(*i), remaining)?
                 }
                 Value::Tuple(_, a) => a
-                    .get(*i as usize)
+                    .get(crate::limits::position(*i))
                     .cloned()
                     .ok_or("dependency field index")?,
                 _ => return Err("dependency field type".into()),
@@ -10075,13 +10118,13 @@ fn dependency_size(d: &Dependency) -> usize {
         })
 }
 
-/// Builds a `Dependency` for state slot `state` (`u16`) and observed `value` (`&Value`) by
+/// Builds a `Dependency` for state slot `state` (`u64`) and observed `value` (`&Value`) by
 /// inspecting following bytecode `code` (`&[Op]`). The `load_key` callback (`impl FnMut(&Op) ->
 /// Option<Value>`) resolves eligible local/state index operands. Limits projection depth and
 /// falls back to the full value if projection fails. May invoke the supplied callback; does not
 /// advance the actual instruction pointer.
 fn observe(
-    state: u16,
+    state: u64,
     value: &Value,
     mut code: &[Op],
     remaining: &mut usize,
@@ -13347,7 +13390,7 @@ mod resource_budget_tests {
         let (original_vm, owner, handler, _) = struct_event_test_vm();
         let receiver = Type::Reference(ReferenceType::StructInstance(Arc::new(owner.clone())));
         let mut module = original_vm.program.modules[0].clone();
-        let state = module.states.len() as u16;
+        let state = module.states.len() as u64;
         module.states.push(State {
             name: "CpuRecordSaved".into(),
             storage: Storage::State,
@@ -13781,7 +13824,7 @@ mod resource_budget_tests {
             });
         }
         let callback = Id::symbol("fn", "CpuLocalStructKey");
-        let state = module.states.len() as u16;
+        let state = module.states.len() as u64;
         module.states.push(State {
             name: "CpuLocalStructSaved".into(),
             storage: Storage::State,
@@ -15102,8 +15145,8 @@ mod resource_budget_tests {
             let id = Id::symbol("fn", "CpuAllocate");
             let mut module = reference_test_vm().program.modules[0].clone();
             let types: Vec<_> = args.iter().map(Value::ty).collect();
-            let mut code: Vec<_> = (0..args.len()).map(|i| Op::LoadLocal(i as u16)).collect();
-            code.extend([Op::Make(ty.clone(), args.len() as u16), Op::Return]);
+            let mut code: Vec<_> = (0..args.len()).map(|i| Op::LoadLocal(i as u64)).collect();
+            code.extend([Op::Make(ty.clone(), args.len() as u64), Op::Return]);
             module.functions.push(Function {
                 id,
                 name: "CpuAllocate".into(),
@@ -20483,7 +20526,7 @@ mod resource_budget_tests {
                     vec![Op::LoadState(0), Op::LoadLocal(0)],
                 )
             };
-            let root = args.len() as u16;
+            let root = args.len() as u64;
             caller.push(Op::LoadState(0));
             code.push(Op::LoadLocal(root));
             if shape == 2 {
@@ -22309,7 +22352,7 @@ mod resource_budget_tests {
             let id = Id::symbol("fn", name);
             let mut module = original_vm.program.modules[0].clone();
             module.execution.struct_events[0].owner = owner.clone();
-            let state = module.states.len() as u16;
+            let state = module.states.len() as u64;
             module.states.push(State {
                 name: "CpuPrefixSaved".into(),
                 storage: Storage::State,
@@ -22483,7 +22526,7 @@ mod resource_budget_tests {
         let original = Value::record(owner.clone(), vec![Value::Int(7), Value::Int(42)]).unwrap();
         let mut module = original_vm.program.modules[0].clone();
         module.execution.struct_events[0].owner = owner;
-        let state = module.states.len() as u16;
+        let state = module.states.len() as u64;
         module.states.push(State {
             name: "CpuReadSequenceSaved".into(),
             storage: Storage::State,
@@ -23449,7 +23492,7 @@ mod resource_budget_tests {
             if write {
                 args.push(Type::Int);
             }
-            let local = args.len() as u16;
+            let local = args.len() as u64;
             let mut locals = args.clone();
             locals.push(reference.clone());
             let mut code = vec![

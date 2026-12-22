@@ -1274,7 +1274,7 @@ component Main() {
             visibility: Visibility::Public,
         }],
     });
-    let worker = module.states.len() as u16;
+    let worker = module.states.len() as u64;
     let ty = Type::Reference(ReferenceType::VStack(DescriptorRef {
         module: None,
         name: "Worker".into(),
@@ -2926,8 +2926,8 @@ export fn Read() int { return count; }
         .states
         .iter()
         .position(|s| s.name == "count")
-        .unwrap() as u16;
-    let worker_slot = module.states.len() as u16;
+        .unwrap() as u64;
+    let worker_slot = module.states.len() as u64;
     let owner_slot = worker_slot + 1;
     for (descriptor, name, entry, state) in [
         (worker, "WorkerStack", "Worker", "worker"),

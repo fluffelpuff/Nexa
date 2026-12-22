@@ -30,15 +30,10 @@ fn typed(kind: u8, data: &[u8]) -> Result<Option<Value>> {
         TEXT => Ok(Some(Value::text(
             std::str::from_utf8(data).map_err(|_| "invalid embedded UTF-8")?,
         )?)),
-        BYTES => {
-            if data.len() > data::MAX_COLLECTION {
-                return Err("embedded byte value limit".into());
-            }
-            Ok(Some(Value::make(
-                Type::Slice(Arc::new(Type::Byte)),
-                data.iter().copied().map(Value::Byte).collect(),
-            )?))
-        }
+        BYTES => Ok(Some(Value::make(
+            Type::Slice(Arc::new(Type::Byte)),
+            data.iter().copied().map(Value::Byte).collect(),
+        )?)),
         _ => Err("invalid embedded resource kind".into()),
     }
 }
@@ -127,17 +122,13 @@ pub(super) fn read(
                     text: kind == TEXT,
                 });
         }
-        if exposed {
-            if file.data.len() > MAX_TEXT {
-                return Err("filesystem resource value limit".into());
-            }
-            if execution
+        if exposed
+            && execution
                 .filesystem_resources
                 .insert(name, file.data.to_vec())
                 .is_some()
-            {
-                return Err("duplicate NXBF filesystem resource name".into());
-            }
+        {
+            return Err("duplicate NXBF filesystem resource name".into());
         }
     }
     let tables = r
@@ -217,7 +208,7 @@ mod tests {
         execution
             .filesystem_resources
             .insert("VfsOnly".into(), vec![42]);
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         let mut files = vec![("unrelated.py".into(), b"print(1)".to_vec())];
         execution_section::write(&mut w, &execution, &mut files).unwrap();
         let exec = std::mem::take(&mut w.0);
@@ -270,7 +261,7 @@ mod tests {
             text: true,
         });
         let mut files = Vec::new();
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write(&mut w, &execution, &mut files).unwrap();
         assert_eq!(
             files,
@@ -318,7 +309,7 @@ mod tests {
             code: vec![Op::Const(second), Op::Return],
         }];
         let mut files = Vec::new();
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         execution_section::write(&mut w, &execution, &mut files).unwrap();
         let exec = std::mem::take(&mut w.0);
         state_section::write(&mut w, &states).unwrap();

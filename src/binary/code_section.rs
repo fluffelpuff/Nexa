@@ -34,9 +34,10 @@ pub(super) fn read_fields(r: &mut Reader<'_>) -> Result<Vec<Function>> {
         let owner = if r.boolean()? { Some(r.id()?) } else { None };
         let signature = r.sig()?;
         let locals = r.types()?;
-        let n = r.count(MAX_CODE)?;
+        let n = r.count(FORMAT_COUNT)?;
         let mut code = Vec::new();
         for _ in 0..n {
+            crate::limits::charge_load(std::mem::size_of::<crate::Op>())?;
             code.push(r.op()?);
         }
         functions.push(Function {
@@ -58,14 +59,8 @@ pub(super) fn write(w: &mut Writer, functions: &[Function]) -> Result<()> {
     if !w.1.as_ref().is_some_and(|tables| tables.variable_counts) {
         return Err("NXBF code requires shared NXBF tables".into());
     }
-    if functions.len() > FORMAT_COUNT {
-        return Err("module item limit".into());
-    }
     for function in functions {
-        if function.locals.len() > MAX_LOCALS
-            || function.code.len() > MAX_CODE
-            || function.signature.args.len() > MAX_LOCALS
-        {
+        if function.locals.len() > FORMAT_COUNT {
             return Err("invalid function shape".into());
         }
         for op in &function.code {
@@ -119,7 +114,7 @@ mod tests {
     }
 
     fn payload(functions: &[Function]) -> (Vec<u8>, Vec<u8>) {
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         write(&mut w, functions).unwrap();
         (w.0, w.1.unwrap().encode())
     }
@@ -189,7 +184,7 @@ mod tests {
         let large = [function("Large", vec![Op::Feature(123, vec![7; 65_536])])];
         let (bytes, tables) = payload(&large);
         assert_eq!(read(&bytes, &tables).unwrap(), large);
-        let mut w = Writer(Vec::new(), Some(WriteTables::new_nxbf()));
+        let mut w = Writer::module(Vec::new());
         w.op(Op::LoadLocal(256)).unwrap();
         w.op(Op::JumpFalseBlock(256, 512)).unwrap();
         assert_eq!(
@@ -216,11 +211,20 @@ mod tests {
     }
 
     #[test]
-    fn code_rejects_unrepresentable_vm_indices() {
-        let (mut bytes, tables) = payload(&[function("Work", vec![Op::LoadLocal(0)])]);
-        bytes.truncate(bytes.len() - 2);
-        // UInt32 value 65536 cannot be represented by the current VM operand.
-        bytes.extend([0x23, 0, 0, 1, 0]);
-        assert!(read(&bytes, &tables).is_err());
+    fn code_keeps_indices_and_targets_beyond_16_bits() {
+        let code = [65_534, 65_535, 65_536, u64::from(u32::MAX) + 1, 1 << 62]
+            .into_iter()
+            .flat_map(|n| {
+                [
+                    Op::LoadLocal(n),
+                    Op::Jump(n),
+                    Op::JumpFalse(n),
+                    Op::JumpFalseBlock(n, n),
+                ]
+            })
+            .collect();
+        let functions = [function("Work", code)];
+        let (bytes, tables) = payload(&functions);
+        assert_eq!(read(&bytes, &tables).unwrap(), functions);
     }
 }

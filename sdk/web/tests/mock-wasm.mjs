@@ -127,10 +127,10 @@ export function mockModule(fingerprint = ABI_FINGERPRINT, version = ABI_VERSION_
                 b = [...c(1), ...set(0), ...c(1), ...set(1), ...c(0)];
                 break;
             case 'nexa_pending_requests':
-                b = [...c(2), ...set(0), ...c(0), ...set(1), ...c(0)];
+                b = [...c(8), ...set(0), ...c(0), ...set(1), ...c(0)];
                 break;
             case 'nexa_ui_take':
-                b = [...c(10), ...set(0), ...c(0), ...set(1), ...c(0)];
+                b = [...c(16), ...set(0), ...c(0), ...set(1), ...c(0)];
                 break;
             case 'nexa_entropy_word':
                 b = c(0);

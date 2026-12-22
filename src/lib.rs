@@ -24,6 +24,7 @@ pub mod trusted_entropy;
 pub use contracts::{
     HostEvent, HostFunction, Id, ModuleIdentity, NsiEvent, NsiFunction, NsiSymbol,
 };
+pub mod launch;
 pub mod linker;
 pub mod privacy;
 #[cfg(feature = "runtime")]
@@ -44,10 +45,11 @@ pub const ABI_VERSION: &str = "1.0.0";
 /// Packed as major (16 bits), minor (8 bits), patch (8 bits).
 pub const ABI_VERSION_CODE: u32 = 0x00010000;
 pub mod limits;
-pub use limits::{FORMAT_COUNT, MAX_CODE, MAX_LOCALS, MAX_NAME, MAX_PATH, MAX_TEXT};
+pub use limits::FORMAT_COUNT;
 
 pub mod float;
 pub mod standalone;
+pub mod static_link;
 pub use float::FloatWidth;
 pub mod data;
 pub mod data_ops;
@@ -101,10 +103,10 @@ pub enum Storage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Const(Value),
-    LoadLocal(u16),
-    StoreLocal(u16),
-    LoadState(u16),
-    StoreState(u16),
+    LoadLocal(u64),
+    StoreLocal(u64),
+    LoadState(u64),
+    StoreState(u64),
     Add(Type),
     Sub(Type),
     Mul(Type),
@@ -131,10 +133,10 @@ pub enum Op {
     DeferImport(Id),
     ErrorNew,
     ErrorMessage,
-    Jump(u16),
-    JumpFalse(u16),
+    Jump(u64),
+    JumpFalse(u64),
     /// Existing wire opcode 20 with independently verified structured skip end.
-    JumpFalseBlock(u16, u16),
+    JumpFalseBlock(u64, u64),
     Pop,
     Return,
     ToText,
@@ -143,10 +145,10 @@ pub enum Op {
     RangeKey,
     RangeValue,
     LoopEnter,
-    LoopBack(u16),
-    Make(Type, u16),
-    Field(u16),
-    SetField(u16),
+    LoopBack(u64),
+    Make(Type, u64),
+    Field(u64),
+    SetField(u64),
     Index,
     Len,
     Append,
@@ -158,8 +160,8 @@ pub enum Op {
     Slice,
     // Format-2 execution instructions; runtime execution remains disabled until binding and scheduling are implemented.
     ContextCreate(Id),
-    ContextLoad(u16),
-    ContextStore(u16),
+    ContextLoad(u64),
+    ContextStore(u64),
     RefEqual,
     FunctionRef(Id),
     FunctionRefImport(Id),
@@ -383,19 +385,17 @@ impl Module {
 
 /// Canonical slash-delimited host and import paths; each segment is an identifier.
 ///
-/// Checks whether `s` (`&str`) is within the path length limit and each
-/// slash-separated segment is a valid identifier. Returns `bool`.
+/// Checks whether `s` (`&str`) consists of slash-separated valid identifiers. Returns `bool`.
 pub fn valid_import_path(s: &str) -> bool {
-    s.len() <= MAX_PATH && s.split('/').all(valid_name)
+    s.split('/').all(valid_name)
 }
 
-/// Validates `s` (`&str`) as a bounded ASCII identifier.
+/// Validates `s` (`&str`) as an ASCII identifier.
 /// Returns `true` for nonempty names beginning with a letter or underscore
 /// and containing only ASCII letters, digits, or underscores thereafter.
 pub fn valid_name(s: &str) -> bool {
     let mut b = s.bytes();
-    s.len() <= MAX_NAME
-        && b.next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+    b.next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
         && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
