@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 296 96" width="296" height="96" role="img" aria-label="Nexa (für dunklen Hintergrund)">
+<title>Nexa (für dunklen Hintergrund)</title>
+<defs><linearGradient id="nx" gradientUnits="userSpaceOnUse" x1="36" y1="92" x2="92" y2="36"><stop offset="0" stop-color="#14C8B4"/><stop offset="1" stop-color="#7B5CFF"/></linearGradient><linearGradient id="nxx" gradientUnits="userSpaceOnUse" x1="100" y1="80" x2="132" y2="44"><stop offset="0" stop-color="#14C8B4"/><stop offset="1" stop-color="#7B5CFF"/></linearGradient></defs>
+<svg x="8" y="8" width="80" height="80" viewBox="24 24 80 80">
+<path d="M36 92 V36 L92 92 V36" fill="none" stroke="url(#nx)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="#F4F5FF"><circle cx="36" cy="92" r="9"/><circle cx="36" cy="36" r="9"/><circle cx="92" cy="92" r="9"/><circle cx="92" cy="36" r="9"/></g>
+</svg>
+<g transform="translate(104 -14)">
+<g fill="none" stroke="#F4F5FF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10 80 V60 A16 16 0 0 1 42 60 V80"/>
+<path d="M52 62 H88 A18 18 0 1 0 83.8 73.6"/>
+<path d="M100 44 L132 80 M132 44 L100 80" stroke="url(#nxx)"/>
+<circle cx="158" cy="62" r="18"/>
+<path d="M176 44 V80"/>
+</g>
+</g>
+</svg>

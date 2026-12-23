@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/nexa-logo-dark.svg">
+    <img src="assets/logo/nexa-logo-light.svg" alt="Nexa" width="296" height="96">
+  </picture>
+</p>
+
 # Nexa
 
 Nexa is a small language family with its own bytecode and virtual machine, written

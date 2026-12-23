@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Nexa">
+<title>Nexa</title>
+<defs><linearGradient id="nx" gradientUnits="userSpaceOnUse" x1="36" y1="92" x2="92" y2="36"><stop offset="0" stop-color="#14C8B4"/><stop offset="1" stop-color="#7B5CFF"/></linearGradient></defs>
+<rect width="128" height="128" rx="28" fill="#15172E"/>
+<path d="M36 92 V36 L92 92 V36" fill="none" stroke="url(#nx)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="#F4F5FF"><circle cx="36" cy="92" r="9"/><circle cx="36" cy="36" r="9"/><circle cx="92" cy="92" r="9"/><circle cx="92" cy="36" r="9"/></g>
+</svg>

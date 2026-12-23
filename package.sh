@@ -144,6 +144,7 @@ macos() {
   cp "$work/bin/$triple/"* "$root/usr/local/bin/"
   cp LICENSE "$work/licenses/$triple/THIRD-PARTY-LICENSES.txt" "$root/usr/local/share/doc/nexa/"
   cp LICENSE "$resources/LICENSE.txt"
+  cp assets/logo/nexa-installer-light.tiff assets/logo/nexa-installer-dark.tiff "$resources/"
   chmod -R u=rwX,go=rX "$root"
   pkgbuild --quiet --root "$root" --identifier "$identifier" --version "$version" \
     --install-location / "$work/macos-$arch/raw.pkg"
@@ -169,6 +170,8 @@ macos() {
 <installer-gui-script minSpecVersion="2">
   <title>Nexa $label</title>
   <license file="LICENSE.txt"/>
+  <background file="nexa-installer-light.tiff" mime-type="image/tiff" alignment="bottomleft" scaling="none"/>
+  <background-darkAqua file="nexa-installer-dark.tiff" mime-type="image/tiff" alignment="bottomleft" scaling="none"/>
   <options customize="never" require-scripts="false" hostArchitectures="$arch"/>
   <domains enable_localSystem="true"/>
   <choices-outline>
@@ -239,6 +242,7 @@ msi=$work/msi
 mkdir -p "$msi"
 cp "$work/bin/x86_64-pc-windows-gnu/"*.exe "$work/licenses/x86_64-pc-windows-gnu/THIRD-PARTY-LICENSES.txt" "$msi/"
 cp LICENSE "$msi/LICENSE.txt"
+cp assets/logo/nexa.ico "$msi/nexa.ico"
 cat > "$msi/nexa.wxs" <<WXS
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -249,6 +253,8 @@ cat > "$msi/nexa.wxs" <<WXS
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of Nexa is already installed."/>
     <Media Id="1" Cabinet="nexa.cab" EmbedCab="yes"/>
+    <Icon Id="nexa.ico" SourceFile="$msi/nexa.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="nexa.ico"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLDIR" Name="Nexa">
