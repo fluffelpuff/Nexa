@@ -113,13 +113,8 @@ if [[ -z "$browser" ]]; then
   exit 2
 fi
 
-# Use an isolated browser profile and require an explicit PASS marker.
-profile="$work/browser-profile"
-if ! "$browser" --headless --disable-background-networking --no-first-run --user-data-dir="$profile" --virtual-time-budget=120000 --dump-dom "file://$report" > "$work/dom.html" 2> "$work/browser.log"; then
-  cat "$work/browser.log" >&2; printf 'Browser test failed to launch: %s\n' "$report" >&2; exit 1
-fi
-if ! grep -Fq 'id="result" data-status="PASS"' "$work/dom.html"; then
-  grep -F 'id="result"' "$work/dom.html" >&2 || true
+# Wait in real time for an explicit PASS marker; the runner uses its own browser profile.
+if ! node tests/wasm_browser_run.mjs "$browser" "$report"; then
   printf 'WASM test failed or did not finish: %s\n' "$report" >&2; exit 1
 fi
 printf 'Real browser WASM tests passed: %s\n' "$report"
