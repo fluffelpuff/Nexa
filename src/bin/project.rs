@@ -4,8 +4,8 @@
 //! records the commit of every Git dependency.
 
 use nexa::{
-    binary, embedded, static_link, stdlib, valid_import_path, valid_name, Language,
-    LibraryVersion, Module, Result,
+    binary, embedded, static_link, stdlib, valid_import_path, valid_name, Language, LibraryVersion,
+    Module, Result,
 };
 use nexa_compiler::compiler;
 use std::{
@@ -126,7 +126,9 @@ fn inner_path(text: &str, what: &str) -> Result<PathBuf> {
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     if text.is_empty() || !inside {
-        return Err(format!("{what} must be a relative path inside the project: {text}"));
+        return Err(format!(
+            "{what} must be a relative path inside the project: {text}"
+        ));
     }
     Ok(path)
 }
@@ -237,9 +239,7 @@ fn parse_manifest(dir: &Path, text: &str) -> Result<Manifest> {
                 "project.name of a program must consist of letters, digits and _: {name}"
             ));
         }
-    } else if !valid_import_path(&name)
-        || stdlib::reserved_path(&name)
-        || embedded::contains(&name)
+    } else if !valid_import_path(&name) || stdlib::reserved_path(&name) || embedded::contains(&name)
     {
         return Err(format!(
             "project.name of a library must be a free module path like vendor/name: {name}"
@@ -257,7 +257,9 @@ fn parse_manifest(dir: &Path, text: &str) -> Result<Manifest> {
         Some(toml::Value::Array(items)) => items
             .iter()
             .map(|item| {
-                let text = item.as_str().ok_or("project.sources must be a list of paths")?;
+                let text = item
+                    .as_str()
+                    .ok_or("project.sources must be a list of paths")?;
                 inner_path(text, "every entry of project.sources")
             })
             .collect::<Result<_>>()?,
@@ -321,7 +323,9 @@ fn dependency(key: &str, spec: &toml::Value) -> Result<Dependency> {
     only_keys(
         spec,
         &at,
-        &["path", "git", "tag", "branch", "rev", "dir", "link", "version", "alias"],
+        &[
+            "path", "git", "tag", "branch", "rev", "dir", "link", "version", "alias",
+        ],
     )?;
     let version = string(spec, &at, "version")?
         .map(str::parse::<LibraryVersion>)
@@ -396,14 +400,19 @@ fn parse_lock(text: &str) -> Result<Lock> {
     let Some(entries) = table.get("git") else {
         return Ok(lock);
     };
-    let entries = entries.as_array().ok_or("git must be a list of [[git]] entries")?;
+    let entries = entries
+        .as_array()
+        .ok_or("git must be a list of [[git]] entries")?;
     for entry in entries {
-        let entry = entry.as_table().ok_or("git must be a list of [[git]] entries")?;
+        let entry = entry
+            .as_table()
+            .ok_or("git must be a list of [[git]] entries")?;
         only_keys(entry, "git.", &["url", "tag", "branch", "rev", "commit"])?;
         let url = string(entry, "git.", "url")?.ok_or("[[git]] without url")?;
         check_url(url)?;
         let selector = selector(entry, "git.")?;
-        let commit = check_commit(string(entry, "git.", "commit")?.ok_or("[[git]] without commit")?)?;
+        let commit =
+            check_commit(string(entry, "git.", "commit")?.ok_or("[[git]] without commit")?)?;
         if lock.insert((url.to_owned(), selector), commit).is_some() {
             return Err(format!("{url} is locked twice"));
         }
@@ -457,7 +466,9 @@ fn cache_dir() -> Result<PathBuf> {
     if dir.is_absolute() {
         Ok(dir)
     } else {
-        Ok(std::env::current_dir().map_err(|e| e.to_string())?.join(dir))
+        Ok(std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(dir))
     }
 }
 
@@ -468,7 +479,12 @@ fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
         command.arg("-C").arg(dir);
     }
     let output = command
-        .args(["-c", "protocol.ext.allow=never", "-c", "advice.detachedHead=false"])
+        .args([
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "advice.detachedHead=false",
+        ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -514,7 +530,12 @@ fn verify_checkout(dir: &Path, commit: &str) -> Result<()> {
     let head = git(Some(dir), &["rev-parse", "HEAD"])?;
     let status = git(
         Some(dir),
-        &["status", "--porcelain", "--untracked-files=all", "--ignored"],
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+        ],
     )?;
     if head.trim() != commit || !status.trim().is_empty() {
         return Err(format!(
@@ -670,18 +691,12 @@ impl Resolver {
                 Source::Path(path) => {
                     let outside = |dir: &Path| confine.is_some_and(|root| !dir.starts_with(root));
                     if outside(&lexical(&manifest.dir.join(path))) {
-                        return Err(at(format!(
-                            "{} is outside the repository",
-                            path.display()
-                        )));
+                        return Err(at(format!("{} is outside the repository", path.display())));
                     }
                     // Links could lead out of it as well.
                     let dir = canonical(&manifest.dir.join(path)).map_err(at)?;
                     if outside(&dir) {
-                        return Err(at(format!(
-                            "{} is outside the repository",
-                            path.display()
-                        )));
+                        return Err(at(format!("{} is outside the repository", path.display())));
                     }
                     (dir, confine.map(Path::to_path_buf))
                 }
@@ -929,9 +944,11 @@ pub(super) fn build(dir: &Path, options: &BuildOptions) -> Result<PathBuf> {
         Some(out) => PathBuf::from(out),
         None if options.standalone => {
             let windows = options.target.is_some_and(|t| t.contains("windows"));
-            given
-                .join("build")
-                .join(if windows { format!("{name}.exe") } else { name.to_owned() })
+            given.join("build").join(if windows {
+                format!("{name}.exe")
+            } else {
+                name.to_owned()
+            })
         }
         None => given
             .join("build")
@@ -1028,28 +1045,67 @@ mod tests {
             assert!(error.contains(expected), "{error}");
         };
         bad("[project]\nname = \"app\"\n", "missing project.type");
-        let m = parse_manifest(dir, "[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 4096\n").unwrap();
+        let m = parse_manifest(
+            dir,
+            "[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 4096\n",
+        )
+        .unwrap();
         assert_eq!(m.dynamic_data, Some(4096));
-        bad("[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 70000\n", "project.dynamic-data must be");
-        bad("[project]\nname = \"a/b\"\ntype = \"lib\"\nversion = \"1.0.0\"\ndynamic-data = 8\n", "only valid for programs");
-        bad("[project]\nname = \"app\"\ntype = \"exe\"\n", "project.type");
+        bad(
+            "[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 70000\n",
+            "project.dynamic-data must be",
+        );
+        bad(
+            "[project]\nname = \"a/b\"\ntype = \"lib\"\nversion = \"1.0.0\"\ndynamic-data = 8\n",
+            "only valid for programs",
+        );
+        bad(
+            "[project]\nname = \"app\"\ntype = \"exe\"\n",
+            "project.type",
+        );
         bad("[project]\nname = \"a/b\"\ntype = \"bin\"\n", "letters");
-        bad("[project]\nname = \"std/x\"\ntype = \"lib\"\nversion = \"1.0.0\"\n", "free module path");
-        bad("[project]\nname = \"a/b\"\ntype = \"lib\"\n", "project.version");
-        bad("[project]\nname = \"app\"\ntype = \"bin\"\nextra = 1\n", "unknown key project.extra");
-        bad("[project]\nname = \"app\"\ntype = \"bin\"\nsources = [\"../x\"]\n", "inside the project");
-        bad("[project]\nname = \"app\"\ntype = \"bin\"\nname = \"x\"\n", "duplicate");
-        let dep = |spec: &str| format!("[project]\nname = \"app\"\ntype = \"bin\"\n[dependencies]\nd = {spec}\n");
+        bad(
+            "[project]\nname = \"std/x\"\ntype = \"lib\"\nversion = \"1.0.0\"\n",
+            "free module path",
+        );
+        bad(
+            "[project]\nname = \"a/b\"\ntype = \"lib\"\n",
+            "project.version",
+        );
+        bad(
+            "[project]\nname = \"app\"\ntype = \"bin\"\nextra = 1\n",
+            "unknown key project.extra",
+        );
+        bad(
+            "[project]\nname = \"app\"\ntype = \"bin\"\nsources = [\"../x\"]\n",
+            "inside the project",
+        );
+        bad(
+            "[project]\nname = \"app\"\ntype = \"bin\"\nname = \"x\"\n",
+            "duplicate",
+        );
+        let dep = |spec: &str| {
+            format!("[project]\nname = \"app\"\ntype = \"bin\"\n[dependencies]\nd = {spec}\n")
+        };
         bad(&dep("\"1.0\""), "standard repository");
         bad(&dep("{ path = \"a\", git = \"b\" }"), "either path or git");
-        bad(&dep("{ git = \"b\", tag = \"x\", branch = \"y\" }"), "only one of");
+        bad(
+            &dep("{ git = \"b\", tag = \"x\", branch = \"y\" }"),
+            "only one of",
+        );
         bad(&dep("{ git = \"b\", rev = \"abc\" }"), "full commit hash");
         bad(&dep("{ git = \"-u\" }"), "invalid git address");
         bad(&dep("{ git = \"b\", tag = \"-x\" }"), "invalid tag");
         bad(&dep("{ path = \"a\", tag = \"x\" }"), "belong to a git");
-        bad(&dep("{ git = \"b\", dir = \"../x\" }"), "inside the project");
+        bad(
+            &dep("{ git = \"b\", dir = \"../x\" }"),
+            "inside the project",
+        );
         bad(&dep("{ path = \"a\", link = \"dynamic\" }"), "statically");
-        bad(&dep("{ path = \"a\", version = \"1\" }"), "dependencies.d.version");
+        bad(
+            &dep("{ path = \"a\", version = \"1\" }"),
+            "dependencies.d.version",
+        );
         bad(&dep("{ path = \"a\", alias = \"std\" }"), "not a free name");
         bad(&dep("{ path = \"a\", alias = \"fs\" }"), "not a free name");
         bad(&dep("{ path = \"a\", alias = \"a/b\" }"), "not a free name");
@@ -1057,7 +1113,11 @@ mod tests {
             "[project]\nname = \"app\"\ntype = \"bin\"\n[dependencies]\nx = { path = \"a\", alias = \"u\" }\ny = { path = \"b\", alias = \"u\" }\n",
             "used twice",
         );
-        let m = parse_manifest(dir, &dep("{ path = \"a\", version = \"1.2.0\", alias = \"u\" }")).unwrap();
+        let m = parse_manifest(
+            dir,
+            &dep("{ path = \"a\", version = \"1.2.0\", alias = \"u\" }"),
+        )
+        .unwrap();
         assert!(m.dependencies[0].alias.as_deref() == Some("u"));
         assert!(m.dependencies[0].version == Some("1.2.0".parse().unwrap()));
     }
@@ -1066,9 +1126,15 @@ mod tests {
     fn lock_files_round_trip() {
         let mut lock = Lock::new();
         let commit = "a".repeat(40);
-        lock.insert(("https://x/\"q\".git".into(), Selector::Tag("v1".into())), commit.clone());
+        lock.insert(
+            ("https://x/\"q\".git".into(), Selector::Tag("v1".into())),
+            commit.clone(),
+        );
         lock.insert(("file:///r".into(), Selector::Default), commit.clone());
-        lock.insert(("file:///r".into(), Selector::Branch("main".into())), commit);
+        lock.insert(
+            ("file:///r".into(), Selector::Branch("main".into())),
+            commit,
+        );
         let text = format_lock(&lock);
         assert!(parse_lock(&text).unwrap() == lock);
         assert!(parse_lock("version = 2\n").is_err());

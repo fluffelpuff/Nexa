@@ -197,7 +197,10 @@ impl Launch {
                 pairs.push(Value::String(value));
             }
         }
-        Value::make(Type::Map(Arc::new(Type::String), Arc::new(Type::String)), pairs)
+        Value::make(
+            Type::Map(Arc::new(Type::String), Arc::new(Type::String)),
+            pairs,
+        )
     }
     pub(crate) fn set_environment(&mut self, environment: Option<Environment>) -> Result<()> {
         if self.environment_used {

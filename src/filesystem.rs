@@ -697,7 +697,12 @@ impl FileSystemProvider for MemoryProvider {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub struct NativeProvider {
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
+    ))]
     restricted: Option<restricted_native::RestrictedNative>,
     /// The shared folder or file, as the host gave it, with links resolved.
     shared: Option<std::path::PathBuf>,
@@ -706,20 +711,35 @@ pub struct NativeProvider {
 impl NativeProvider {
     fn full() -> Self {
         Self {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "freebsd",
+                windows
+            ))]
             restricted: None,
             shared: None,
         }
     }
     pub fn shared(path: &std::path::Path, file: bool) -> Result<Self> {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "freebsd",
+            windows
+        ))]
         {
             Ok(Self {
                 restricted: Some(restricted_native::RestrictedNative::new(path, file)?),
                 shared: Some(std::fs::canonicalize(path).map_err(|e| e.to_string())?),
             })
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows)))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "freebsd",
+            windows
+        )))]
         {
             let _ = (path, file);
             Err("restricted native shares require a secure native provider on this platform".into())
@@ -755,7 +775,12 @@ impl FileSystemProvider for NativeProvider {
             io::{Read, Seek, SeekFrom, Write},
             time::UNIX_EPOCH,
         };
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "freebsd",
+            windows
+        ))]
         if let Some(provider) = &self.restricted {
             return provider.call(op, a);
         }

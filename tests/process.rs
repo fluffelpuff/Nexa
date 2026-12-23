@@ -50,8 +50,10 @@ fn vm(m: &Module, folder: &std::path::Path) -> Vm {
     )
     .unwrap();
     v.share_native_path("/tools", folder, false, false).unwrap();
-    v.set_environment(Some(nexa::launch::Environment::new([("NAME", "value")]).unwrap()))
-        .unwrap();
+    v.set_environment(Some(
+        nexa::launch::Environment::new([("NAME", "value")]).unwrap(),
+    ))
+    .unwrap();
     v
 }
 fn folder(name: &str) -> std::path::PathBuf {
@@ -71,7 +73,9 @@ fn requests_carry_the_real_path_and_the_environment() {
     let m = module();
     let mut v = vm(&m, &dir);
     v.register_process_provider(true);
-    let Execution::AwaitingHost(start) = v.start(function(&m, "Echo"), &[text("/tools/tool")]).unwrap()
+    let Execution::AwaitingHost(start) = v
+        .start(function(&m, "Echo"), &[text("/tools/tool")])
+        .unwrap()
     else {
         panic!("expected a start request")
     };
@@ -132,8 +136,13 @@ fn replies_are_checked() {
     else {
         panic!("expected a read request")
     };
-    assert_eq!(read.args, vec![Value::Bool(false), Value::Int(token), Value::Int(4)]);
-    assert!(v.resume(read.sequence, Some(bytes(&[1, 2, 3, 4, 5]))).is_err());
+    assert_eq!(
+        read.args,
+        vec![Value::Bool(false), Value::Int(token), Value::Int(4)]
+    );
+    assert!(v
+        .resume(read.sequence, Some(bytes(&[1, 2, 3, 4, 5])))
+        .is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -143,7 +152,9 @@ fn async_start_gives_a_process_reference() {
     let m = module();
     let mut v = vm(&m, &dir);
     v.register_process_provider(true);
-    let Execution::AwaitingHost(start) = v.start(function(&m, "Code"), &[text("/tools/tool")]).unwrap()
+    let Execution::AwaitingHost(start) = v
+        .start(function(&m, "Code"), &[text("/tools/tool")])
+        .unwrap()
     else {
         panic!("expected a start request")
     };

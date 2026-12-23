@@ -413,9 +413,13 @@ fn run() -> Result<()> {
                         return Err("--static-lib requires compile".into());
                     }
                     let expected = if contained { "nxa" } else { "nxdynlb" };
-                    let path = args.next().ok_or_else(|| format!("missing .{expected} path"))?;
+                    let path = args
+                        .next()
+                        .ok_or_else(|| format!("missing .{expected} path"))?;
                     if Path::new(&path).extension().and_then(|s| s.to_str()) != Some(expected) {
-                        return Err(format!("{option} expects a .{expected} file, not alias=path"));
+                        return Err(format!(
+                            "{option} expects a .{expected} file, not alias=path"
+                        ));
                     }
                     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
                     let (identity, bytes) = if contained {

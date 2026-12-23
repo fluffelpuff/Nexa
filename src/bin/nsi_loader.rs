@@ -1068,7 +1068,8 @@ mod tests {
             eprintln!("skipped embedded NSI check: NEXA_EMBED_NSI was empty at build time");
             return;
         };
-        let directory = std::env::temp_dir().join(format!("nexa-nsi-embedded-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("nexa-nsi-embedded-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let mut registry = Registry::default();
         let providers = Providers::load(Some(&directory), &mut registry).unwrap();
@@ -1079,6 +1080,9 @@ mod tests {
         let error = Providers::load_with(&[first, first], None, &mut Registry::default())
             .err()
             .unwrap();
-        assert!(error.contains("duplicate native NSI function provider"), "{error}");
+        assert!(
+            error.contains("duplicate native NSI function provider"),
+            "{error}"
+        );
     }
 }

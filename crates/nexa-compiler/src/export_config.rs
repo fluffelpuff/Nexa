@@ -22,7 +22,10 @@ pub(crate) struct ContractConfig {
 
 /// Replaces the exports of the functions in `functions`; other exported functions keep
 /// theirs. Leaves `module` unchanged if the result is invalid.
-pub(crate) fn apply(module: &mut Module, functions: &BTreeMap<String, ContractBinding>) -> Result<()> {
+pub(crate) fn apply(
+    module: &mut Module,
+    functions: &BTreeMap<String, ContractBinding>,
+) -> Result<()> {
     if functions.is_empty() {
         return Ok(());
     }

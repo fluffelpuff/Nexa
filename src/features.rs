@@ -525,8 +525,7 @@ pub fn module_feature(path: &str) -> Option<&str> {
     let name = path.strip_prefix("std/").unwrap_or(path);
     matches!(
         name,
-        "fs" | "fetch" | "websocket" | "webrtc" | "tcp" | "udp" | "tls" | "ssh" | "dns"
-            | "process"
+        "fs" | "fetch" | "websocket" | "webrtc" | "tcp" | "udp" | "tls" | "ssh" | "dns" | "process"
     )
     .then_some(name)
 }

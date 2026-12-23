@@ -30,12 +30,11 @@ use windows_sys::{
         Storage::FileSystem::{
             FileDispositionInfo, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
             FileRenameInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-            SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
-            FILE_APPEND_DATA, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FULL_DIR_INFO,
-            FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-            FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_TRAVERSE, SYNCHRONIZE,
+            SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_APPEND_DATA,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_DISPOSITION_INFO, FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+            FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -161,7 +160,14 @@ fn stat(parent: &OwnedHandle, name: &[u16]) -> Result<Option<Meta>> {
     }
 }
 fn directory(parent: &OwnedHandle, name: &[u16]) -> Result<OwnedHandle> {
-    let h = open(Some(parent), name, DIRECTORY, FILE_OPEN, FILE_DIRECTORY_FILE, PINNED)?;
+    let h = open(
+        Some(parent),
+        name,
+        DIRECTORY,
+        FILE_OPEN,
+        FILE_DIRECTORY_FILE,
+        PINNED,
+    )?;
     if !meta(&h)?.dir {
         return Err("not a directory".into());
     }
@@ -259,7 +265,8 @@ fn read_directory(dir: OwnedHandle) -> Result<Value> {
             let length = entry.FileNameLength as usize / 2;
             let chars = unsafe {
                 std::slice::from_raw_parts(
-                    base.add(at + offset_of!(FILE_FULL_DIR_INFO, FileName)).cast::<u16>(),
+                    base.add(at + offset_of!(FILE_FULL_DIR_INFO, FileName))
+                        .cast::<u16>(),
                     length,
                 )
             };
@@ -337,7 +344,10 @@ impl RestrictedNative {
             match component {
                 Component::RootDir => {}
                 Component::Normal(p) => {
-                    root = directory(&root, &part(p.to_str().ok_or("invalid native grant path")?)?)?;
+                    root = directory(
+                        &root,
+                        &part(p.to_str().ok_or("invalid native grant path")?)?,
+                    )?;
                 }
                 _ => return Err("invalid native grant path".into()),
             }
@@ -431,7 +441,12 @@ impl RestrictedNative {
             RemoveFile | RemoveDirectory => {
                 let dir = op == RemoveDirectory;
                 if stat(&parent, &name)?.is_none_or(|m| m.dir != dir) {
-                    return Err(if dir { "not a directory" } else { "not a regular file" }.into());
+                    return Err(if dir {
+                        "not a directory"
+                    } else {
+                        "not a regular file"
+                    }
+                    .into());
                 }
                 let h = open(
                     Some(&parent),

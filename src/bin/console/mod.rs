@@ -473,10 +473,8 @@ fn finish(
                             continue;
                         }
                         None => {
-                            let kind = if nexa::process_contract::ProcOp::from_id(
-                                request.function,
-                            )
-                            .is_some()
+                            let kind = if nexa::process_contract::ProcOp::from_id(request.function)
+                                .is_some()
                             {
                                 "process"
                             } else {

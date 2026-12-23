@@ -1291,7 +1291,10 @@ fn chunk_outcome(read: Result<&[u8]>) -> Result<Value> {
     crate::limits::admit(bytes.len(), 64)?;
     let mut items = crate::limits::room(bytes.len())?;
     items.extend(bytes.iter().copied().map(Value::Byte));
-    Value::make(ty.clone(), vec![Value::make(types[0].clone(), items)?, error])
+    Value::make(
+        ty.clone(),
+        vec![Value::make(types[0].clone(), items)?, error],
+    )
 }
 
 pub struct Vm {
@@ -1544,7 +1547,7 @@ impl Vm {
                             None
                         };
                         if let Some(name) =
-                            crate::features::restricted_loop(&added, kind).or_else(|| {
+                            crate::features::restricted_loop(added, kind).or_else(|| {
                                 crate::features::restricted_loop(
                                     &module.execution.disabled_features,
                                     kind,
@@ -3459,7 +3462,10 @@ impl Vm {
 
     /// Links read library files into the running program and makes them visible at once,
     /// or leaves everything as it was. Returns the identity of the library asked for.
-    fn publish_library(&mut self, files: &[(String, Vec<u8>)]) -> std::result::Result<String, String> {
+    fn publish_library(
+        &mut self,
+        files: &[(String, Vec<u8>)],
+    ) -> std::result::Result<String, String> {
         let identity = files.first().ok_or("missing library")?.0.clone();
         let (program, _) = self.program.extend(files)?;
         let Some(program) = program else {
@@ -3475,7 +3481,8 @@ impl Vm {
             .map(ui::scopes)
             .collect::<Result<Vec<_>>>()?;
         if self.limits.memory.state != usize::MAX
-            && state_size(&self.state, &self.instances).saturating_add(value_size(state.iter().flatten()))
+            && state_size(&self.state, &self.instances)
+                .saturating_add(value_size(state.iter().flatten()))
                 > self.limits.memory.state
         {
             return Err("logical state budget exceeded".into());
@@ -3511,7 +3518,11 @@ impl Vm {
     ) -> std::result::Result<Target, String> {
         let expected = u64::try_from(slot)
             .ok()
-            .and_then(|slot| self.program.modules[module].states.get(crate::limits::position(slot)))
+            .and_then(|slot| {
+                self.program.modules[module]
+                    .states
+                    .get(crate::limits::position(slot))
+            })
             .map(|state| state.initial.ty());
         let Some(Type::Optional(inner)) = expected else {
             return Err("invalid ResolveFromLib slot".into());
@@ -6581,7 +6592,7 @@ impl Vm {
                     }
                 }
                 (ProcOp::Read | ProcOp::ReadError, Value::Sequence(_, bytes)) => {
-                    if !bound.is_some_and(|b| bytes.len() <= b) {
+                    if bound.is_none_or(|b| bytes.len() > b) {
                         return Err("process read exceeds requested length".into());
                     }
                 }
@@ -6596,9 +6607,7 @@ impl Vm {
         if self.paused_windows.contains(&pending_task.window) {
             return Err("window suspended".into());
         }
-        if tcp_new.is_none()
-            && process_new.is_none()
-            && value.as_ref().map(Value::ty) != pending.1
+        if tcp_new.is_none() && process_new.is_none() && value.as_ref().map(Value::ty) != pending.1
         {
             return Err("host response type mismatch".into());
         }
@@ -10100,7 +10109,8 @@ impl Vm {
                                         args,
                                     })));
                                 }
-                                if let Some(process) = crate::process_contract::ProcOp::from_id(*id) {
+                                if let Some(process) = crate::process_contract::ProcOp::from_id(*id)
+                                {
                                     use crate::process_contract::ProcOp;
                                     if !stdlib::available_in_build(*id)
                                         || !self.process_allowed(module)
@@ -10146,7 +10156,7 @@ impl Vm {
                                         {
                                             if fs_denied {
                                                 return Err(
-                                                    "filesystem disabled by caller profile".into()
+                                                    "filesystem disabled by caller profile".into(),
                                                 );
                                             }
                                             let Value::String(path) = &args[0] else {
@@ -10185,10 +10195,9 @@ impl Vm {
                                         (ProcOp::Write, Some(Value::Sequence(_, bytes))) => {
                                             Some(bytes.len())
                                         }
-                                        (
-                                            ProcOp::Read | ProcOp::ReadError,
-                                            Some(Value::Int(n)),
-                                        ) => usize::try_from(*n).ok(),
+                                        (ProcOp::Read | ProcOp::ReadError, Some(Value::Int(n))) => {
+                                            usize::try_from(*n).ok()
+                                        }
                                         _ => None,
                                     };
                                     let mut request = vec![Value::Bool(awaited), Value::Int(token)];
@@ -10216,7 +10225,8 @@ impl Vm {
                                 if !matches!(op, CallImport(_)) {
                                     return Err("invalid native import call mode".into());
                                 }
-                                if let Some(stdlib::Builtin::Dynamic(dynamic)) = stdlib::lookup(*id) {
+                                if let Some(stdlib::Builtin::Dynamic(dynamic)) = stdlib::lookup(*id)
+                                {
                                     match dynamic {
                                         crate::dynload::DynLibOp::Load => {
                                             // After a provider read a file, its content lies
@@ -10237,11 +10247,11 @@ impl Vm {
                                                     loading.add(bytes).map(|()| loading)
                                                 }
                                                 None => match stack.last() {
-                                                    Some(Value::String(path)) => self
-                                                        .load_allowed(module)
-                                                        .and_then(|()| {
+                                                    Some(Value::String(path)) => {
+                                                        self.load_allowed(module).and_then(|()| {
                                                             crate::dynload::Loading::new(path)
-                                                        }),
+                                                        })
+                                                    }
                                                     _ => {
                                                         return Err("LoadLib expects a path".into())
                                                     }
@@ -10267,7 +10277,8 @@ impl Vm {
                                                             .sequence
                                                             .checked_add(1)
                                                             .ok_or("request sequence exhausted")?;
-                                                        let read = crate::fs_contract::FsOp::ReadFile;
+                                                        let read =
+                                                            crate::fs_contract::FsOp::ReadFile;
                                                         t.loading = Some(loading);
                                                         t.pending = Some((
                                                             self.sequence,
@@ -10293,13 +10304,8 @@ impl Vm {
                                                 Err(error) => (String::new(), Some(error.into())),
                                             };
                                             stack.push(Value::make(
-                                                Type::Tuple(
-                                                    vec![Type::String, Type::Error].into(),
-                                                ),
-                                                vec![
-                                                    Value::text(&identity)?,
-                                                    Value::Error(error),
-                                                ],
+                                                Type::Tuple(vec![Type::String, Type::Error].into()),
+                                                vec![Value::text(&identity)?, Value::Error(error)],
                                             )?);
                                         }
                                         crate::dynload::DynLibOp::Resolve => {
@@ -10316,7 +10322,9 @@ impl Vm {
                                                 Value::Int(slot),
                                             ) = (library, name, major, minor, slot)
                                             else {
-                                                return Err("invalid ResolveFromLib operands".into());
+                                                return Err(
+                                                    "invalid ResolveFromLib operands".into()
+                                                );
                                             };
                                             let scope = frame.scope.clone();
                                             let error = match self.resolve_export(
@@ -14664,7 +14672,10 @@ mod resource_budget_tests {
                     run(&mut vm, name, destination, replacement).unwrap(),
                     Some(expected)
                 );
-                assert_eq!(vm.state[0][crate::limits::position(state)], Value::Int(replacement));
+                assert_eq!(
+                    vm.state[0][crate::limits::position(state)],
+                    Value::Int(replacement)
+                );
             }
             for (destination, replacement) in [(-1, 0), (2, 0), (0, -1), (0, 2)] {
                 let previous = vm.state[0][crate::limits::position(state)].clone();
@@ -16146,7 +16157,7 @@ mod resource_budget_tests {
         let (prefix, valid, forged, outside): (&[u8], &[u8], &[u8], &[u8]) = (
             &[0x4d, 0x01, 0xef],
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
             &[0x49, 0x8b, 6, 0x49, 0x89, 0x47, 8, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
@@ -16448,7 +16459,7 @@ mod resource_budget_tests {
         let (prefix, valid, forged, outside): (&[u8], &[u8], &[u8], &[u8]) = (
             &[0x4d, 0x01, 0xee],
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
             &[0x49, 0x8b, 0x46, 8, 0x49, 0x89, 7, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
@@ -18000,7 +18011,7 @@ mod resource_budget_tests {
         #[cfg(target_arch = "x86_64")]
         let (machine, forged): (&[u8], &[u8]) = (
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
         let (machine, forged): (&[u8], &[u8]) = (
@@ -18200,7 +18211,7 @@ mod resource_budget_tests {
         #[cfg(target_arch = "x86_64")]
         let (machine, forged): (&[u8], &[u8]) = (
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
         let (machine, forged): (&[u8], &[u8]) = (
@@ -18431,7 +18442,7 @@ mod resource_budget_tests {
         #[cfg(target_arch = "x86_64")]
         let (machine, forged, empty): (&[u8], &[u8], &[u8]) = (
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
             &[0xc3],
         );
         #[cfg(target_arch = "aarch64")]
@@ -18642,7 +18653,7 @@ mod resource_budget_tests {
         #[cfg(target_arch = "x86_64")]
         let (machine, forged): (&[u8], &[u8]) = (
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
         let (machine, forged): (&[u8], &[u8]) = (
@@ -18853,7 +18864,7 @@ mod resource_budget_tests {
         #[cfg(target_arch = "x86_64")]
         let (machine, forged): (&[u8], &[u8]) = (
             &[0x49, 0x8b, 6, 0x49, 0x89, 7, 0xc3],
-            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
+            &[0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x89, 7, 0xc3],
         );
         #[cfg(target_arch = "aarch64")]
         let (machine, forged): (&[u8], &[u8]) = (

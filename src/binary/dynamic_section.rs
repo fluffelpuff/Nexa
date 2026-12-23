@@ -269,7 +269,10 @@ mod tests {
         assert_eq!(again.read(1).unwrap(), b"abc");
         assert!(again.has(0) && !again.has(2) && !again.has(-1) && !again.has(70000));
         assert_eq!(again.read(2).unwrap_err(), "no chunk with id 2");
-        assert_eq!(again.read(65536).unwrap_err(), "chunk id 65536 is outside 0 to 65535");
+        assert_eq!(
+            again.read(65536).unwrap_err(),
+            "chunk id 65536 is outside 0 to 65535"
+        );
         let mut smaller = again.clone();
         smaller.delete(1).unwrap();
         assert!(smaller.delete(1).is_err());

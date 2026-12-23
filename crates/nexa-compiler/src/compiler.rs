@@ -586,9 +586,11 @@ struct DynFunction {
 /** Reads `major.minor` without leading zeros. **/
 fn symbol_version(text: &str) -> Option<SymbolVersion> {
     let part = |s: &str| {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s.len() == 1 || !s.starts_with('0')))
-            .then(|| s.parse().ok())
-            .flatten()
+        (!s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (s.len() == 1 || !s.starts_with('0')))
+        .then(|| s.parse().ok())
+        .flatten()
     };
     let (major, minor) = text.split_once('.')?;
     Some(SymbolVersion {
@@ -596,6 +598,9 @@ fn symbol_version(text: &str) -> Option<SymbolVersion> {
         minor: part(minor)?,
     })
 }
+
+/** One `[version]` group: name, position, `default` and version, keyed by kind and target. **/
+type VersionGroups<'a> = BTreeMap<(bool, bool, String), Vec<(String, &'a At, bool, SymbolVersion)>>;
 
 /** Turns the `[version ...]` and `[variants ...]` lines into public names and versions.
  * A public name with one version is its default; with several, exactly one must say
@@ -611,12 +616,16 @@ fn export_contracts(ast: &Ast, library: bool) -> Result<crate::export_config::Co
         return Err(at.locate("[version] and [variants] are only valid in libraries".into()));
     }
     let mut seen = BTreeSet::new();
-    let mut groups: BTreeMap<(bool, bool, String), Vec<(String, &At, bool, SymbolVersion)>> = BTreeMap::new();
+    let mut groups: VersionGroups = BTreeMap::new();
     for attribute in &ast.export_attributes {
-        if !seen.insert((attribute.kind == ExportKind::Function, attribute.target.clone())) {
-            return Err(attribute
-                .at
-                .locate(format!("{} has more than one group of [version] lines", attribute.target)));
+        if !seen.insert((
+            attribute.kind == ExportKind::Function,
+            attribute.target.clone(),
+        )) {
+            return Err(attribute.at.locate(format!(
+                "{} has more than one group of [version] lines",
+                attribute.target
+            )));
         }
         let (name, version, default) = match &attribute.version {
             Some((name, version, default)) => (
@@ -628,12 +637,10 @@ fn export_contracts(ast: &Ast, library: bool) -> Result<crate::export_config::Co
         };
         let function = attribute.kind == ExportKind::Function;
         let component = attribute.kind == ExportKind::Component;
-        groups.entry((function, component, name)).or_default().push((
-            attribute.target.clone(),
-            &attribute.at,
-            default,
-            version,
-        ));
+        groups
+            .entry((function, component, name))
+            .or_default()
+            .push((attribute.target.clone(), &attribute.at, default, version));
         if let Some(variants) = &attribute.variants {
             config
                 .interface_variants
@@ -643,9 +650,12 @@ fn export_contracts(ast: &Ast, library: bool) -> Result<crate::export_config::Co
     for ((function, component, name), members) in groups {
         let first = members[0].1;
         let plain = if function {
-            ast.functions
-                .iter()
-                .any(|f| f.exported && f.method.is_none() && f.name == name && !seen.contains(&(true, f.name.clone())))
+            ast.functions.iter().any(|f| {
+                f.exported
+                    && f.method.is_none()
+                    && f.name == name
+                    && !seen.contains(&(true, f.name.clone()))
+            })
         } else if component {
             ast.components
                 .iter()
@@ -661,7 +671,9 @@ fn export_contracts(ast: &Ast, library: bool) -> Result<crate::export_config::Co
         let mut versions = BTreeSet::new();
         for member in &members {
             if !versions.insert(member.3) {
-                return Err(member.1.locate(format!("{name}@{} is exported twice", member.3)));
+                return Err(member
+                    .1
+                    .locate(format!("{name}@{} is exported twice", member.3)));
             }
         }
         let defaults = members.iter().filter(|m| m.2).count();
@@ -2003,7 +2015,11 @@ impl Parser {
                         }
                         (Some(name), text)
                     }
-                    _ => return Err("expected [version major.minor] or [version Name@major.minor]".into()),
+                    _ => {
+                        return Err(
+                            "expected [version major.minor] or [version Name@major.minor]".into(),
+                        )
+                    }
                 };
                 let parsed = symbol_version(&text)
                     .ok_or_else(|| format!("invalid version in [version]: {text}"))?;
@@ -2023,14 +2039,19 @@ impl Parser {
                 }
                 variants = Some(names);
             } else {
-                return Err(format!("expected [version ...] or [variants ...], got {}", self.peek()));
+                return Err(format!(
+                    "expected [version ...] or [variants ...], got {}",
+                    self.peek()
+                ));
             }
             self.expect("]")?;
             if self.peek() != &Tok::End
                 && self.here().line != line + 1
                 && self.lines.get(self.p).is_some()
             {
-                return Err("a [version] or [variants] line stands directly above its declaration".into());
+                return Err(
+                    "a [version] or [variants] line stands directly above its declaration".into(),
+                );
             }
         }
         let mut p = self.p;
@@ -4399,7 +4420,9 @@ impl Generator<'_, '_> {
             return Ok(None);
         }
         if self.pure || awaited || deferred {
-            return Err(format!("{name} is called directly, not in a view, with await or defer"));
+            return Err(format!(
+                "{name} is called directly, not in a view, with await or defer"
+            ));
         }
         features::require_compiler_feature(self.env.disabled_features, "dynlibs")?;
         if let Some(function) = function {
@@ -5137,7 +5160,9 @@ impl Generator<'_, '_> {
         }
         if alias.is_none() && matches!(name.as_str(), "HasChunk" | "ReadChunk") {
             if self.pure || awaited || deferred {
-                return Err(format!("{name} is called directly, not in a view, with await or defer"));
+                return Err(format!(
+                    "{name} is called directly, not in a view, with await or defer"
+                ));
             }
             let [id] = args else {
                 return Err(format!("{name} takes one chunk id"));

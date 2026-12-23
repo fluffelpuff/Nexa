@@ -181,15 +181,28 @@ fn libraries_with_different_parts_of_one_static_library_are_refused() {
     let app = module(source, None, &libs);
     let app = binary::nxbf::encode_module(&app).unwrap();
     let error = Program::link(&app, &libs).err().unwrap();
-    assert!(error.contains("differs from") && error.contains("--lib instead"), "{error}");
+    assert!(
+        error.contains("differs from") && error.contains("--lib instead"),
+        "{error}"
+    );
     // Shared as a dynamic library, both use one copy.
     let middle = library("demo/middle", MIDDLE, &vec![base()], &[]);
-    let second = library("demo/second", "@use demo::base\nexport fn Two() int {\n\treturn base::Twice(1);\n}\n", &vec![base()], &[]);
+    let second = library(
+        "demo/second",
+        "@use demo::base\nexport fn Two() int {\n\treturn base::Twice(1);\n}\n",
+        &vec![base()],
+        &[],
+    );
     let libs = vec![middle, second, base()];
     let dynamic = build(source, None, &libs, &[]);
     assert_eq!(int(&mut vm(&dynamic, &libs), "Run"), 42);
     // Or all of them inside the program.
-    let fixed = build(source, None, &libs, &["demo/middle", "demo/second", "demo/base"]);
+    let fixed = build(
+        source,
+        None,
+        &libs,
+        &["demo/middle", "demo/second", "demo/base"],
+    );
     assert_eq!(int(&mut vm(&fixed, &[]), "Run"), 42);
 }
 

@@ -922,8 +922,18 @@ const ENTRIES: &[Entry] = entries![
     (6203, "std/env", "Names", Launch(LaunchOp::EnvNames)),
     (6204, "std/env", "Set", Launch(LaunchOp::EnvSet)),
     (6205, "std/env", "Remove", Launch(LaunchOp::EnvRemove)),
-    (6301, "core/dynlib", "LoadLib", Dynamic(crate::dynload::DynLibOp::Load)),
-    (6302, "core/dynlib", "ResolveFromLib", Dynamic(crate::dynload::DynLibOp::Resolve)),
+    (
+        6301,
+        "core/dynlib",
+        "LoadLib",
+        Dynamic(crate::dynload::DynLibOp::Load)
+    ),
+    (
+        6302,
+        "core/dynlib",
+        "ResolveFromLib",
+        Dynamic(crate::dynload::DynLibOp::Resolve)
+    ),
     (12, "std/strings", "Repeat", Repeat),
     (13, "std/strings", "Index", StringIndex),
     (107, "std/math", "FloatAbs", FloatAbs),
@@ -1911,11 +1921,14 @@ pub fn catalog() -> impl Iterator<Item = (&'static str, &'static str, Id, Signat
                 .into_iter()
                 .map(|op| (op.path(), op.name(), op.id(), op.signature())),
         )
-        .chain(
-            crate::process_contract::OPERATIONS
-                .into_iter()
-                .map(|op| (crate::process_contract::PATH, op.name(), op.id(), op.signature())),
-        )
+        .chain(crate::process_contract::OPERATIONS.into_iter().map(|op| {
+            (
+                crate::process_contract::PATH,
+                op.name(),
+                op.id(),
+                op.signature(),
+            )
+        }))
 }
 
 /// Wraps element type `t` (`Type`) in an immutable shared slice-type descriptor. Returns
@@ -2090,7 +2103,9 @@ impl Builtin {
             Launch(LaunchOp::EnvSet) => (vec![String, String], Type::Error),
             Launch(LaunchOp::EnvRemove) => (vec![String], Type::Error),
             Dynamic(crate::dynload::DynLibOp::Load) => (vec![String], outcome(String)),
-            Dynamic(crate::dynload::DynLibOp::Resolve) => (vec![String, String, Int, Int, Int], Type::Error),
+            Dynamic(crate::dynload::DynLibOp::Resolve) => {
+                (vec![String, String, Int, Int, Int], Type::Error)
+            }
             PrivacyProvider => (vec![], Bool),
             PrivacyFocused | PrivacyVisible | PrivacyLocked => (vec![], Int),
             Upper | Lower | Trim => (vec![String], String),
@@ -8708,9 +8723,7 @@ pub fn typed_signature(id: Id, ty: &Type) -> Result<Signature> {
 /// specializations carry their concrete type in the existing import signature.
 /// None denotes a fixed-signature native function; Some denotes a typed one.
 pub(crate) fn resolve_import(import: &Import) -> Result<Option<Type>> {
-    if (import.asynchronous && !external(import.target))
-        || !reserved_path(&import.alias)
-    {
+    if (import.asynchronous && !external(import.target)) || !reserved_path(&import.alias) {
         return Err("invalid standard import".into());
     }
     if let Some((id, signature)) = named(&import.alias, &import.symbol) {

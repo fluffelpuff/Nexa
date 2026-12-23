@@ -185,7 +185,9 @@ fn operate(op: ProcOp, handle: &Handle, args: &[Value], cancel: &AtomicBool) -> 
                 .write_all(&bytes)
                 .and_then(|()| stdin.flush())
                 .map_err(|e| format!("process input: {e}"))?;
-            Ok(Value::Int(i64::try_from(bytes.len()).map_err(|_| "write too large")?))
+            Ok(Value::Int(
+                i64::try_from(bytes.len()).map_err(|_| "write too large")?,
+            ))
         }
         (ProcOp::CloseInput, []) => {
             lock(&handle.input).take();

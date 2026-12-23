@@ -39,7 +39,8 @@ impl Drop for Scratch {
     }
 }
 
-const BASE: &str = "export fn Double(int n) int {\n\treturn n * 2;\n}\nexport fn Unused() int {\n\treturn 1;\n}\n";
+const BASE: &str =
+    "export fn Double(int n) int {\n\treturn n * 2;\n}\nexport fn Unused() int {\n\treturn 1;\n}\n";
 const MATH: &str = "@use demo::base\nexport fn Four(int n) int {\n\treturn base::Double(base::Double(n));\n}\nexport fn Spare() int {\n\treturn 3;\n}\n";
 const APP: &str =
     "@use demo::math\nfn Main() {}\nexport fn Run() int {\n\treturn math::Four(10);\n}\n";
@@ -92,7 +93,12 @@ fn contained(bytes: &[u8]) -> Vec<(String, Vec<String>)> {
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
-        .args(["-c", "user.name=Nexa", "-c", "user.email=nexa@example.invalid"])
+        .args([
+            "-c",
+            "user.name=Nexa",
+            "-c",
+            "user.email=nexa@example.invalid",
+        ])
         .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
         .args(args)
         .current_dir(repo)
@@ -111,7 +117,10 @@ fn path_dependencies_become_static_libraries() {
     let s = Scratch::new();
     s.file("base/nexa.toml", &library("demo/base", "static", ""));
     s.file("base/src/Base.nxpp", BASE);
-    s.file("math/nexa.toml", &library("demo/math", "lib", "base = { path = \"../base\" }\n"));
+    s.file(
+        "math/nexa.toml",
+        &library("demo/math", "lib", "base = { path = \"../base\" }\n"),
+    );
     s.file("math/src/Math.nxpp", MATH);
     s.file("app/nexa.toml", &program("math = { path = \"../math\" }\n"));
     s.file("app/src/Main.nxpp", APP);
@@ -151,14 +160,23 @@ fn path_dependencies_become_static_libraries() {
 fn broken_projects_are_refused() {
     let s = Scratch::new();
     let cache = s.0.join("cache");
-    s.file("a/nexa.toml", &library("demo/a", "static", "b = { path = \"../b\" }\n"));
+    s.file(
+        "a/nexa.toml",
+        &library("demo/a", "static", "b = { path = \"../b\" }\n"),
+    );
     s.file("a/src/A.nxpp", "export fn A() {}\n");
-    s.file("b/nexa.toml", &library("demo/b", "static", "a = { path = \"../a\" }\n"));
+    s.file(
+        "b/nexa.toml",
+        &library("demo/b", "static", "a = { path = \"../a\" }\n"),
+    );
     s.file("b/src/B.nxpp", "export fn B() {}\n");
     s.file("cycle/nexa.toml", &program("a = { path = \"../a\" }\n"));
     s.file("cycle/src/Main.nxpp", "fn Main() {}\n");
     let error = refused(&cache, &s.0.join("cycle"));
-    assert!(error.contains("dependency cycle: demo/a -> demo/b -> demo/a"), "{error}");
+    assert!(
+        error.contains("dependency cycle: demo/a -> demo/b -> demo/a"),
+        "{error}"
+    );
     // One library from two places.
     s.file("x1/nexa.toml", &library("demo/x", "static", ""));
     s.file("x1/src/X.nxpp", "export fn X() {}\n");
@@ -172,21 +190,39 @@ fn broken_projects_are_refused() {
     let error = refused(&cache, &s.0.join("twice"));
     assert!(error.contains("library demo/x comes from both"), "{error}");
     // A program is no dependency, a missing project is an error.
-    s.file("uses-app/nexa.toml", &program("app = { path = \"../cycle\" }\n"));
+    s.file(
+        "uses-app/nexa.toml",
+        &program("app = { path = \"../cycle\" }\n"),
+    );
     s.file("uses-app/src/Main.nxpp", "fn Main() {}\n");
     let error = refused(&cache, &s.0.join("uses-app"));
-    assert!(error.contains("a program cannot be a dependency"), "{error}");
-    s.file("missing/nexa.toml", &program("gone = { path = \"../gone\" }\n"));
+    assert!(
+        error.contains("a program cannot be a dependency"),
+        "{error}"
+    );
+    s.file(
+        "missing/nexa.toml",
+        &program("gone = { path = \"../gone\" }\n"),
+    );
     s.file("missing/src/Main.nxpp", "fn Main() {}\n");
     let error = refused(&cache, &s.0.join("missing"));
     assert!(error.contains("dependency gone"), "{error}");
     // Errors in a dependency name it.
     s.file("bad/nexa.toml", &library("demo/bad", "static", ""));
-    s.file("bad/src/Bad.nxpp", "export fn Bad() int {\n\treturn missing;\n}\n");
-    s.file("uses-bad/nexa.toml", &program("bad = { path = \"../bad\" }\n"));
+    s.file(
+        "bad/src/Bad.nxpp",
+        "export fn Bad() int {\n\treturn missing;\n}\n",
+    );
+    s.file(
+        "uses-bad/nexa.toml",
+        &program("bad = { path = \"../bad\" }\n"),
+    );
     s.file("uses-bad/src/Main.nxpp", "fn Main() {}\n");
     let error = refused(&cache, &s.0.join("uses-bad"));
-    assert!(error.contains("demo/bad:") && error.contains("Bad.nxpp"), "{error}");
+    assert!(
+        error.contains("demo/bad:") && error.contains("Bad.nxpp"),
+        "{error}"
+    );
     // Build options belong in nexa.toml.
     let output = Command::new(env!("CARGO_BIN_EXE_nexac"))
         .args(["build", "--library"])
@@ -203,7 +239,10 @@ fn git_dependencies_are_locked() {
     let repo = s.0.join("repo");
     s.file("repo/base/nexa.toml", &library("demo/base", "static", ""));
     s.file("repo/base/src/Base.nxpp", BASE);
-    s.file("repo/math/nexa.toml", &library("demo/math", "lib", "base = { path = \"../base\" }\n"));
+    s.file(
+        "repo/math/nexa.toml",
+        &library("demo/math", "lib", "base = { path = \"../base\" }\n"),
+    );
     s.file("repo/math/src/Math.nxpp", MATH);
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["add", "."]);
@@ -222,12 +261,20 @@ fn git_dependencies_are_locked() {
     build(&cache, &app);
     let lock = fs::read_to_string(app.join("nexa.lock")).unwrap();
     assert!(lock.contains(&format!("commit = \"{first}\"")), "{lock}");
-    assert!(cache.join("git").join(&first).join("math/nexa.toml").exists());
+    assert!(cache
+        .join("git")
+        .join(&first)
+        .join("math/nexa.toml")
+        .exists());
     // The branch moves on, the build stays at the locked commit.
     s.file(
         "repo/math/src/Math.nxpp",
-        &MATH.replace("base::Double(base::Double(n))", "base::Double(n) + Extra()")
-            .replace("export fn Spare", "fn Extra() int {\n\treturn 1;\n}\nexport fn Spare"),
+        &MATH
+            .replace("base::Double(base::Double(n))", "base::Double(n) + Extra()")
+            .replace(
+                "export fn Spare",
+                "fn Extra() int {\n\treturn 1;\n}\nexport fn Spare",
+            ),
     );
     git(&repo, &["commit", "-q", "-am", "second"]);
     let second = git(&repo, &["rev-parse", "HEAD"]);
@@ -236,22 +283,35 @@ fn git_dependencies_are_locked() {
     assert_eq!(fs::read_to_string(app.join("nexa.lock")).unwrap(), lock);
     // `nexac update` takes the new commit.
     let output = nexac(&cache, &["update"], &app);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let updated = fs::read_to_string(app.join("nexa.lock")).unwrap();
-    assert!(updated.contains(&format!("commit = \"{second}\"")), "{updated}");
+    assert!(
+        updated.contains(&format!("commit = \"{second}\"")),
+        "{updated}"
+    );
     assert_eq!(names(&build(&cache, &app)), ["Extra", "Four"]);
     // A tag and a fixed commit select the first version again.
     for selector in ["tag = \"v1\"".to_owned(), format!("rev = \"{first}\"")] {
         s.file(
             "app/nexa.toml",
-            &program(&format!("math = {{ git = \"{url}\", {selector}, dir = \"math\" }}\n")),
+            &program(&format!(
+                "math = {{ git = \"{url}\", {selector}, dir = \"math\" }}\n"
+            )),
         );
         assert_eq!(names(&build(&cache, &app)), ["Four"]);
         let lock = fs::read_to_string(app.join("nexa.lock")).unwrap();
         assert!(lock.contains(&format!("commit = \"{first}\"")) && !lock.contains(&second));
     }
     // A changed copy in the cache is refused, not used.
-    fs::write(cache.join("git").join(&first).join("math/src/Extra.nxpp"), "x").unwrap();
+    fs::write(
+        cache.join("git").join(&first).join("math/src/Extra.nxpp"),
+        "x",
+    )
+    .unwrap();
     let error = refused(&cache, &app);
     assert!(error.contains("was changed"), "{error}");
     // A missing tag and a path out of the repository are errors.
@@ -263,7 +323,14 @@ fn git_dependencies_are_locked() {
     assert!(error.contains("tag v9 not found"), "{error}");
     s.file("outside/nexa.toml", &library("demo/outside", "static", ""));
     s.file("outside/src/O.nxpp", "export fn O() {}\n");
-    s.file("repo/escape/nexa.toml", &library("demo/escape", "static", "o = { path = \"../../outside\" }\n"));
+    s.file(
+        "repo/escape/nexa.toml",
+        &library(
+            "demo/escape",
+            "static",
+            "o = { path = \"../../outside\" }\n",
+        ),
+    );
     s.file("repo/escape/src/E.nxpp", "export fn E() {}\n");
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "escape"]);

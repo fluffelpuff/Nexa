@@ -55,11 +55,17 @@ fn embedded_nsi() {
                     .define("NEXA_NSI_EMBED", name)
                     .flag_if_supported("-std=c11")
                     .compile(&format!("nexa_nsi_embedded_{name}"));
-                println!("cargo:rerun-if-changed={}", root.join("include/nexa/nsi.h").display());
+                println!(
+                    "cargo:rerun-if-changed={}",
+                    root.join("include/nexa/nsi.h").display()
+                );
             }
             Some("a" | "lib") => {
                 let directory = path.parent().expect("archive path has a folder");
-                let file = path.file_name().and_then(|f| f.to_str()).expect("UTF-8 archive name");
+                let file = path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .expect("UTF-8 archive name");
                 println!("cargo:rustc-link-search=native={}", directory.display());
                 println!("cargo:rustc-link-lib=static:+verbatim={file}");
             }

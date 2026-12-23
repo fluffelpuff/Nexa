@@ -447,7 +447,15 @@ fn library(
     r: &contracts::Registry,
     version: Option<LibraryVersion>,
 ) -> Result<Module> {
-    nexa_compiler::compiler::compile_versioned_for_language(&[src], true, Some(identity), &[], r, Language::Sharp, version)
+    nexa_compiler::compiler::compile_versioned_for_language(
+        &[src],
+        true,
+        Some(identity),
+        &[],
+        r,
+        Language::Sharp,
+        version,
+    )
 }
 
 /// A new default export must not silently redirect previously compiled callers.
@@ -535,7 +543,8 @@ fn type_and_component_versions_are_exact() {
     let mut libs = vec![("widget".into(), build(&src, Some("widget"), &[], &r))];
     let source = "@use widget \"widget\"\ncomponent Main() {\n\tviewnml {\n\t\t<widget::Counter n={42}/>\n\t}\n}\n";
     let app = build(source, None, &libs, &r);
-    let compile = |src: String| binary::encode(&library(&src, "widget", &r, None).unwrap()).unwrap();
+    let compile =
+        |src: String| binary::encode(&library(&src, "widget", &r, None).unwrap()).unwrap();
     libs[0].1 = compile(format!("[version 2.0]\n{pair}{counter}"));
     assert!(Program::link_with_registry(&app, &libs, &r)
         .err()
@@ -559,20 +568,47 @@ fn version_lines_in_source() {
     let other = "export fn Other() int {\n\treturn 3;\n}\n";
     let private = "fn Private() int {\n\treturn 4;\n}\n";
     for (source, error) in [
-        (format!("[version Answer@1.0]\n{private}"), "above an exported declaration"),
+        (
+            format!("[version Answer@1.0]\n{private}"),
+            "above an exported declaration",
+        ),
         (format!("[version Answer@1.0.0]\n{old}"), "expected `]`"),
         (format!("[version Answer@01.0]\n{old}"), "invalid version"),
-        (format!("[version Answer@18446744073709551616.0]\n{old}"), "invalid version"),
+        (
+            format!("[version Answer@18446744073709551616.0]\n{old}"),
+            "invalid version",
+        ),
         (format!("[version Answer@1.0 typo]\n{old}"), "expected `]`"),
-        (format!("[version Answer@1.0]\n{old}[version Answer@1.0 default]\n{new}"), "exported twice"),
-        (format!("[version Answer@1.0 default]\n{old}[version Answer@2.0 default]\n{new}"), "exactly one"),
-        (format!("[version Answer@1.0]\n{old}[version Answer@2.0]\n{new}"), "exactly one"),
-        (format!("[version Other@2.0]\n{old}{other}"), "without [version]"),
+        (
+            format!("[version Answer@1.0]\n{old}[version Answer@1.0 default]\n{new}"),
+            "exported twice",
+        ),
+        (
+            format!("[version Answer@1.0 default]\n{old}[version Answer@2.0 default]\n{new}"),
+            "exactly one",
+        ),
+        (
+            format!("[version Answer@1.0]\n{old}[version Answer@2.0]\n{new}"),
+            "exactly one",
+        ),
+        (
+            format!("[version Other@2.0]\n{old}{other}"),
+            "without [version]",
+        ),
         (format!("[version Answer@1.0]\n\n{old}"), "directly above"),
-        (format!("[version 1.0]\n[version 2.0]\n{old}"), "only one [version]"),
-        (format!("[variants Old]\n{old}"), "[variants] belongs above an exported interface"),
+        (
+            format!("[version 1.0]\n[version 2.0]\n{old}"),
+            "only one [version]",
+        ),
+        (
+            format!("[variants Old]\n{old}"),
+            "[variants] belongs above an exported interface",
+        ),
         (format!("[release 1.0]\n{old}"), "expected [version ...]"),
-        (format!("{old}[version 2.0]\n"), "above an exported declaration"),
+        (
+            format!("{old}[version 2.0]\n"),
+            "above an exported declaration",
+        ),
     ] {
         let err = library(&source, "math", &r, None).err().unwrap_or_default();
         assert!(err.contains(error), "{source}: {err}");
@@ -588,7 +624,10 @@ fn version_lines_in_source() {
     .unwrap();
     assert!(lib.default_function_export("Old").is_none());
     assert!(lib.default_function_export("New").is_none());
-    assert_eq!(lib.default_function_export("Other").unwrap().version, SymbolVersion::INITIAL);
+    assert_eq!(
+        lib.default_function_export("Other").unwrap().version,
+        SymbolVersion::INITIAL
+    );
     assert_eq!(
         lib.default_function_export("Answer").unwrap().version,
         SymbolVersion { major: 2, minor: 0 }
@@ -596,8 +635,11 @@ fn version_lines_in_source() {
     let single = library(&format!("[version 3.1]\n{old}"), "math", &r, None).unwrap();
     let export = single.default_function_export("Old").unwrap();
     assert_eq!(export.version, SymbolVersion { major: 3, minor: 1 });
-    assert_eq!(nexa_compiler::compiler::formatter::format(&format!("[version Answer@2.0 default]\n{old}")).unwrap(),
-        format!("[version Answer@2.0 default]\n{old}"));
+    assert_eq!(
+        nexa_compiler::compiler::formatter::format(&format!("[version Answer@2.0 default]\n{old}"))
+            .unwrap(),
+        format!("[version Answer@2.0 default]\n{old}")
+    );
 }
 
 /// The two public versions retain separate nominal identities and component IDs.
@@ -658,7 +700,10 @@ export component CounterNew(int n, int extra) {
 	}
 }
 "#;
-    assert_eq!(nexa_compiler::compiler::formatter::format(updated).unwrap(), updated);
+    assert_eq!(
+        nexa_compiler::compiler::formatter::format(updated).unwrap(),
+        updated
+    );
     let mut libs = vec![("widget".into(), build(old, Some("widget"), &[], &r))];
     let old_source = r#"@use widget "widget"
 export fn Evaluate() int {
@@ -736,14 +781,17 @@ fn version_lines_reject_invalid_type_and_component_bindings() {
     for source in [
         format!("[version Item@1.0 default]\n{first}[version Item@1.0]\n{second}"),
         format!("[version Item@1.0 default]\n{first}[version Item@2.0 default]\n{second}"),
-        format!("[version Item@1.0]\nstruct Private {{\n\tint value;\n}}\n"),
+        "[version Item@1.0]\nstruct Private {\n\tint value;\n}\n".to_string(),
         format!("[version Second@1.0]\n{first}{second}"),
         format!("[version Item@1.0 default]\n{one}[version Item@1.0]\n{two}"),
         format!("[version Item@1.0 default]\n{one}[version Item@2.0 default]\n{two}"),
         format!("[variants First]\n{first}"),
         format!("[variants Missing]\n{reader}"),
     ] {
-        assert!(library(&source, "widget", &r, None).is_err(), "accepted {source}");
+        assert!(
+            library(&source, "widget", &r, None).is_err(),
+            "accepted {source}"
+        );
     }
 }
 

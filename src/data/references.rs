@@ -972,10 +972,12 @@ impl ReferenceArena {
     }
     /// Tokens of the processes that a live reference still names.
     pub(crate) fn process_tokens(&self) -> impl Iterator<Item = i64> + '_ {
-        self.allocations.values().filter_map(|entry| match entry.values.as_slice() {
-            [Value::Int(token)] if entry.ty == ReferenceType::Process => Some(*token),
-            _ => None,
-        })
+        self.allocations
+            .values()
+            .filter_map(|entry| match entry.values.as_slice() {
+                [Value::Int(token)] if entry.ty == ReferenceType::Process => Some(*token),
+                _ => None,
+            })
     }
     pub(crate) fn network_tokens(&self) -> impl Iterator<Item = i64> + '_ {
         self.allocations.values().filter_map(|entry| {

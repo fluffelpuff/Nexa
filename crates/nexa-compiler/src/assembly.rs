@@ -775,7 +775,8 @@ impl Assembly<'_> {
             if network.is_some_and(|op| !op.build_enabled()) {
                 return Err("network operation disabled by build profile".into());
             }
-            if nexa::process_contract::ProcOp::from_id(target).is_some_and(|op| !op.build_enabled()) {
+            if nexa::process_contract::ProcOp::from_id(target).is_some_and(|op| !op.build_enabled())
+            {
                 return Err("processes disabled by build profile".into());
             }
             let asynchronous = awaited && stdlib::external(target);

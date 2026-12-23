@@ -128,7 +128,12 @@ fn native_mount_rejects_symlink_escape() {
     assert!(denied);
     assert_eq!(data, b"untouched");
 }
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "freebsd",
+    windows
+))]
 fn share_root(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("nexa-fs-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -136,7 +141,12 @@ fn share_root(name: &str) -> std::path::PathBuf {
     std::fs::write(root.join("outside"), b"untouched").unwrap();
     root
 }
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "freebsd",
+    windows
+))]
 #[test]
 fn native_share_stays_inside_its_folder() {
     let root = share_root("inside");
@@ -183,8 +193,7 @@ fn native_share_rejects_reparse_points() {
         .invoke("Write", &[text("/data/junction/file"), text("bad")])
         .is_err();
     let link = !symlink
-        || v
-            .invoke("Write", &[text("/data/link"), text("bad")])
+        || v.invoke("Write", &[text("/data/link"), text("bad")])
             .is_err();
     let inner = std::fs::read(root.join("outdir/file")).unwrap();
     let outer = std::fs::read(root.join("outside")).unwrap();

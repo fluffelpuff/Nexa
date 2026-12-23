@@ -501,7 +501,10 @@ impl Program {
             .collect();
         embedded::complete(&mut libraries.modules, &roots)?;
         let order = dependency_order(&root, &libraries.modules)?;
-        features::require_compiler_feature(&self.modules[0].execution.disabled_features, "dynlibs")?;
+        features::require_compiler_feature(
+            &self.modules[0].execution.disabled_features,
+            "dynlibs",
+        )?;
         let linked = self.modules.len();
         let mut modules = self.modules.clone();
         let mut module_identities = self.module_identities.clone();
@@ -517,11 +520,11 @@ impl Program {
                 libraries.modules.remove(name).ok_or("missing library")?
             };
             // A library of the program holds only what the program needs.
-            if let Some(needed) = module
-                .dependencies
-                .iter()
-                .find(|d| aliases.get(*d).is_some_and(|i| *i < linked && !self.external[*i]))
-            {
+            if let Some(needed) = module.dependencies.iter().find(|d| {
+                aliases
+                    .get(*d)
+                    .is_some_and(|i| *i < linked && !self.external[*i])
+            }) {
                 return Err(format!(
                     "dynamic library {name} cannot use the statically linked library {needed}"
                 ));

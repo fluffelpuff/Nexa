@@ -394,7 +394,11 @@ fn static_libraries_are_checked_like_external_ones() {
         "export fn Answer() int {\n\treturn 42;\n}\nexport fn Other() int {\n\treturn 1;\n}\n",
     );
     let archive = scratch.0.join("math.nxa");
-    let bytes = compile(&math, &archive, &["--static-library", "--module", "demo/math"]);
+    let bytes = compile(
+        &math,
+        &archive,
+        &["--static-library", "--module", "demo/math"],
+    );
     assert_eq!(&bytes[..4], b"NXAR");
     let dynamic = scratch.0.join("math.nxdynlb");
     compile(&math, &dynamic, &["--library", "--module", "demo/math"]);
@@ -404,7 +408,11 @@ fn static_libraries_are_checked_like_external_ones() {
         "Main.nxpp",
         "@use demo::math\nfn Main() {\n\tint n = math::Answer();\n}\n",
     );
-    let app = compile(&main, &scratch.0.join("app.nxb"), &["--static-lib", archive]);
+    let app = compile(
+        &main,
+        &scratch.0.join("app.nxb"),
+        &["--static-lib", archive],
+    );
     let (_, contained) = nxbf::decode_with_libraries(&app).unwrap();
     assert_eq!(contained[0].0, "demo/math");
     assert_eq!(contained[0].1.functions.len(), 1);
@@ -420,10 +428,20 @@ fn static_libraries_are_checked_like_external_ones() {
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(text.contains(expected), "{text}");
     };
-    refuse("compile", &["--static-lib", archive, "--lib", dynamic], "a.nxb", "duplicate");
+    refuse(
+        "compile",
+        &["--static-lib", archive, "--lib", dynamic],
+        "a.nxb",
+        "duplicate",
+    );
     refuse("compile", &["--static-lib", dynamic], "b.nxb", ".nxa");
     refuse("compile", &["--lib", archive], "c.nxb", ".nxdynlb");
-    refuse("compile", &["--lib", dynamic, "--disable-feature", "dynlibs"], "d.nxb", "dynlibs");
+    refuse(
+        "compile",
+        &["--lib", dynamic, "--disable-feature", "dynlibs"],
+        "d.nxb",
+        "dynlibs",
+    );
     refuse(
         "compile",
         &["--static-library", "--library", "--module", "demo/x"],
@@ -448,7 +466,13 @@ fn static_libraries_are_checked_like_external_ones() {
     compile(
         &user,
         &user_archive,
-        &["--static-library", "--module", "demo/user", "--static-lib", archive],
+        &[
+            "--static-library",
+            "--module",
+            "demo/user",
+            "--static-lib",
+            archive,
+        ],
     );
     let (_, inner) = nexa::static_link::decode_archive(&fs::read(&user_archive).unwrap()).unwrap();
     assert!(nxbf::contained_libraries(&inner).unwrap().is_empty());

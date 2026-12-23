@@ -114,8 +114,7 @@ impl Loading {
                 if self.files.len() >= MAX_FILES {
                     return Err("LoadLib reads at most 256 library files".into());
                 }
-                if !crate::valid_import_path(&identity) || crate::stdlib::reserved_path(&identity)
-                {
+                if !crate::valid_import_path(&identity) || crate::stdlib::reserved_path(&identity) {
                     return Err(format!("invalid library path: {identity}"));
                 }
                 let file = self.file_of(&identity);
