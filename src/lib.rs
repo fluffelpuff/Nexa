@@ -16,6 +16,7 @@ pub mod fs_contract;
 #[cfg(feature = "runtime")]
 pub mod network;
 pub mod network_contract;
+pub mod process_contract;
 pub mod stdlib;
 pub mod text_host;
 #[doc(hidden)]
@@ -190,6 +191,10 @@ pub enum Op {
     Feature(u16, Vec<u8>),
     RestrictOpcode(RestrictionTarget, RestrictionMode),
     Info(info::InfoQuery),
+    /// Pops a chunk ID and pushes whether the dynamic data section has that chunk.
+    HasChunk,
+    /// Pops a chunk ID and pushes `(byte[], error)` with the chunk's bytes.
+    ReadChunk,
 }
 /// Decoded function declaration and instruction body.
 #[derive(Clone, Debug, PartialEq, Eq)]

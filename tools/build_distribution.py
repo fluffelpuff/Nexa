@@ -382,10 +382,10 @@ def main() -> None:
     """Parse the requested target and execute its build; fail on subprocess errors."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['native', 'wasm', 'all', 'standalone-elf', 'standalone-pe', 'standalone-macho', 'standalone-all'])
-    parser.add_argument('--enable-feature', action='append', choices=FOREIGN_FEATURES, default=[], help='rejected: VMScript is not part of Beta 1')
+    parser.add_argument('--enable-feature', action='append', choices=FOREIGN_FEATURES, default=[], help='rejected: VMScript is not part of Beta 2')
     args = parser.parse_args()
     if args.enable_feature:
-        parser.error('VMScript (ScriptRun/VMRun) is not part of Nexa 1.0.0 Beta 1')
+        parser.error('VMScript (ScriptRun/VMRun) is not part of Nexa 1.0.0 Beta 2')
     try:
         build(args.mode, tuple(args.enable_feature))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

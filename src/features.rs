@@ -293,6 +293,7 @@ pub const CAPABILITIES: &[(&str, bool)] = &[
         !cfg!(any(feature = "without-network", feature = "without-dns")),
     ),
     ("nsi", !cfg!(feature = "without-nsi")),
+    ("process", !cfg!(feature = "without-reference")),
     ("ndi", true),
     ("jit", false),
     ("native", false),
@@ -525,6 +526,7 @@ pub fn module_feature(path: &str) -> Option<&str> {
     matches!(
         name,
         "fs" | "fetch" | "websocket" | "webrtc" | "tcp" | "udp" | "tls" | "ssh" | "dns"
+            | "process"
     )
     .then_some(name)
 }

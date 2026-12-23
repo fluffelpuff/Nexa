@@ -89,12 +89,12 @@ fn builtin_catalog_has_unique_ids_and_valid_signatures() {
             t.validate().unwrap();
         }
     }
-    assert_eq!(ids.len(), 573);
+    assert_eq!(ids.len(), 580);
     for (path, name, id, _) in stdlib::typed_catalog() {
         assert!(ids.insert(id));
         assert!(names.insert((path, name)));
     }
-    assert_eq!(ids.len(), 575);
+    assert_eq!(ids.len(), 582);
     for name in ["Parse", "Sanitize", "Text", "Select", "Unescape"] {
         assert!(stdlib::named("std/html", name).is_none());
     }

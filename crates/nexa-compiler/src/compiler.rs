@@ -5135,6 +5135,18 @@ impl Generator<'_, '_> {
                 return Ok(result);
             }
         }
+        if alias.is_none() && matches!(name.as_str(), "HasChunk" | "ReadChunk") {
+            if self.pure || awaited || deferred {
+                return Err(format!("{name} is called directly, not in a view, with await or defer"));
+            }
+            let [id] = args else {
+                return Err(format!("{name} takes one chunk id"));
+            };
+            require(self.expr(id)?, Type::Int)?;
+            let read = name == "ReadChunk";
+            self.emit(if read { ReadChunk } else { HasChunk })?;
+            return Ok(nexa::binary::dynamic_section::signature(read).result);
+        }
         if alias.is_none() && static_system_call(name) {
             if self.pure || awaited || deferred {
                 return Err("invalid system instruction context".into());
@@ -5454,6 +5466,52 @@ impl Generator<'_, '_> {
                                 if awaited { "async" } else { "" },
                             ),
                             target: net.id(),
+                            asynchronous: awaited,
+                            alias: path,
+                            symbol: name.into(),
+                            symbol_version: None,
+                            signature: sig.clone(),
+                        };
+                        if !self.env.imports.contains(&import) {
+                            self.env.imports.push(import.clone());
+                        }
+                        self.emit(if awaited {
+                            AwaitImport(import.id)
+                        } else {
+                            CallImport(import.id)
+                        })?;
+                        return Ok(sig.result);
+                    }
+                    if let Some(process) = nexa::process_contract::ProcOp::named(&path, name) {
+                        if self.pure
+                            || deferred
+                            || (awaited && !self.asynchronous)
+                            || (self.asynchronous && !awaited)
+                        {
+                            return Err("processes require a non-reactive synchronous call or await in async fn".into());
+                        }
+                        for feature in [nexa::process_contract::FEATURE, "reference"] {
+                            features::require_compiler_feature(
+                                self.env.disabled_features,
+                                feature,
+                            )?;
+                        }
+                        if !process.build_enabled() {
+                            return Err("processes disabled by build profile".into());
+                        }
+                        let sig = process.signature();
+                        if args.len() != sig.args.len() {
+                            return Err(format!("argument count for {name}"));
+                        }
+                        for (e, t) in args.iter().zip(&sig.args) {
+                            require(self.expr(e)?, t.clone())?;
+                        }
+                        let import = Import {
+                            id: Id::symbol(
+                                &format!("stdlib-import:{path}:{name}"),
+                                if awaited { "async" } else { "" },
+                            ),
+                            target: process.id(),
                             asynchronous: awaited,
                             alias: path,
                             symbol: name.into(),
@@ -7037,7 +7095,8 @@ fn resolve_type_impl(
                         | ReferenceType::SshConnection
                         | ReferenceType::SshChannel
                         | ReferenceType::WebRtcPeerConnection
-                        | ReferenceType::WebRtcDataChannel,
+                        | ReferenceType::WebRtcDataChannel
+                        | ReferenceType::Process,
                     ) => output.push(ty.clone()),
                     Type::Reference(_) if assembly => output.push(ty.clone()),
                     Type::Reference(_) => return Err(
@@ -7106,6 +7165,7 @@ fn resolve_type_impl(
                                             | ReferenceType::SshChannel
                                             | ReferenceType::WebRtcPeerConnection
                                             | ReferenceType::WebRtcDataChannel
+                                            | ReferenceType::Process
                                     )
                             ) || (assembly && matches!(declared, Type::Reference(_)))
                             {
@@ -8035,6 +8095,8 @@ fn reserved(n: &str) -> bool {
         || [
             "LoadLib",
             "ResolveFromLib",
+            "HasChunk",
+            "ReadChunk",
             "some",
             "none",
             "if",
@@ -8651,6 +8713,16 @@ fn compile_with_contract_config(
     let mut raw = ast.types.clone();
     let mut type_imports = vec![];
     for (alias, path) in &ast.imports {
+        if path == nexa::process_contract::PATH
+            && raw
+                .insert(
+                    format!("{alias}.Process"),
+                    Type::Reference(ReferenceType::Process),
+                )
+                .is_some()
+        {
+            return Err("duplicate imported process type".into());
+        }
         if path == "std/tcp"
             && raw
                 .insert(

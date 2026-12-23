@@ -89,6 +89,7 @@ a value is named like the alias, they are rejected with `standard import shadowe
 | `struct`, `enum`, `interface` | Declared types | |
 | `HostSubscription`, `NsiSubscription` | Returned by event subscriptions; need an initial value | |
 | `tcp::Connection`, `udp::Socket`, `tls::Connection`, `websocket::Connection`, `ssh::Connection`, `ssh::Channel`, `webrtc::PeerConnection`, `webrtc::DataChannel` | Network handles | |
+| `process::Process` | A started program, see [STDLIB.md](STDLIB.md#process-starting-programs) | |
 
 **All values are copied.** Assigning a slice, map or struct, or passing it to a
 function, gives the receiver its own value. A function that changes a parameter
@@ -778,6 +779,45 @@ the function is meant. `void` means no result. The alias is called like a functi
 - With the feature `dynlibs` switched off, the program does not compile, and in the
   VM `LoadLib` gives an `error`.
 
+## Dynamic data
+
+A program can keep a little data in its own file: the dynamic data section. It is
+switched on when compiling, with `nexac compile --dynamic-data BYTES` or
+`dynamic-data = BYTES` in [nexa.toml](COMPILING.md#projects-with-nexatoml), at most
+65536 bytes. A program without it, and every library, has none. The size is part of
+the program; only the content can change later.
+
+The content is a set of chunks. A chunk is a `byte[]` with a number from 0 to 65535,
+its ID. There are no names.
+
+```nexa
+fn Main() {
+	if HasChunk(1) {
+		byte[] settings, error err = ReadChunk(1);
+		if err != nil {
+			return;
+		}
+	}
+}
+```
+
+| Function | Result | |
+|---|---|---|
+| `HasChunk(int id)` | `bool` | Whether the chunk exists. `false` for an ID outside 0–65535, without the section, and if the section is damaged. |
+| `ReadChunk(int id)` | `(byte[], error)` | The bytes of the chunk. Different errors for an ID outside 0–65535, a missing chunk, a damaged section and a program without the section. |
+
+- Reading works everywhere, also in the browser. Both are not available in views
+  and cannot be used with `await` or `defer`.
+- The data is read when the program starts. A damaged section does not stop the
+  start: `HasChunk` is `false` and `ReadChunk` reports the damage.
+- Changing chunks is a service of the host, not of the language, see
+  [HOSTING.md](HOSTING.md#dynamic-data). The data goes back into the program file.
+- The section is for small settings and states of a program, written by developers
+  who know that their program file changes. It is no general storage. Do not put API
+  keys, tokens or passwords into it: anyone with the file can read it.
+- The size counts the stored form: 10 to 13 bytes for the section, and per chunk 4 to 11
+  bytes besides its data (3 bytes of data take 7 bytes).
+
 ## System functions
 
 These are available without an import.
@@ -792,6 +832,8 @@ These are available without an import.
 | `restrictOpcode(tag, TRAP)`, `restrictOpcode(tag, SKIP)` | | Give up an instruction. `TRAP` stops at its next use, `SKIP` ignores it. |
 | `LoadLib(path)` | `(string, error)` | Load a library, see [above](#libraries-loaded-while-running). |
 | `ResolveFromLib(library, ALIAS)` | `error` | Find a function of a loaded library. |
+| `HasChunk(id)` | `bool` | Whether the [dynamic data](#dynamic-data) has the chunk. |
+| `ReadChunk(id)` | `(byte[], error)` | Read a chunk of the [dynamic data](#dynamic-data). |
 | `subscribeHost(alias::Event, handler)` | `HostSubscription` | Handle a host event. |
 | `subscribeNSI(Alias, handler)` | `NsiSubscription` | Handle a native service event. |
 | `unsubscribeHost(s)`, `unsubscribeNSI(s)` | | End a subscription. |

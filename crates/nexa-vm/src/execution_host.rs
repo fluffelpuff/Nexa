@@ -24,7 +24,7 @@ use nexa::{
 #[cfg(feature = "vmscript")]
 use std::time::Duration;
 
-/// Beta 1 links without any foreign-language opt-in; VMScript modules are
+/// Beta 2 links without any foreign-language opt-in; VMScript modules are
 /// rejected by the verifier.
 #[cfg(not(feature = "vmscript"))]
 pub fn link_application(

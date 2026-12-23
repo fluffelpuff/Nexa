@@ -33,6 +33,8 @@ pub enum ReferenceType {
     SshChannel,
     WebRtcPeerConnection,
     WebRtcDataChannel,
+    /// A program started through `std/process`.
+    Process,
     /// VM-owned identity of a concrete struct instance, separate from record values.
     StructInstance(Arc<Type>),
 }
@@ -159,7 +161,8 @@ impl Type {
                     | ReferenceType::SshConnection
                     | ReferenceType::SshChannel
                     | ReferenceType::WebRtcPeerConnection
-                    | ReferenceType::WebRtcDataChannel,
+                    | ReferenceType::WebRtcDataChannel
+                    | ReferenceType::Process,
                 ) => {}
                 Type::Reference(ReferenceType::StructInstance(owner)) => {
                     if !matches!(owner.as_ref(), Type::Struct(..)) {

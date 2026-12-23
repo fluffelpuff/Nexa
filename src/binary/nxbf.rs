@@ -19,7 +19,18 @@ pub const FOREIGN: &str = ".foreign";
 pub const FILES: &str = ".files";
 pub const UI: &str = ".ui";
 pub const LIBS: &str = ".libs";
-pub const KNOWN_SECTIONS: &[&str] = &[LINK, EXEC, STATE, CODE, FOREIGN, FILES, UI, LIBS];
+pub const KNOWN_SECTIONS: &[&str] = &[
+    LINK,
+    EXEC,
+    STATE,
+    CODE,
+    FOREIGN,
+    FILES,
+    UI,
+    LIBS,
+    super::dynamic_section::SIZE,
+    super::dynamic_section::DATA,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
@@ -133,6 +144,22 @@ pub fn decode(bytes: &[u8]) -> Result<Container<'_>> {
             return Err("invalid NXBF section flags".into());
         }
         let required = flags & REQUIRED != 0;
+        if name == super::dynamic_section::DATA {
+            // The last section may be rewritten by a host. Its own length and
+            // contents are checked when it is read, so damage there cannot stop
+            // the program from loading.
+            check_section(name, required, &mut seen)?;
+            let payload = &bytes[r.pos..];
+            sections.insert(
+                name,
+                Section {
+                    name,
+                    required,
+                    payload,
+                },
+            );
+            break;
+        }
         let len = uint::read_index(&mut r)?;
         let payload = r.take(len)?;
         if check_section(name, required, &mut seen)? {

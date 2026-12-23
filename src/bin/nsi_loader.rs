@@ -110,11 +110,21 @@ pub(super) mod platform {
     }
 }
 
+// Providers linked into nxvm with NEXA_EMBED_NSI (see crates/nexa-vm/build.rs).
+include!(concat!(env!("OUT_DIR"), "/embedded_nsi.rs"));
+
 struct Library {
-    handle: *mut c_void,
+    /// None for a provider linked into this binary.
+    handle: Option<*mut c_void>,
     dispatch: Dispatch,
 }
 impl Library {
+    fn embedded(dispatch: Dispatch) -> Self {
+        Self {
+            handle: None,
+            dispatch,
+        }
+    }
     fn open(path: &Path) -> Result<Self> {
         let handle = platform::open(path)?;
         let symbol = unsafe { platform::symbol(handle, c"nexa_nsi_v1") };
@@ -126,7 +136,10 @@ impl Library {
         }
         // The trusted library must implement the exact C signature in nsi.h.
         let dispatch = unsafe { std::mem::transmute::<*mut c_void, Dispatch>(symbol) };
-        Ok(Self { handle, dispatch })
+        Ok(Self {
+            handle: Some(handle),
+            dispatch,
+        })
     }
     // None means pending/no event; Some(empty) means successful void response.
     fn invoke(&self, op: u32, token: u64, row: &str, input: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -175,8 +188,10 @@ impl Drop for Library {
         // A provider must stop and join all its work before acknowledging shutdown.
         // If it cannot, intentionally retain the mapping until process exit.
         if self.control(SHUTDOWN, 0, "").is_ok() {
-            unsafe {
-                platform::close(self.handle);
+            if let Some(handle) = self.handle {
+                unsafe {
+                    platform::close(handle);
+                }
             }
         }
     }
@@ -207,12 +222,60 @@ pub(super) struct Providers {
     subscriptions: Vec<Subscription>,
     pending_calls: Vec<PendingCall>,
     network: super::network_host::Driver,
+    process: super::process_host::Driver,
     last_token: u64,
+    /// File of the running program, which `WriteChunk` and `DeleteChunk` change.
+    program_file: Option<PathBuf>,
+}
+
+/// `0x4E58:0x0001 WriteChunk@1.0 (int, byte[]) -> error` (`write`) and
+/// `0x4E58:0x0001 DeleteChunk@1.0 (int) -> error`: nxvm's own service that
+/// changes the dynamic data section of the running program file.
+fn chunk_service(write: bool) -> NsiFunction {
+    use nexa::{NsiSymbol, Signature, SymbolVersion, Type};
+    let mut args = vec![Type::Int];
+    if write {
+        args.push(Type::Slice(std::sync::Arc::new(Type::Byte)));
+    }
+    NsiFunction {
+        symbol: NsiSymbol {
+            manufacturer: nexa::Id::new(0x4E58).expect("nonzero"),
+            namespace: nexa::Id::new(0x0001).expect("nonzero"),
+            name: if write { "WriteChunk" } else { "DeleteChunk" }.into(),
+            version: SymbolVersion { major: 1, minor: 0 },
+        },
+        signature: Signature {
+            args,
+            result: Some(Type::Error),
+        },
+        asynchronous: false,
+    }
 }
 impl Providers {
-    /// Automatic discovery is restricted to the executable's nsi directory.
-    /// An operator may explicitly select another trusted directory instead.
+    /// Providers linked into nxvm come first. Automatic discovery is restricted
+    /// to the executable's nsi directory; an operator may explicitly select
+    /// another trusted directory instead.
     pub(super) fn load(directory: Option<&Path>, registry: &mut Registry) -> Result<Self> {
+        Self::load_with(EMBEDDED, directory, registry)
+    }
+    fn load_with(
+        embedded: &[(&str, Dispatch)],
+        directory: Option<&Path>,
+        registry: &mut Registry,
+    ) -> Result<Self> {
+        let mut providers = Self::default();
+        let mut effective = registry.clone();
+        for write in [true, false] {
+            let contract = chunk_service(write);
+            if effective.nsi_function(&contract).is_none() {
+                effective.register_nsi_function(contract)?;
+            }
+        }
+        for (name, dispatch) in embedded {
+            providers
+                .add(Library::embedded(*dispatch), &mut effective)
+                .map_err(|e| format!("embedded NSI {name}: {e}"))?;
+        }
         let explicit = directory.is_some();
         let default;
         let directory = if let Some(dir) = directory {
@@ -229,7 +292,8 @@ impl Providers {
             Ok(path) => path,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => {
                 // Missing automatic directory is normal; explicit missing paths fail.
-                return Ok(Self::default());
+                *registry = effective;
+                return Ok(providers);
             }
             Err(e) => return Err(format!("{}: {e}", directory.display())),
         };
@@ -249,16 +313,15 @@ impl Providers {
             paths.push(entry.path());
         }
         paths.sort();
-        let mut providers = Self::default();
-        let mut effective = registry.clone();
         for path in paths {
-            providers.add(&path, &mut effective)?;
+            providers
+                .add(Library::open(&path)?, &mut effective)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         *registry = effective;
         Ok(providers)
     }
-    fn add(&mut self, path: &Path, registry: &mut Registry) -> Result<()> {
-        let library = Library::open(path)?;
+    fn add(&mut self, library: Library, registry: &mut Registry) -> Result<()> {
         let bytes = library
             .invoke(MANIFEST, 0, "", &[])?
             .ok_or("NSI manifest cannot be pending")?;
@@ -326,7 +389,63 @@ impl Providers {
         Ok(())
     }
     pub(super) fn configure_vm(&self, vm: &mut Vm) -> Result<()> {
-        vm.set_nsi_providers(self.functions.iter().map(|e| e.contract.clone()).collect())
+        vm.set_nsi_providers(
+            self.functions
+                .iter()
+                .map(|e| e.contract.clone())
+                .chain([chunk_service(true), chunk_service(false)])
+                .collect(),
+        )
+    }
+    /// The program file that `WriteChunk` and `DeleteChunk` rewrite. Without one
+    /// (a standalone program) they return an error.
+    pub(super) fn set_program_file(&mut self, path: &Path) {
+        self.program_file = Some(path.to_path_buf());
+    }
+    /// Changes the dynamic data in memory and in the program file. The file is
+    /// replaced as a whole, so a failed write leaves it as it was.
+    fn change_chunk(&self, vm: &mut dyn ExecutionHost, write: bool, args: &[Value]) -> Result<()> {
+        let Some(Value::Int(id)) = args.first() else {
+            return Err("chunk id must be an int".into());
+        };
+        let mut data = vm
+            .vm()
+            .dynamic_data()
+            .cloned()
+            .ok_or("the program has no dynamic data section")?;
+        if write {
+            let Some(Value::Sequence(_, items)) = args.get(1) else {
+                return Err("chunk data must be a byte[]".into());
+            };
+            let bytes = items
+                .iter()
+                .map(|v| match v {
+                    Value::Byte(b) => Ok(*b),
+                    _ => Err("chunk data must be a byte[]".to_string()),
+                })
+                .collect::<Result<Vec<u8>>>()?;
+            data.write(*id, &bytes)?;
+        } else {
+            data.delete(*id)?;
+        }
+        let path = self
+            .program_file
+            .as_ref()
+            .ok_or("this program file cannot be changed")?;
+        let file = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let changed = binary::dynamic_section::replace(&file, &data)?;
+        let temporary = path.with_extension("nxb.tmp");
+        let written = std::fs::write(&temporary, &changed)
+            .and_then(|_| {
+                let permissions = std::fs::metadata(path)?.permissions();
+                std::fs::set_permissions(&temporary, permissions)
+            })
+            .and_then(|_| std::fs::rename(&temporary, path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!("{}: {e}", path.display()));
+        }
+        vm.vm_mut().set_dynamic_data(data)
     }
     pub(super) fn check_program(&self, program: &Program) -> Result<()> {
         for op in program.system_instructions() {
@@ -420,6 +539,12 @@ impl Providers {
         {
             return Err("native NSI request already started".into());
         }
+        for write in [true, false] {
+            if request.function == chunk_service(write) {
+                let error = self.change_chunk(vm, write, &request.args).err();
+                return vm.resume_nsi(request.sequence, Some(Value::Error(error.map(Into::into))));
+            }
+        }
         let result = (|| {
             self.prune_calls(vm.vm())?;
             self.sync_subscriptions(vm.vm())?;
@@ -453,15 +578,19 @@ impl Providers {
         vm: &mut dyn ExecutionHost,
         request: &HostRequest,
     ) -> Result<Option<Execution>> {
+        if nexa::process_contract::ProcOp::from_id(request.function).is_some() {
+            return self.process.start(vm, request);
+        }
         self.network.start(vm, request)
     }
     pub(super) fn has_pending_calls(&self) -> bool {
-        !self.pending_calls.is_empty() || self.network.has_pending()
+        !self.pending_calls.is_empty() || self.network.has_pending() || self.process.has_pending()
     }
 
     /// Cancel work whose continuation was removed by the VM (e.g. on close).
     pub(super) fn prune_calls(&mut self, vm: &Vm) -> Result<()> {
         self.network.prune(vm);
+        self.process.prune(vm);
         let live = vm.pending_requests();
         let mut i = 0;
         while i < self.pending_calls.len() {
@@ -507,7 +636,10 @@ impl Providers {
             }
             return result;
         }
-        self.network.poll(vm)
+        if let Some(next) = self.network.poll(vm)? {
+            return Ok(Some(next));
+        }
+        self.process.poll(vm)
     }
     /// Only confirmed subscriptions are visible to native providers. Reconcile
     /// them before a call as well as at scheduler polling boundaries.
@@ -668,7 +800,7 @@ mod tests {
             .unwrap()
             .success());
         let mut registry = Registry::default();
-        let mut providers = Providers::load(Some(&directory), &mut registry).unwrap();
+        let mut providers = Providers::load_with(&[], Some(&directory), &mut registry).unwrap();
         let echo = registry
             .nsi_functions()
             .find(|f| f.symbol.name == "Echo")
@@ -926,5 +1058,27 @@ mod tests {
         assert_eq!(vm.invoke("Current", &[]).unwrap(), Some(Value::Int(43)));
         assert!(!providers.poll_events(&mut vm).unwrap());
         assert!(vm.system_subscriptions().next().is_none());
+    }
+
+    /// Runs with a provider linked in, e.g.
+    /// NEXA_EMBED_NSI=fixture=tests/fixtures/nsi_provider.c (see test-native.sh).
+    #[test]
+    fn embedded_providers_register_like_loaded_ones() {
+        let Some(&first) = EMBEDDED.first() else {
+            eprintln!("skipped embedded NSI check: NEXA_EMBED_NSI was empty at build time");
+            return;
+        };
+        let directory = std::env::temp_dir().join(format!("nexa-nsi-embedded-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut registry = Registry::default();
+        let providers = Providers::load(Some(&directory), &mut registry).unwrap();
+        let _ = fs::remove_dir(&directory);
+        assert!(registry.nsi_functions().any(|f| f.symbol.name == "Echo"));
+        assert!(!providers.functions.is_empty());
+        assert!(providers.libraries.iter().all(|l| l.handle.is_none()));
+        let error = Providers::load_with(&[first, first], None, &mut Registry::default())
+            .err()
+            .unwrap();
+        assert!(error.contains("duplicate native NSI function provider"), "{error}");
     }
 }

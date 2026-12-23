@@ -1,5 +1,5 @@
 //! Verified NXBF -> native runtime provisioning -> existing NBP dispatcher.
-// VMScript is not part of Beta 1; run with `--features vmscript`.
+// VMScript is not part of Beta 2; run with `--features vmscript`.
 #![cfg(feature = "vmscript")]
 #![cfg(all(
     any(unix, windows),

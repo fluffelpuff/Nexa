@@ -2082,7 +2082,7 @@ impl NativeCallContext<'_> {
                 Op::Return => true,
                 Op::Jump(destination)
                 | Op::JumpFalse(destination)
-                | Op::JumpFalseBlock(destination, _) => usize::from(*destination) == count - 1,
+                | Op::JumpFalseBlock(destination, _) => crate::limits::position(*destination) == count - 1,
                 _ => false,
             })
         {
@@ -2428,7 +2428,7 @@ impl NativeCallContext<'_> {
                 ) || function.code.iter().any(|op| match op {
                     Op::Jump(destination)
                     | Op::JumpFalse(destination)
-                    | Op::JumpFalseBlock(destination, _) => usize::from(*destination) == count - 1,
+                    | Op::JumpFalseBlock(destination, _) => crate::limits::position(*destination) == count - 1,
                     _ => false,
                 })))
         {
@@ -2555,7 +2555,7 @@ impl NativeCallContext<'_> {
                         let (_, descriptor) = self.vm.context_definition(&owner_ty)?;
                         descriptor
                             .slots
-                            .get(usize::from(slot))
+                            .get(crate::limits::position(slot))
                             .ok_or("context slot index")?
                             .ty
                             .clone()
@@ -2583,7 +2583,7 @@ impl NativeCallContext<'_> {
                             .as_ref();
                         self.vm
                             .context_slot(target.module, bound, &owner, slot, false)?;
-                        self.vm.references.values(&owner)?[usize::from(slot)].clone()
+                        self.vm.references.values(&owner)?[crate::limits::position(slot)].clone()
                     } else {
                         self.machine_selected_field(&owner, slot)?
                     };
@@ -2638,7 +2638,7 @@ impl NativeCallContext<'_> {
             let slot = *slot;
             let end = count - 2;
             let ty = self.machine_reference_postfix_type(module, operands, true)?;
-            let state = module.states.get(usize::from(slot)).ok_or("state index")?;
+            let state = module.states.get(crate::limits::position(slot)).ok_or("state index")?;
             if ty != state.initial.ty() {
                 return Err("native state type mismatch".into());
             }
@@ -2731,7 +2731,7 @@ impl NativeCallContext<'_> {
                     self.machine_reference_postfix_types(module, operands, true, true)?;
                 let receiver = receiver.ok_or("missing native context receiver")?;
                 let (_, descriptor) = self.vm.context_definition(&receiver)?;
-                if descriptor.slots.get(usize::from(slot)).map(|s| &s.ty) != Some(&ty) {
+                if descriptor.slots.get(crate::limits::position(slot)).map(|s| &s.ty) != Some(&ty) {
                     return Err("context slot type mismatch".into());
                 }
                 let string = ty == Type::String;
@@ -2829,7 +2829,7 @@ impl NativeCallContext<'_> {
             let end = count - 2;
             let ty = self.machine_reference_postfix_type(module, operands, true)?;
             let local = if let Op::StoreLocal(local) = final_op {
-                let local = usize::from(*local);
+                let local = crate::limits::position(*local);
                 if function.locals.get(local) != Some(&ty) {
                     return Err("native local type mismatch".into());
                 }
@@ -3062,7 +3062,7 @@ impl NativeCallContext<'_> {
                     Op::LoadLocal(root) => self
                         .signature
                         .args
-                        .get(usize::from(*root))
+                        .get(crate::limits::position(*root))
                         .ok_or("invalid native reference argument")?
                         .clone(),
                     Op::Const(value) => value.ty(),
@@ -3130,7 +3130,7 @@ impl NativeCallContext<'_> {
                     let Op::LoadLocal(argument) = op else {
                         return Err("invalid native context initializer".into());
                     };
-                    if self.signature.args.get(usize::from(*argument)) != Some(&slot.ty) {
+                    if self.signature.args.get(crate::limits::position(*argument)) != Some(&slot.ty) {
                         return Err("context initializer type mismatch".into());
                     }
                 }
@@ -3148,7 +3148,7 @@ impl NativeCallContext<'_> {
                     let key = self
                         .signature
                         .args
-                        .get(usize::from(*key))
+                        .get(crate::limits::position(*key))
                         .ok_or("invalid native index argument")?;
                     let Some((Op::Index, rest)) = steps.split_first() else {
                         return Err("unsupported native CPU field leaf bytecode".into());
@@ -3190,7 +3190,7 @@ impl NativeCallContext<'_> {
                     let (_, descriptor) = self.vm.context_definition(&ty)?;
                     descriptor
                         .slots
-                        .get(usize::from(*slot))
+                        .get(crate::limits::position(*slot))
                         .ok_or("context slot index")?
                         .ty
                         .clone()
@@ -3238,7 +3238,7 @@ impl NativeCallContext<'_> {
             let (_, descriptor) = self.vm.context_definition(&ty)?;
             let slot_ty = &descriptor
                 .slots
-                .get(usize::from(slot))
+                .get(crate::limits::position(slot))
                 .ok_or("context slot index")?
                 .ty;
             let replacement_ty =
@@ -3323,7 +3323,7 @@ impl NativeCallContext<'_> {
             let op = &self.vm.program.modules[target.module].functions[target.function].code[pc];
             pc += 1;
             if let Op::LoadLocal(key) = op {
-                let key = self.argument(usize::from(*key))?;
+                let key = self.argument(crate::limits::position(*key))?;
                 // The complete path was checked above, including the Index
                 // following this argument load. Charge both before resolving.
                 self.charge(pc)?;
@@ -3356,7 +3356,7 @@ impl NativeCallContext<'_> {
                         .as_ref();
                     self.vm
                         .context_slot(target.module, bound, &value, slot, false)?;
-                    let selected = self.vm.references.values(&value)?[usize::from(slot)].clone();
+                    let selected = self.vm.references.values(&value)?[crate::limits::position(slot)].clone();
                     self.vm.validate_native_value(self.task, &selected)?;
                     self.retain(&selected)?;
                     self.charge(count - 1)?;
@@ -3438,7 +3438,7 @@ impl NativeCallContext<'_> {
                         .as_ref();
                     self.vm
                         .context_slot(target.module, bound, &value, *slot, false)?;
-                    self.vm.references.values(&value)?[usize::from(*slot)].clone()
+                    self.vm.references.values(&value)?[crate::limits::position(*slot)].clone()
                 }
                 #[cfg(not(feature = "without-optional"))]
                 Op::Unwrap => match value {
@@ -3683,7 +3683,7 @@ impl NativeCallContext<'_> {
     ))]
     fn machine_reference_frame_sequence(function: &crate::Function, code: &[Op]) -> bool {
         code.iter().any(|op| match op {
-            Op::LoadLocal(local) => usize::from(*local) >= function.signature.args.len(),
+            Op::LoadLocal(local) => crate::limits::position(*local) >= function.signature.args.len(),
             Op::StoreLocal(_)
             | Op::Pop
             | Op::LoadState(_)
@@ -3750,7 +3750,7 @@ impl NativeCallContext<'_> {
                     _,
                 ) => 0,
                 Op::RangeKey | Op::RangeValue => 2,
-                Op::Make(_, arity) => usize::from(*arity),
+                Op::Make(_, arity) => crate::limits::position(*arity),
                 Op::Neg(_) | Op::Convert(_) => 1,
                 Op::Add(_)
                 | Op::Sub(_)
@@ -4120,18 +4120,18 @@ impl NativeCallContext<'_> {
             }
             let ty = match op {
                 Op::LoadLocal(root) => locals
-                    .get(usize::from(*root))
+                    .get(crate::limits::position(*root))
                     .ok_or("invalid native reference argument")?
                     .clone(),
                 Op::LoadState(slot) if frame_locals => module
                     .states
-                    .get(usize::from(*slot))
+                    .get(crate::limits::position(*slot))
                     .ok_or("state index")?
                     .initial
                     .ty(),
                 Op::StoreState(slot) if frame_locals => {
                     let ty = stack.pop().ok_or("native state operand stack underflow")?;
-                    let state = module.states.get(usize::from(*slot)).ok_or("state index")?;
+                    let state = module.states.get(crate::limits::position(*slot)).ok_or("state index")?;
                     if ty != state.initial.ty() {
                         return Err("native state type mismatch".into());
                     }
@@ -4139,7 +4139,7 @@ impl NativeCallContext<'_> {
                 }
                 Op::StoreLocal(local) if frame_locals => {
                     let ty = stack.pop().ok_or("native local operand stack underflow")?;
-                    if locals.get(usize::from(*local)) != Some(&ty) {
+                    if locals.get(crate::limits::position(*local)) != Some(&ty) {
                         return Err("native local type mismatch".into());
                     }
                     continue;
@@ -4219,7 +4219,7 @@ impl NativeCallContext<'_> {
                     Type::String
                 }
                 Op::Make(_, arity) => {
-                    let count = usize::from(*arity);
+                    let count = crate::limits::position(*arity);
                     if stack.len() < count {
                         return Err("native aggregate initializer stack underflow".into());
                     }
@@ -4456,7 +4456,7 @@ impl NativeCallContext<'_> {
                     let (_, descriptor) = self.vm.context_definition(&receiver)?;
                     descriptor
                         .slots
-                        .get(usize::from(*slot))
+                        .get(crate::limits::position(*slot))
                         .ok_or("context slot index")?
                         .ty
                         .clone()
@@ -4465,7 +4465,7 @@ impl NativeCallContext<'_> {
                     let value = stack.pop().ok_or("missing native context replacement")?;
                     let receiver = stack.pop().ok_or("missing native context receiver")?;
                     let (_, descriptor) = self.vm.context_definition(&receiver)?;
-                    if descriptor.slots.get(usize::from(*slot)).map(|s| &s.ty) != Some(&value) {
+                    if descriptor.slots.get(crate::limits::position(*slot)).map(|s| &s.ty) != Some(&value) {
                         return Err("context slot type mismatch".into());
                     }
                     continue;
@@ -4823,8 +4823,8 @@ impl NativeCallContext<'_> {
                 let op =
                     &self.vm.program.modules[target.module].functions[target.function].code[pc];
                 let value = match op {
-                    Op::LoadLocal(root) if frame_locals => self.local(usize::from(*root))?,
-                    Op::LoadLocal(root) => self.argument(usize::from(*root))?,
+                    Op::LoadLocal(root) if frame_locals => self.local(crate::limits::position(*root))?,
+                    Op::LoadLocal(root) => self.argument(crate::limits::position(*root))?,
                     Op::LoadState(slot) if frame_locals => {
                         let frame = self.task.frames.last().ok_or("missing native frame")?;
                         let value =
@@ -4832,7 +4832,7 @@ impl NativeCallContext<'_> {
                                 .read_state(target.module, frame.scope.as_ref(), *slot)?;
                         let state = self.vm.program.modules[target.module]
                             .states
-                            .get(usize::from(*slot))
+                            .get(crate::limits::position(*slot))
                             .ok_or("state index")?;
                         if value.ty() != state.initial.ty() {
                             return Err("native state type mismatch".into());
@@ -4844,7 +4844,7 @@ impl NativeCallContext<'_> {
                         let value = pop(&mut self.task.stack)?;
                         let state = self.vm.program.modules[target.module]
                             .states
-                            .get(usize::from(slot))
+                            .get(crate::limits::position(slot))
                             .ok_or("state index")?;
                         if value.ty() != state.initial.ty() {
                             return Err("native state type mismatch".into());
@@ -4861,7 +4861,7 @@ impl NativeCallContext<'_> {
                         continue;
                     }
                     Op::StoreLocal(local) if frame_locals => {
-                        let local = usize::from(*local);
+                        let local = crate::limits::position(*local);
                         let value = pop(&mut self.task.stack)?;
                         self.set_local(local, &value)?;
                         continue;
@@ -4988,7 +4988,7 @@ impl NativeCallContext<'_> {
                         pop(&mut self.task.stack)?
                     }
                     Op::Make(_, arity) => {
-                        let count = usize::from(*arity);
+                        let count = crate::limits::position(*arity);
                         let first = self
                             .task
                             .stack
@@ -5414,7 +5414,7 @@ impl NativeCallContext<'_> {
                             .as_ref();
                         self.vm
                             .context_slot(target.module, bound, &receiver, *slot, false)?;
-                        self.vm.references.values(&receiver)?[usize::from(*slot)].clone()
+                        self.vm.references.values(&receiver)?[crate::limits::position(*slot)].clone()
                     }
                     Op::ContextStore(slot) if frame_locals => {
                         let slot = *slot;
@@ -5751,7 +5751,7 @@ impl NativeCallContext<'_> {
         let mut ty = self
             .signature
             .args
-            .get(usize::from(*root))
+            .get(crate::limits::position(*root))
             .ok_or("invalid native reference argument")?
             .clone();
         let mut steps = steps;
@@ -5775,7 +5775,7 @@ impl NativeCallContext<'_> {
                     let Op::LoadLocal(argument) = op else {
                         return Err("invalid native context initializer".into());
                     };
-                    if self.signature.args.get(usize::from(*argument)) != Some(&slot.ty) {
+                    if self.signature.args.get(crate::limits::position(*argument)) != Some(&slot.ty) {
                         return Err("context initializer type mismatch".into());
                     }
                 }
@@ -5793,7 +5793,7 @@ impl NativeCallContext<'_> {
                     let key = self
                         .signature
                         .args
-                        .get(usize::from(*key))
+                        .get(crate::limits::position(*key))
                         .ok_or("invalid native index argument")?;
                     let Some((Op::Index, rest)) = steps.split_first() else {
                         return Err("unsupported native CPU reference operand".into());
@@ -5816,7 +5816,7 @@ impl NativeCallContext<'_> {
                     let (_, descriptor) = self.vm.context_definition(&ty)?;
                     descriptor
                         .slots
-                        .get(usize::from(*slot))
+                        .get(crate::limits::position(*slot))
                         .ok_or("context slot index")?
                         .ty
                         .clone()
@@ -5890,7 +5890,7 @@ impl NativeCallContext<'_> {
         else {
             return Err("unsupported native CPU reference operand".into());
         };
-        let mut value = self.argument(usize::from(*root))?;
+        let mut value = self.argument(crate::limits::position(*root))?;
         pc += 1;
         while pc < end {
             let steps =
@@ -5917,7 +5917,7 @@ impl NativeCallContext<'_> {
             }
             value = match op {
                 Op::LoadLocal(key) => {
-                    let key = self.argument(usize::from(*key))?;
+                    let key = self.argument(crate::limits::position(*key))?;
                     // The complete RHS was checked before executing either operand.
                     self.charge(pc)?;
                     pc += 1;
@@ -5939,7 +5939,7 @@ impl NativeCallContext<'_> {
                         .as_ref();
                     self.vm
                         .context_slot(target.module, bound, &value, *slot, false)?;
-                    self.vm.references.values(&value)?[usize::from(*slot)].clone()
+                    self.vm.references.values(&value)?[crate::limits::position(*slot)].clone()
                 }
                 #[cfg(not(feature = "without-optional"))]
                 Op::Unwrap => match value {
@@ -6028,7 +6028,7 @@ impl NativeCallContext<'_> {
             else {
                 return Err("invalid native context initializer".into());
             };
-            values.push(self.argument(usize::from(*argument))?);
+            values.push(self.argument(crate::limits::position(*argument))?);
             if slots > self.vm.remaining_task_storage(self.task, self.roots)? {
                 return Err("native allocation storage budget exceeded".into());
             }
@@ -6078,7 +6078,7 @@ impl NativeCallContext<'_> {
         };
         if loads.len() != self.signature.args.len()
             || !loads.iter().enumerate().all(
-                |(index, op)| matches!(op, Op::LoadLocal(local) if usize::from(*local) == index),
+                |(index, op)| matches!(op, Op::LoadLocal(local) if crate::limits::position(*local) == index),
             )
         {
             #[cfg(not(feature = "without-reference"))]
@@ -6117,7 +6117,7 @@ impl NativeCallContext<'_> {
             return Err("native allocation storage budget exceeded".into());
         }
         let ty = match &constructor {
-            Op::Make(ty, arity) if usize::from(*arity) == count => {
+            Op::Make(ty, arity) if crate::limits::position(*arity) == count => {
                 let mut types = self.signature.args.clone();
                 if !crate::data_ops::check(&constructor, &mut types)?
                     || types.as_slice() != std::slice::from_ref(ty)
@@ -6237,7 +6237,7 @@ impl NativeCallContext<'_> {
         };
         let (_, descriptor) = self.vm.context_definition(receiver_ty)?;
         if self.signature.result.is_some()
-            || descriptor.slots.get(usize::from(slot)).map(|s| &s.ty) != Some(value_ty)
+            || descriptor.slots.get(crate::limits::position(slot)).map(|s| &s.ty) != Some(value_ty)
         {
             return Err("unsupported native CPU context store signature".into());
         }
@@ -6350,7 +6350,7 @@ impl NativeCallContext<'_> {
         // journal takes ownership of them. No CPU store targets the arena.
         let old = self.vm.references.values(receiver)?;
         let bytes = super::value_size(old.iter().enumerate().map(|(i, v)| {
-            if i == usize::from(slot) {
+            if i == crate::limits::position(slot) {
                 &replacement
             } else {
                 v
@@ -6364,7 +6364,7 @@ impl NativeCallContext<'_> {
             .try_reserve_exact(old.len())
             .map_err(|_| "native context storage allocation failed")?;
         values.extend_from_slice(old);
-        values[usize::from(slot)] = replacement;
+        values[crate::limits::position(slot)] = replacement;
         if !self.vm.references.turn_active() {
             return Err("native mutation requires active turn".into());
         }
@@ -6385,10 +6385,10 @@ impl NativeCallContext<'_> {
         let mut remaining = self.vm.remaining_task_storage(self.task, self.roots)?;
         match owner {
             crate::Value::Record(_, storage) => {
-                storage.field_with_storage_budget(usize::from(field), &mut remaining)
+                storage.field_with_storage_budget(crate::limits::position(field), &mut remaining)
             }
             crate::Value::Tuple(_, values) => values
-                .get(usize::from(field))
+                .get(crate::limits::position(field))
                 .cloned()
                 .ok_or("field index".into()),
             _ => Err("expected record or tuple".into()),
@@ -6630,7 +6630,7 @@ impl NativeCallContext<'_> {
             }
             let target = frame.target;
             let end = function.code.len() - 5;
-            let local = usize::from(local);
+            let local = crate::limits::position(local);
             let (owner_index, _, _) = instance_operands(STRUCT_INSTANCE_READ, operands)?;
             let owner = &module
                 .execution
@@ -7044,7 +7044,7 @@ impl NativeCallContext<'_> {
             for pc in 0..=read_pc {
                 self.charge(pc)?;
             }
-            let path = [usize::from(field)];
+            let path = [crate::limits::position(field)];
             let previous = self
                 .resolve_struct_field(0, &path)?
                 .ok_or("missing native string field")?;
@@ -7073,7 +7073,7 @@ impl NativeCallContext<'_> {
         for pc in 0..=read_pc {
             self.charge(pc)?;
         }
-        let path = [usize::from(field)];
+        let path = [crate::limits::position(field)];
         if !scalar_field {
             let receiver = self.argument(0)?;
             self.vm.require_vm_feature("events.struct")?;

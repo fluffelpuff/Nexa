@@ -81,6 +81,8 @@ struct Manifest {
     version: Option<LibraryVersion>,
     sources: Vec<PathBuf>,
     dependencies: Vec<Dependency>,
+    /// Bytes reserved for the program's dynamic data section.
+    dynamic_data: Option<u64>,
 }
 
 /// What `nexac build` is asked for besides the project.
@@ -211,7 +213,11 @@ fn parse_manifest(dir: &Path, text: &str) -> Result<Manifest> {
         .as_table()
         .ok_or("[project] must be a table")?;
     let at = "project.";
-    only_keys(project, at, &["name", "type", "version", "sources"])?;
+    only_keys(
+        project,
+        at,
+        &["name", "type", "version", "sources", "dynamic-data"],
+    )?;
     let kind = match string(project, at, "type")?.ok_or("missing project.type")? {
         "bin" => Kind::Program,
         "lib" => Kind::Library,
@@ -257,6 +263,25 @@ fn parse_manifest(dir: &Path, text: &str) -> Result<Manifest> {
             .collect::<Result<_>>()?,
         Some(_) => return Err("project.sources must be a list of paths".into()),
     };
+    let dynamic_data = match project.get("dynamic-data") {
+        None => None,
+        Some(value) => {
+            let size = value
+                .as_integer()
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|n| (1..=binary::dynamic_section::MAX_SIZE).contains(n))
+                .ok_or_else(|| {
+                    format!(
+                        "project.dynamic-data must be a size from 1 to {} bytes",
+                        binary::dynamic_section::MAX_SIZE
+                    )
+                })?;
+            if kind != Kind::Program {
+                return Err("project.dynamic-data is only valid for programs".into());
+            }
+            Some(size)
+        }
+    };
     let mut dependencies: Vec<Dependency> = Vec::new();
     if let Some(table) = table.get("dependencies") {
         let table = table.as_table().ok_or("[dependencies] must be a table")?;
@@ -280,6 +305,7 @@ fn parse_manifest(dir: &Path, text: &str) -> Result<Manifest> {
         version,
         sources,
         dependencies,
+        dynamic_data,
     })
 }
 
@@ -969,6 +995,10 @@ pub(super) fn build(dir: &Path, options: &BuildOptions) -> Result<PathBuf> {
             static_link::link(&module, &libraries, &all)?
         }
     };
+    let bytes = match root.dynamic_data {
+        Some(size) => binary::dynamic_section::enable(&bytes, size)?,
+        None => bytes,
+    };
     let bytes = match options.target.filter(|_| options.standalone) {
         Some(target) => super::standalone_elf::compile(target, &bytes, &[])?,
         None => bytes,
@@ -998,6 +1028,10 @@ mod tests {
             assert!(error.contains(expected), "{error}");
         };
         bad("[project]\nname = \"app\"\n", "missing project.type");
+        let m = parse_manifest(dir, "[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 4096\n").unwrap();
+        assert_eq!(m.dynamic_data, Some(4096));
+        bad("[project]\nname = \"app\"\ntype = \"bin\"\ndynamic-data = 70000\n", "project.dynamic-data must be");
+        bad("[project]\nname = \"a/b\"\ntype = \"lib\"\nversion = \"1.0.0\"\ndynamic-data = 8\n", "only valid for programs");
         bad("[project]\nname = \"app\"\ntype = \"exe\"\n", "project.type");
         bad("[project]\nname = \"a/b\"\ntype = \"bin\"\n", "letters");
         bad("[project]\nname = \"std/x\"\ntype = \"lib\"\nversion = \"1.0.0\"\n", "free module path");

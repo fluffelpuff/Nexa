@@ -46,7 +46,7 @@ bash examples/build.sh "$cli" "$work"
 "$cli" compile --out "$work/task-cancel-fixture.nxb" tests/fixtures/task-cancel.nxsh tests/fixtures/task-cancel.host.nxsh
 
 # Native foreign fixtures are used only to test rejection by the WASM guest.
-# Beta 1 tools must refuse them, so build them with a separate opted-in compiler.
+# Beta 2 tools must refuse them, so build them with a separate opted-in compiler.
 cargo build --locked -p nexa-compiler --bin nexac --features vmscript,scriptrun-python --target-dir target/vmscript-fixtures
 fixtures=target/vmscript-fixtures/debug/nexac
 if [[ -f "$fixtures.exe" ]]; then fixtures="$fixtures.exe"; fi
@@ -67,9 +67,9 @@ export fn Run() int {
 }
 EOF
 if "$cli" compile --out "$work/rejected.nxb" "$work/foreign.nxpp" 2> "$work/rejected.log"; then
-  printf 'Beta 1 compiler accepted VMScript.\n' >&2; exit 1
+  printf 'Beta 2 compiler accepted VMScript.\n' >&2; exit 1
 fi
-grep -Fq 'not supported by Nexa 1.0.0 Beta 1' "$work/rejected.log"
+grep -Fq 'not supported by Nexa 1.0.0 Beta 2' "$work/rejected.log"
 "$fixtures" compile --out "$work/foreign.nxb" "$work/foreign.nxpp"
 "$fixtures" compile --library --module demo/foreign --out "$work/foreign.nxdynlb" "$work/foreign-lib.nxpp"
 

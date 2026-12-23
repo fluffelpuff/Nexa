@@ -9,6 +9,10 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 python3 editors/vscode/build.py
 ./sync-abi.sh --write
 cargo test --workspace --locked --offline
+# The optional native execution path is off by default; keep it building and tested.
+cargo test -p nexa-core --no-default-features --features runtime,native-execution --lib --locked --offline
+# An NSI provider linked into nxvm registers like one loaded from the nsi folder.
+NEXA_EMBED_NSI="fixture=tests/fixtures/nsi_provider.c" cargo test -p nexa-vm --bin nxvm --locked --offline nsi_loader
 ./build-native.sh
 ./test-embedded.sh
 work=$(mktemp -d)
@@ -145,6 +149,56 @@ if "$vm" run "$work/static/dynamic.nxb"; then
 fi
 if "$vm" run --static-lib "$work/math.nxdynlb" "$work/app.nxb"; then
   echo 'Runtime unexpectedly accepts static linking' >&2; exit 1
+fi
+
+# Dynamic data: nxvm changes the section of the program file, the program reads it.
+"$cli" compile --dynamic-data 128 --out "$work/dyndata.nxb" tests/fixtures/dyndata.nxpp
+chunks=(--grant '@app=0x4E58:0x0001:WriteChunk@1.0' --grant '@app=0x4E58:0x0001:DeleteChunk@1.0')
+check_result '"no chunk with id 7"' --entry Problem --arg 7 "$work/dyndata.nxb"
+check_result '"ok"' "${chunks[@]}" --entry Write --arg 7 --arg 3 "$work/dyndata.nxb"
+check_result 3 --entry Size --arg 7 "$work/dyndata.nxb"
+check_result '"dynamic data needs 515 bytes, the program reserves 128"' "${chunks[@]}" --entry Write --arg 7 --arg 500 "$work/dyndata.nxb"
+check_result 3 --entry Size --arg 7 "$work/dyndata.nxb"
+check_result '"ok"' "${chunks[@]}" --entry Delete --arg 7 "$work/dyndata.nxb"
+check_result false --entry Has --arg 7 "$work/dyndata.nxb"
+check_result '"ok"' "${chunks[@]}" --entry Write --arg 9 --arg 4 "$work/dyndata.nxb"
+python3 -I -c 'import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[-1] ^= 0xff; open(p, "wb").write(b)' "$work/dyndata.nxb"
+check_result '"dynamic data section is corrupted"' --entry Problem --arg 9 "$work/dyndata.nxb"
+"$cli" compile --out "$work/nodyndata.nxb" tests/fixtures/dyndata.nxpp
+check_result '"the program has no dynamic data section"' "${chunks[@]}" --entry Write --arg 1 --arg 1 "$work/nodyndata.nxb"
+printf 'export fn Seven() int {\n\treturn 7;\n}\n' > "$work/dynlib.nxpp"
+if "$cli" compile --library --module demo/dyn --dynamic-data 8 --out "$work/dyn.nxdynlb" "$work/dynlib.nxpp" 2> "$work/dynlib.txt"; then
+  echo 'Library with dynamic data was accepted' >&2; exit 1
+fi
+grep -Fq 'only valid for programs' "$work/dynlib.txt"
+
+# std/process: only programs in a shared native folder start; nxvm ends them on exit.
+if [[ "$(uname -s)" == Linux || "$(uname -s)" == Darwin ]]; then
+  mkdir -p "$work/process/tools"
+  printf '#!/bin/sh\nread line\necho "$1 $(basename "$PWD") $GREETING $line"\nexit 3\n' > "$work/process/tools/tool.sh"
+  printf '#!/bin/sh\nsleep 30\n' > "$work/process/tools/sleep.sh"
+  chmod +x "$work/process/tools/tool.sh" "$work/process/tools/sleep.sh"
+  ln -s /bin/sh "$work/process/tools/shell"
+  "$cli" compile --out "$work/process/process.nxb" tests/fixtures/process.nxpp
+  tools=(--share-dir "$work/process/tools:/tools:ro")
+  check_result 3 "${tools[@]}" --entry Code "$work/process/process.nxb"
+  [[ "$(GREETING=hello "$vm" run "${tools[@]}" --entry Talk "$work/process/process.nxb" </dev/null)" == 'hi tools hello ping' ]]
+  check_result 137 "${tools[@]}" --entry Killed "$work/process/process.nxb"
+  check_result 16 "${tools[@]}" --entry Many --arg 16 "$work/process/process.nxb"
+  for case in 'Many --arg 17:at most 16 processes' 'Outside --string /bin/sh:not in a shared folder' 'Outside --string /tools/shell:outside the shared folder'; do
+    read -r -a call <<< "${case%%:*}"
+    if "$vm" console "${tools[@]}" --entry "${call[@]}" "$work/process/process.nxb" </dev/null > /dev/null 2> "$work/process/error.txt"; then
+      echo "Process call was accepted: ${case%%:*}" >&2; exit 1
+    fi
+    grep -Fq "${case#*:}" "$work/process/error.txt"
+  done
+  if "$vm" console --disable-feature process "${tools[@]}" --entry Code "$work/process/process.nxb" </dev/null > /dev/null 2>&1; then
+    echo 'Disabled process feature was accepted' >&2; exit 1
+  fi
+  sleep 1
+  if pgrep -f "$work/process/tools/sleep.sh" > /dev/null; then
+    echo 'nxvm left a started program running' >&2; exit 1
+  fi
 fi
 
 # A project with nexa.toml: the dependency is compiled to a static library and built in.

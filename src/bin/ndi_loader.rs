@@ -317,7 +317,7 @@ impl Display {
                             &mut io::stdin().lock(),
                             &mut io::stdout().lock(),
                         )
-                    } else if nexa::network_contract::NetOp::from_id(request.function).is_some() {
+                    } else if nexa::stdlib::external(request.function) {
                         match providers.start_network(vm, &request)? {
                             Some(next) => {
                                 turn = next;

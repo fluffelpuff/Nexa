@@ -1,5 +1,5 @@
 //! Native RuntimeHost integration against a real VM and the existing adapter.
-// VMScript is not part of Beta 1; run with `--features vmscript`.
+// VMScript is not part of Beta 2; run with `--features vmscript`.
 #![cfg(feature = "vmscript")]
 #![cfg(all(
     any(unix, windows),

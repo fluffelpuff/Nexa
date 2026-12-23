@@ -292,7 +292,8 @@ impl ExecutionDescriptors {
                     | ReferenceType::SshConnection
                     | ReferenceType::SshChannel
                     | ReferenceType::WebRtcPeerConnection
-                    | ReferenceType::WebRtcDataChannel => {}
+                    | ReferenceType::WebRtcDataChannel
+                    | ReferenceType::Process => {}
                     ReferenceType::StructInstance(_) => {
                         return Err(
                             "struct instance references are not yet available in bytecode".into(),

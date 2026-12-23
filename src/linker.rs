@@ -43,6 +43,9 @@ pub struct Program {
     pub(crate) component_imports: Vec<BTreeMap<Id, (usize, Id)>>,
     /// Effective contract definitions and host grants used for linking.
     pub(crate) registry: contracts::Registry,
+    /// The application's dynamic data section, if it has one.
+    #[cfg(feature = "runtime")]
+    pub(crate) dynamic: Option<binary::dynamic_section::DynamicData>,
 }
 
 /// Resolve the declared graph before linking any executable symbol. Paths are
@@ -529,7 +532,7 @@ impl Program {
             modules.push(module);
         }
         let index = *aliases.get(&path).ok_or("missing library")?;
-        let program = Self::finish(
+        let mut program = Self::finish(
             modules,
             module_identities,
             &aliases,
@@ -538,6 +541,7 @@ impl Program {
             None,
             linked,
         )?;
+        program.dynamic = self.dynamic.clone();
         Ok((Some(program), index))
     }
 
@@ -574,7 +578,8 @@ impl Program {
             module_identities.push(ModuleIdentity::Library(path.clone()));
             modules.push(supplied.remove(&path).ok_or("missing library")?);
         }
-        Self::finish(
+        #[cfg_attr(not(feature = "runtime"), allow(unused_mut))]
+        let mut program = Self::finish(
             modules,
             module_identities,
             &aliases,
@@ -583,7 +588,12 @@ impl Program {
             registry,
             adapter,
             0,
-        )
+        )?;
+        #[cfg(feature = "runtime")]
+        {
+            program.dynamic = binary::dynamic_section::read(app)?;
+        }
+        Ok(program)
     }
 
     /// Links `modules`. Their first `linked` entries were linked and qualified before,
@@ -1050,6 +1060,8 @@ impl Program {
             #[cfg(feature = "runtime")]
             event_handlers,
             registry: registry.cloned().unwrap_or_default(),
+            #[cfg(feature = "runtime")]
+            dynamic: None,
         })
     }
 }

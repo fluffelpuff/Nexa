@@ -201,7 +201,7 @@ fn finish_text(
             Execution::AwaitingHost(request) => {
                 let response = if text_host::is_text(request.function) {
                     text_response(&request, input, out)
-                } else if nexa::network_contract::NetOp::from_id(request.function).is_some() {
+                } else if nexa::stdlib::external(request.function) {
                     match providers.start_network(vm, &request)? {
                         Some(next) => {
                             result = next;
@@ -466,14 +466,23 @@ fn finish(
                         }
                     }
                 }
-                if nexa::network_contract::NetOp::from_id(request.function).is_some() {
+                if nexa::stdlib::external(request.function) {
                     match providers.start_network(vm, &request)? {
                         Some(next) => {
                             result = next;
                             continue;
                         }
                         None => {
-                            writeln!(out, "[await network {}]", request.sequence)
+                            let kind = if nexa::process_contract::ProcOp::from_id(
+                                request.function,
+                            )
+                            .is_some()
+                            {
+                                "process"
+                            } else {
+                                "network"
+                            };
+                            writeln!(out, "[await {kind} {}]", request.sequence)
                                 .map_err(io_error)?;
                             return Ok(());
                         }

@@ -96,7 +96,7 @@ def main() -> None:
     parser.add_argument("cargo_args", nargs=argparse.REMAINDER, help="additional cargo build arguments after --")
     args = parser.parse_args()
     if args.enable_feature:
-        parser.error('VMScript (ScriptRun/VMRun) is not part of Nexa 1.0.0 Beta 1')
+        parser.error('VMScript (ScriptRun/VMRun) is not part of Nexa 1.0.0 Beta 2')
     extra = args.cargo_args
     if extra and extra[0] == "--":
         extra = extra[1:]

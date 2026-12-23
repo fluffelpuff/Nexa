@@ -359,11 +359,19 @@ pub fn reserved_path(path: &str) -> bool {
     matches!(path.split('/').next(), Some("std" | "core"))
 }
 
+/// Whether `id` is a standard function that a provider outside the VM answers and
+/// that therefore may also be awaited: network and process functions.
+pub fn external(id: Id) -> bool {
+    crate::network_contract::NetOp::from_id(id).is_some()
+        || crate::process_contract::ProcOp::from_id(id).is_some()
+}
+
 /// Internal dispatch key for a registered native standard-library operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Builtin {
     FileSystem(crate::fs_contract::FsOp),
     Network(crate::network_contract::NetOp),
+    Process(crate::process_contract::ProcOp),
     Upper,
     Lower,
     Trim,
@@ -1840,6 +1848,7 @@ pub fn has_package(path: &str) -> bool {
         || crate::network_contract::OPERATIONS
             .iter()
             .any(|op| op.path() == path)
+        || path == crate::process_contract::PATH
         || ENTRIES.iter().any(|e| e.path == path)
 }
 
@@ -1847,6 +1856,9 @@ pub fn has_package(path: &str) -> bool {
 /// Returns `Option<(Id, Signature)>`, or `None` when no entry matches.
 pub fn named(path: &str, name: &str) -> Option<(Id, Signature)> {
     if let Some(op) = crate::network_contract::NetOp::named(path, name) {
+        return Some((op.id(), op.signature()));
+    }
+    if let Some(op) = crate::process_contract::ProcOp::named(path, name) {
         return Some((op.id(), op.signature()));
     }
     if path == "std/fs" {
@@ -1866,6 +1878,9 @@ pub fn named(path: &str, name: &str) -> Option<(Id, Signature)> {
 pub fn lookup(id: Id) -> Option<Builtin> {
     if let Some(op) = crate::network_contract::NetOp::from_id(id) {
         return Some(Builtin::Network(op));
+    }
+    if let Some(op) = crate::process_contract::ProcOp::from_id(id) {
+        return Some(Builtin::Process(op));
     }
     if let Some(op) = crate::fs_contract::FsOp::from_id(id) {
         return Some(Builtin::FileSystem(op));
@@ -1895,6 +1910,11 @@ pub fn catalog() -> impl Iterator<Item = (&'static str, &'static str, Id, Signat
             crate::network_contract::OPERATIONS
                 .into_iter()
                 .map(|op| (op.path(), op.name(), op.id(), op.signature())),
+        )
+        .chain(
+            crate::process_contract::OPERATIONS
+                .into_iter()
+                .map(|op| (crate::process_contract::PATH, op.name(), op.id(), op.signature())),
         )
 }
 
@@ -1926,6 +1946,7 @@ impl Builtin {
         let (args, result) = match self {
             FileSystem(op) => return op.signature(),
             Network(op) => return op.signature(),
+            Process(op) => return op.signature(),
             UnicodeCaseFold => (vec![String], outcome(String)),
             TimeAddDays => (vec![Int, Int], outcome(Int)),
             TimeDayOfYear => (vec![Int], outcome(Int)),
@@ -2639,6 +2660,7 @@ impl Builtin {
         match self {
             FileSystem(_) => !cfg!(feature = "without-fs"),
             Network(op) => op.build_enabled(),
+            Process(op) => op.build_enabled(),
             #[cfg(not(feature = "backend-bigint"))]
             BigAbs | BigAdd | BigCompare | BigDiv | BigMod | BigMul | BigNegate | BigNormalize
             | BigPow | BigSub => false,
@@ -2909,6 +2931,7 @@ impl Builtin {
         match self {
             FileSystem(_) => Err("filesystem requires a VM provider".into()),
             Network(_) => Err("network requires a VM provider".into()),
+            Process(_) => Err("processes require a VM provider".into()),
             #[cfg(all(
                 all(
                     not(feature = "without-error"),
@@ -8685,7 +8708,7 @@ pub fn typed_signature(id: Id, ty: &Type) -> Result<Signature> {
 /// specializations carry their concrete type in the existing import signature.
 /// None denotes a fixed-signature native function; Some denotes a typed one.
 pub(crate) fn resolve_import(import: &Import) -> Result<Option<Type>> {
-    if (import.asynchronous && crate::network_contract::NetOp::from_id(import.target).is_none())
+    if (import.asynchronous && !external(import.target))
         || !reserved_path(&import.alias)
     {
         return Err("invalid standard import".into());
@@ -8795,7 +8818,7 @@ pub(crate) fn changes_environment(id: Id) -> bool {
 // This also rejects entropy-consuming calls through forged bytecode or aliases.
 pub(crate) fn reactive_safe(id: Id) -> bool {
     crate::fs_contract::FsOp::from_id(id).is_none()
-        && crate::network_contract::NetOp::from_id(id).is_none()
+        && !external(id)
         && !matches!(lookup(id), Some(Builtin::Launch(op)) if !op.reactive_safe())
         && !matches!(lookup(id), Some(Builtin::Dynamic(_)))
         && !matches!(

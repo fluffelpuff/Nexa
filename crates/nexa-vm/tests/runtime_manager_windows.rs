@@ -1,6 +1,6 @@
 //! Opt-in integration tests for the standalone Windows process manager. The four
 //! installed language runtimes (and javac for the Java fixture) are required.
-// VMScript is not part of Beta 1; run with `--features vmscript`.
+// VMScript is not part of Beta 2; run with `--features vmscript`.
 #![cfg(feature = "vmscript")]
 #![cfg(windows)]
 #[path = "../src/runtime_manager_windows.rs"]

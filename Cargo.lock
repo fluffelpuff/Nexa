@@ -1564,6 +1564,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "url",
+ "windows-sys 0.61.2",
  "x25519-dalek",
  "yaml-rust2",
  "zeroize",
@@ -1573,6 +1574,7 @@ dependencies = [
 name = "nexa-vm"
 version = "1.0.0"
 dependencies = [
+ "cc",
  "libc",
  "nexa-core",
  "reqwest",

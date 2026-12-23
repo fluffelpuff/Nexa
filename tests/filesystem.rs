@@ -109,7 +109,7 @@ fn external_provider_uses_existing_host_request() {
         Execution::Completed(Some(text("host data")))
     );
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
 #[test]
 fn native_mount_rejects_symlink_escape() {
     let root = std::env::temp_dir().join(format!("nexa-fs-test-{}", std::process::id()));
@@ -127,4 +127,70 @@ fn native_mount_rejects_symlink_escape() {
     std::fs::remove_dir_all(&root).unwrap();
     assert!(denied);
     assert_eq!(data, b"untouched");
+}
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+fn share_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("nexa-fs-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("shared/sub")).unwrap();
+    std::fs::write(root.join("outside"), b"untouched").unwrap();
+    root
+}
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
+#[test]
+fn native_share_stays_inside_its_folder() {
+    let root = share_root("inside");
+    std::fs::hard_link(root.join("outside"), root.join("shared/hard")).unwrap();
+    let mut v = vm(&module());
+    v.share_native_path("/data", &root.join("shared"), true, false)
+        .unwrap();
+    let wrote = v.invoke("Write", &[text("/data/sub/a.txt"), text("hi")]);
+    let read = v.invoke("Read", &[text("/data/sub/a.txt")]);
+    let host = std::fs::read_to_string(root.join("shared/sub/a.txt"));
+    let parent = v.invoke("Read", &[text("/data/../outside")]).is_err();
+    let hard = v
+        .invoke("Write", &[text("/data/hard"), text("bad")])
+        .is_err();
+    let data = std::fs::read(root.join("outside")).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(wrote.unwrap(), Some(Value::Bool(true)));
+    assert_eq!(read.unwrap(), Some(text("hi")));
+    assert_eq!(host.unwrap(), "hi");
+    assert!(parent);
+    assert!(hard);
+    assert_eq!(data, b"untouched");
+}
+#[cfg(windows)]
+#[test]
+fn native_share_rejects_reparse_points() {
+    let root = share_root("reparse");
+    std::fs::create_dir(root.join("outdir")).unwrap();
+    std::fs::write(root.join("outdir/file"), b"untouched").unwrap();
+    // A junction needs no special rights, unlike a symbolic link.
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(root.join("shared/junction"))
+        .arg(root.join("outdir"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let symlink =
+        std::os::windows::fs::symlink_file(root.join("outside"), root.join("shared/link")).is_ok();
+    let mut v = vm(&module());
+    v.share_native_path("/data", &root.join("shared"), true, false)
+        .unwrap();
+    let junction = v
+        .invoke("Write", &[text("/data/junction/file"), text("bad")])
+        .is_err();
+    let link = !symlink
+        || v
+            .invoke("Write", &[text("/data/link"), text("bad")])
+            .is_err();
+    let inner = std::fs::read(root.join("outdir/file")).unwrap();
+    let outer = std::fs::read(root.join("outside")).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(junction);
+    assert!(link);
+    assert_eq!(inner, b"untouched");
+    assert_eq!(outer, b"untouched");
 }

@@ -1,7 +1,7 @@
 # Nexa
 
 Nexa is a small language family with its own bytecode and virtual machine, written
-in Rust. This is version 1.0.0 Beta 1.
+in Rust. This is version 1.0.0 Beta 2.
 
 > **Beta: the interfaces are not stable yet.** The WebAssembly ABI, the Rust, C and Go
 > interfaces, the Web and Angular SDKs and the protocols for native and display
@@ -56,6 +56,7 @@ target/release/nxvm run hello.nxb
 | Plug-ins chosen while the program runs | `.nxdynlb`, loaded with `LoadLib` | [Libraries loaded while running](docs/LANGUAGE.md#libraries-loaded-while-running) |
 | Static library | `.nxa`, built into programs like `.a` in C | [Static libraries](docs/COMPILING.md#static-libraries-nxa) |
 | Project with dependencies from folders or Git | `nexa.toml`, `nexac build` | [Projects](docs/COMPILING.md#projects-with-nexatoml) |
+| Program that keeps data in its own file | `--dynamic-data`, `ReadChunk` | [Dynamic data](docs/LANGUAGE.md#dynamic-data) |
 | Single executable for Linux, macOS or Windows | one file with the VM inside | [Standalone](docs/COMPILING.md#standalone-executable) |
 | Program or UI in a browser | `.nxb` with `nexavm.wasm` and the Web SDK | [WebAssembly](docs/COMPILING.md#webassembly) |
 | Graphical application | NX# views, drawn by a renderer you provide, or by your Angular components | [UI.md](docs/UI.md) |
@@ -64,7 +65,7 @@ target/release/nxvm run hello.nxb
 The language has structs, enums, generics, interfaces, methods, events, `async`
 and `await`, timers, maps, slices and optionals. The standard library covers text,
 numbers, dates, JSON, XML, YAML, TOML, CSV, Markdown, compression, archives,
-cryptography, Bitcoin keys, files and networking.
+cryptography, Bitcoin keys, files, networking and starting programs.
 
 Not included in this version: native code generation (JIT and AOT) and foreign
 language integration. Native applications get no ready-made renderer apart from a

@@ -609,3 +609,40 @@ fn assembly_smallest_int_constant() {
         assert!(error.contains("out of range"), "{operand}: {error}");
     }
 }
+#[test]
+fn assembly_libraries_set_export_versions() {
+    let registry = Registry::default();
+    let library = |source: &str| {
+        assembly::compile(&[source], true, Some("example/math"), &[], &registry, None)
+    };
+    let lib = library(
+        "[version 1.0]\nexport fn Add(int, int) -> int { LoadLocal 0; LoadLocal 1; Add int; Return; }\n[version Add@2.0 default]\nexport fn AddV2(int, int) -> int { LoadLocal 0; LoadLocal 1; Add int; Return; }\nexport fn Other() -> int { Const 1; Return; }\n",
+    )
+    .unwrap();
+    let mut exports: Vec<_> = lib
+        .function_exports
+        .iter()
+        .map(|e| (e.name.clone(), e.version.major, e.version.minor, e.default))
+        .collect();
+    exports.sort();
+    assert_eq!(
+        exports,
+        [
+            ("Add".to_string(), 1, 0, false),
+            ("Add".to_string(), 2, 0, true),
+            ("Other".to_string(), 1, 0, true),
+        ]
+    );
+    let error = library("[version 2.0]\nexport struct Point { x int; }\n").unwrap_err();
+    assert!(error.contains("above exported functions"), "{error}");
+    let error = assembly::compile(
+        &["[version 2.0]\nexport fn Main() -> void { Return; }\n"],
+        false,
+        None,
+        &[],
+        &registry,
+        None,
+    )
+    .unwrap_err();
+    assert!(error.contains("only valid in libraries"), "{error}");
+}

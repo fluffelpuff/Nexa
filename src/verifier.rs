@@ -183,6 +183,11 @@ pub(crate) fn verify_with_contained(m: &Module, contained: &BTreeSet<&str>) -> R
                         && op.path() == i.alias
                         && op.name() == i.symbol
                 })
+                && !crate::process_contract::ProcOp::from_id(i.target).is_some_and(|op| {
+                    op.signature() == i.signature
+                        && i.alias == crate::process_contract::PATH
+                        && op.name() == i.symbol
+                })
             {
                 return Err("native execution reference imports are forbidden".into());
             }
@@ -209,7 +214,7 @@ pub(crate) fn verify_with_contained(m: &Module, contained: &BTreeSet<&str>) -> R
             &i.symbol,
             i.symbol_version,
             specialization,
-            i.asynchronous && crate::network_contract::NetOp::from_id(i.target).is_some(),
+            i.asynchronous && stdlib::external(i.target),
         )) {
             return Err("invalid/duplicate import".into());
         }
@@ -1035,8 +1040,7 @@ fn verify_function(
                 let awaited = matches!(f.code[pc], AwaitImport(_));
                 if target.asynchronous != awaited
                     || (awaited && !f.asynchronous)
-                    || (crate::network_contract::NetOp::from_id(target.target).is_some()
-                        && awaited != f.asynchronous)
+                    || (stdlib::external(target.target) && awaited != f.asynchronous)
                 {
                     return Err("invalid async library call".into());
                 }
@@ -1088,6 +1092,10 @@ fn verify_function(
                 call(&mut s, &contract.signature)?;
             }
             Info(query) => call(&mut s, &query.signature())?,
+            HasChunk | ReadChunk => call(
+                &mut s,
+                &crate::binary::dynamic_section::signature(matches!(f.code[pc], ReadChunk)),
+            )?,
             Feature(id, operands) => {
                 if id == crate::features::QUERY {
                     crate::features::query_target(&operands)?;

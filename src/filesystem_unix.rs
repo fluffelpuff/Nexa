@@ -302,7 +302,7 @@ fn read_directory(dir: OwnedFd) -> Result<Value> {
     loop {
         #[cfg(target_os = "linux")]
         let errno = unsafe { libc::__errno_location() };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         let errno = unsafe { libc::__error() };
         unsafe {
             *errno = 0;

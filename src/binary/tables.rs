@@ -11,7 +11,7 @@ pub(super) const TYPE_TABLE_REF: u8 = 0x28;
 pub(super) use crate::limits::NXBC_TABLE_EXPANSION_BUDGET as MAX_TABLE_EXPANSION;
 
 pub(super) fn inline_type(tag: u8) -> bool {
-    matches!(tag, 1..=3 | 9 | 11..=12 | 16..=17 | 20..=33)
+    matches!(tag, 1..=3 | 9 | 11..=12 | 16..=17 | 20..=34)
 }
 
 // Reuse the established symbol hash, with a separate domain for each entry

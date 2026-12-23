@@ -116,6 +116,7 @@ the classic format, which holds up to 65,534 files of less than 4 GiB each.
 | [`websocket`](#websocket-websockets) | WebSockets | 5 |
 | [`ssh`](#ssh-ssh-client) | SSH client | 9 |
 | [`webrtc`](#webrtc-webrtc-data-channels) | WebRTC data channels | 8 |
+| [`process`](#process-starting-programs) | Starting programs | 7 |
 | [`info`](#info-the-running-program-and-vm) | The running program and VM | 28 |
 
 ## strings: Text
@@ -1285,6 +1286,41 @@ Signalling (exchanging the offer and answer) is up to the program.
 | `Receive(webrtc::DataChannel channel, int maxBytes)` | `byte[]` | Receive. |
 | `CloseChannel(webrtc::DataChannel channel)` | `bool` | Close the channel. |
 | `ClosePeer(webrtc::PeerConnection peer)` | `bool` | Close the connection. |
+
+## process: Starting programs
+
+`@use process`
+
+Starts a program file directly, without a shell. In an `async` function write
+`await`. A failure stops the execution. The rules are in
+[HOSTING.md](HOSTING.md#starting-programs).
+
+| Function | Result | |
+|---|---|---|
+| `Start(string path, string[] args)` | `process::Process` | Start the program at `path`, a path in the VM's file system. |
+| `Write(process::Process p, byte[] data)` | `int` | Write to its input. |
+| `CloseInput(process::Process p)` | `bool` | Close its input. |
+| `Read(process::Process p, int maxBytes)` | `byte[]` | Read its output. Waits for at least one byte; empty when the output has ended. |
+| `ReadError(process::Process p, int maxBytes)` | `byte[]` | Read its error output, like `Read`. |
+| `Wait(process::Process p)` | `int` | Wait until it ends; its exit code. On Linux, macOS and FreeBSD, after a signal 128 plus the signal number; on Windows, after `Kill` 1. |
+| `Kill(process::Process p)` | `bool` | End it. |
+
+```
+@use(
+	process,
+	encoding,
+)
+
+fn Main() {}
+
+export async fn Version() string {
+	process::Process p = await process::Start("/tools/git", string[]{"--version"});
+	int code = await process::Wait(p);
+	byte[] out = await process::Read(p, 4096);
+	string text, error err = encoding::Utf8Decode(out);
+	return text;
+}
+```
 
 ## info: The running program and VM
 

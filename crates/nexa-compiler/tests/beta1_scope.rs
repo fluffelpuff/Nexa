@@ -1,4 +1,4 @@
-//! Nexa 1.0.0 Beta 1 scope: JIT/AOT hints are ignored and VMScript is rejected.
+//! Nexa 1.0.0 Beta 2 scope: JIT/AOT hints are ignored and VMScript is rejected.
 use nexa::{contracts, Language, Module, Result};
 use nexa_compiler::compiler;
 

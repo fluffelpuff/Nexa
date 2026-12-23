@@ -235,6 +235,8 @@ enum PendingSource {
         Option<i64>,
         Option<usize>,
     ),
+    /// Operation, process token and, for `Read`, `ReadError` and `Write`, the byte bound.
+    Process(crate::process_contract::ProcOp, i64, Option<usize>),
 }
 
 /// The outcome of a guest execution segment.
@@ -1266,6 +1268,32 @@ impl Default for HostCapabilities {
 /// Embedder callback which may answer a host request synchronously.
 type HostOverride = Box<dyn Fn(&HostRequest) -> Result<Option<Value>> + Send + Sync>;
 /// Linked bytecode interpreter and owner of runtime, reactive and scheduler state.
+/// `(byte[], error)` of a `ReadChunk`: the bytes, or an empty array and the error.
+/// Whether a host answers `std/process`, and the execution context in which each
+/// process was started. Tokens are the sequences of the `Start` requests.
+#[derive(Default)]
+struct Processes {
+    provider: bool,
+    scopes: BTreeMap<i64, u64>,
+}
+
+fn chunk_outcome(read: Result<&[u8]>) -> Result<Value> {
+    let ty = binary::dynamic_section::signature(true)
+        .result
+        .ok_or("missing ReadChunk result")?;
+    let Type::Tuple(types) = &ty else {
+        return Err("invalid ReadChunk result".into());
+    };
+    let (bytes, error) = match read {
+        Ok(bytes) => (bytes, Value::Error(None)),
+        Err(e) => (&[][..], Value::Error(Some(e.into()))),
+    };
+    crate::limits::admit(bytes.len(), 64)?;
+    let mut items = crate::limits::room(bytes.len())?;
+    items.extend(bytes.iter().copied().map(Value::Byte));
+    Value::make(ty.clone(), vec![Value::make(types[0].clone(), items)?, error])
+}
+
 pub struct Vm {
     program: Program,
     host: HostCapabilities,
@@ -1314,6 +1342,7 @@ pub struct Vm {
     scheduler: Scheduler,
     ready_order: ReadyOrder,
     launch: crate::launch::Launch,
+    processes: Processes,
     privacy: privacy::PrivacyState,
     privacy_pending: bool,
     windows: BTreeMap<u64, Id>,
@@ -1330,6 +1359,23 @@ impl Vm {
     /// Returns `Result<Self>` with initialized module state and empty runtime queues. Rejects
     /// invalid fuel or call depth, oversized initial state or invalid component scope metadata.
     /// Consumes the program.
+    /// The program's dynamic data section as held in memory, if it has one.
+    pub fn dynamic_data(&self) -> Option<&binary::dynamic_section::DynamicData> {
+        self.program.dynamic.as_ref()
+    }
+
+    /// Replaces the dynamic data held in memory, e.g. after a host wrote a chunk.
+    /// `data` must come from this program's section (same capacity).
+    pub fn set_dynamic_data(&mut self, data: binary::dynamic_section::DynamicData) -> Result<()> {
+        match &self.program.dynamic {
+            Some(current) if current.capacity() == data.capacity() => {
+                self.program.dynamic = Some(data);
+                Ok(())
+            }
+            _ => Err("the program has no such dynamic data section".into()),
+        }
+    }
+
     pub fn new(program: Program, limits: Limits) -> Result<Self> {
         Self::new_with_capabilities(program, limits, HostCapabilities::default())
     }
@@ -1411,6 +1457,7 @@ impl Vm {
             scheduler: Scheduler::new(limits.memory.task, ready_order.clone()),
             ready_order,
             launch: crate::launch::Launch::new()?,
+            processes: Processes::default(),
             privacy: privacy::PrivacyState::default(),
             privacy_pending: false,
             windows: BTreeMap::new(),
@@ -1785,6 +1832,45 @@ impl Vm {
         self.network.register(op, modes)?;
         self.cancel_revoked_network()
     }
+    /// Says whether this host answers `std/process` requests. Without a provider,
+    /// every process function fails.
+    pub fn register_process_provider(&mut self, available: bool) {
+        self.processes.provider = available;
+    }
+    /// Whether an asynchronous process continuation can accept a host response.
+    pub fn can_resume_process(&self, sequence: u64) -> bool {
+        self.can_poll()
+            && self.waiting.get(&sequence).is_some_and(|task| {
+                !self.paused_windows.contains(&task.window)
+                    && task
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| matches!(p.3, PendingSource::Process(..)))
+            })
+    }
+    /// Tokens of the processes that the program can still reach. A host may end
+    /// the others.
+    pub fn live_processes(&self) -> BTreeSet<i64> {
+        let mut tokens: BTreeSet<i64> = self.references.process_tokens().collect();
+        for task in self.task.iter().chain(self.waiting.values()) {
+            if let Some((_, _, _, PendingSource::Process(_, token, _))) = task.pending.as_ref() {
+                tokens.insert(*token);
+            }
+        }
+        tokens
+    }
+    fn process_allowed(&self, module: usize) -> bool {
+        [crate::process_contract::FEATURE, "reference"]
+            .into_iter()
+            .all(|feature| {
+                self.require_vm_feature(feature).is_ok()
+                    && crate::features::require_compiler_feature(
+                        &self.program.modules[module].execution.disabled_features,
+                        feature,
+                    )
+                    .is_ok()
+            })
+    }
     fn cancel_revoked_network(&mut self) -> Result<()> {
         let epoch = self.network.epoch();
         let revoked = |task: &Task| {
@@ -1844,6 +1930,9 @@ impl Vm {
         }
         if let Some(op) = crate::network_contract::NetOp::from_id(id) {
             return self.network_feature_allowed(op, module) && self.network.supports(op);
+        }
+        if let Some(op) = crate::process_contract::ProcOp::from_id(id) {
+            return op.build_enabled() && self.process_allowed(module) && self.processes.provider;
         }
         if let Some(op) = crate::fs_contract::FsOp::from_id(id) {
             #[cfg(feature = "without-fs")]
@@ -6463,10 +6552,54 @@ impl Vm {
                 }
             }
         }
+        let mut process_new = None;
+        if let PendingSource::Process(op, token, bound) = pending.3 {
+            use crate::process_contract::ProcOp;
+            let reply = value.as_ref().ok_or("missing process response")?;
+            if reply.ty() != op.wire_result() {
+                return Err("process response type mismatch".into());
+            }
+            let scope = pending_task
+                .vstack
+                .as_ref()
+                .map(|v| self.references.stack_key(v))
+                .transpose()?
+                .unwrap_or(0);
+            if self.processes.scopes.get(&token) != Some(&scope) {
+                return Err("process revoked".into());
+            }
+            match (op, reply) {
+                (ProcOp::Start, Value::Int(returned)) => {
+                    if *returned != token {
+                        return Err("process provider returned an invalid token".into());
+                    }
+                    process_new = Some(token);
+                }
+                (ProcOp::Write, Value::Int(n)) => {
+                    if !usize::try_from(*n).is_ok_and(|n| bound.is_some_and(|b| n <= b)) {
+                        return Err("invalid process write count".into());
+                    }
+                }
+                (ProcOp::Read | ProcOp::ReadError, Value::Sequence(_, bytes)) => {
+                    if !bound.is_some_and(|b| bytes.len() <= b) {
+                        return Err("process read exceeds requested length".into());
+                    }
+                }
+                (ProcOp::Wait, Value::Int(code)) => {
+                    if i32::try_from(*code).is_err() {
+                        return Err("invalid process exit code".into());
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.paused_windows.contains(&pending_task.window) {
             return Err("window suspended".into());
         }
-        if tcp_new.is_none() && value.as_ref().map(Value::ty) != pending.1 {
+        if tcp_new.is_none()
+            && process_new.is_none()
+            && value.as_ref().map(Value::ty) != pending.1
+        {
             return Err("host response type mismatch".into());
         }
         #[cfg(not(feature = "without-fs"))]
@@ -6510,6 +6643,14 @@ impl Vm {
             Some(
                 self.references
                     .allocate(ty.clone(), vec![Value::Int(*token)])?,
+            )
+        } else {
+            value
+        };
+        let value = if let Some(token) = process_new {
+            Some(
+                self.references
+                    .allocate(ReferenceType::Process, vec![Value::Int(token)])?,
             )
         } else {
             value
@@ -8890,6 +9031,27 @@ impl Vm {
                     let value = self.info_value(module, query, &args, t, roots)?;
                     t.stack.push(value);
                 }
+                HasChunk | ReadChunk => {
+                    let base = stack
+                        .len()
+                        .checked_sub(1)
+                        .filter(|base| *base >= frame.base)
+                        .ok_or("chunk operand stack underflow")?;
+                    let Value::Int(id) = stack[base] else {
+                        return Err("chunk id must be an int".into());
+                    };
+                    stack.truncate(base);
+                    let data = self.program.dynamic.as_ref();
+                    let value = if matches!(op, HasChunk) {
+                        Value::Bool(data.is_some_and(|d| d.has(id)))
+                    } else {
+                        chunk_outcome(match data {
+                            Some(data) => data.read(id),
+                            None => Err("the program has no dynamic data section".into()),
+                        })?
+                    };
+                    stack.push(value);
+                }
                 Feature(id, operands) => {
                     use crate::features::*;
                     if id == QUERY {
@@ -9790,7 +9952,7 @@ impl Vm {
                                     && t.bridge
                                         .last()
                                         .is_none_or(|b| Some(b.depth) != callback_depth)
-                                    && (crate::network_contract::NetOp::from_id(*id).is_some()
+                                    && (stdlib::external(*id)
                                         || crate::fs_contract::FsOp::from_id(*id).is_some())
                                 {
                                     return Err(
@@ -9936,6 +10098,119 @@ impl Vm {
                                         sequence: self.sequence,
                                         function: *id,
                                         args,
+                                    })));
+                                }
+                                if let Some(process) = crate::process_contract::ProcOp::from_id(*id) {
+                                    use crate::process_contract::ProcOp;
+                                    if !stdlib::available_in_build(*id)
+                                        || !self.process_allowed(module)
+                                        || frames.iter().any(|f| {
+                                            self.program.modules[f.target.module]
+                                                .execution
+                                                .disabled_features
+                                                .iter()
+                                                .any(|n| {
+                                                    n == crate::process_contract::FEATURE
+                                                        || n == "reference"
+                                                })
+                                        })
+                                    {
+                                        return Err("processes disabled by profile".into());
+                                    }
+                                    if !self.processes.provider {
+                                        return Err("this host cannot start programs".into());
+                                    }
+                                    let awaited = matches!(op, AwaitImport(_));
+                                    let sig = process.signature();
+                                    let base = stack
+                                        .len()
+                                        .checked_sub(sig.args.len())
+                                        .ok_or("process argument stack underflow")?;
+                                    let mut args = stack.split_off(base);
+                                    let next = self
+                                        .sequence
+                                        .checked_add(1)
+                                        .ok_or("request sequence exhausted")?;
+                                    let scope = t
+                                        .vstack
+                                        .as_ref()
+                                        .map(|v| self.references.stack_key(v))
+                                        .transpose()?
+                                        .unwrap_or(0);
+                                    let token = if process == ProcOp::Start {
+                                        let token = i64::try_from(next)
+                                            .map_err(|_| "process identity exhausted")?;
+                                        #[cfg(feature = "without-fs")]
+                                        return Err("processes need the filesystem".into());
+                                        #[cfg(not(feature = "without-fs"))]
+                                        {
+                                            if fs_denied {
+                                                return Err(
+                                                    "filesystem disabled by caller profile".into()
+                                                );
+                                            }
+                                            let Value::String(path) = &args[0] else {
+                                                return Err("Start expects a path".into());
+                                            };
+                                            let program = self.filesystem.program(path)?;
+                                            let program = program
+                                                .to_str()
+                                                .ok_or("the program path is not valid text")?;
+                                            args[0] = Value::text(program)?;
+                                        }
+                                        args.push(self.launch.environment_map()?);
+                                        let live = self.live_processes();
+                                        self.processes.scopes.retain(|t, _| live.contains(t));
+                                        self.processes.scopes.insert(token, scope);
+                                        token
+                                    } else {
+                                        let token = self
+                                            .references
+                                            .network_token(&args[0], ReferenceType::Process)?;
+                                        if self.processes.scopes.get(&token) != Some(&scope) {
+                                            return Err(
+                                                "process belongs to another execution context"
+                                                    .into(),
+                                            );
+                                        }
+                                        if matches!(process, ProcOp::Read | ProcOp::ReadError)
+                                            && !matches!(&args[1], Value::Int(n) if *n > 0)
+                                        {
+                                            return Err("invalid process read length".into());
+                                        }
+                                        args.remove(0);
+                                        token
+                                    };
+                                    let bound = match (process, args.first()) {
+                                        (ProcOp::Write, Some(Value::Sequence(_, bytes))) => {
+                                            Some(bytes.len())
+                                        }
+                                        (
+                                            ProcOp::Read | ProcOp::ReadError,
+                                            Some(Value::Int(n)),
+                                        ) => usize::try_from(*n).ok(),
+                                        _ => None,
+                                    };
+                                    let mut request = vec![Value::Bool(awaited), Value::Int(token)];
+                                    request.extend(args);
+                                    let mut wire = Vec::new();
+                                    for arg in &request {
+                                        binary::append_value(&mut wire, arg);
+                                        if wire.len() > crate::limits::HOST_PAYLOAD_BYTES {
+                                            return Err("process payload limit".into());
+                                        }
+                                    }
+                                    self.sequence = next;
+                                    t.pending = Some((
+                                        self.sequence,
+                                        sig.result,
+                                        awaited,
+                                        PendingSource::Process(process, token, bound),
+                                    ));
+                                    return Ok(Some(Execution::AwaitingHost(HostRequest {
+                                        sequence: self.sequence,
+                                        function: *id,
+                                        args: request,
                                     })));
                                 }
                                 if !matches!(op, CallImport(_)) {
@@ -11344,8 +11619,12 @@ mod resource_budget_tests {
     #[cfg(feature = "native-execution")]
     #[test]
     fn native_sync_host_call_uses_original_vm_request_and_continuation() {
-        let registry = contracts::parse("function 91001 demo Echo int int").unwrap();
-        let host = Id::new(91001).unwrap();
+        let registry = contracts::parse(&format!(
+            "function {} demo Echo int int",
+            contracts::function_id("demo", "Echo")
+        ))
+        .unwrap();
+        let host = contracts::function_id("demo", "Echo");
         let (mut vm, id) = provider_transition_vm(
             &registry,
             registry.function(host).cloned(),
@@ -11391,8 +11670,12 @@ mod resource_budget_tests {
         fn wrong_position(context: &mut NativeCallContext<'_>) -> Result<()> {
             context.provider_at(0, &[Value::Int(7)])
         }
-        let registry = contracts::parse("function 91001 demo Echo int int").unwrap();
-        let host = Id::new(91001).unwrap();
+        let registry = contracts::parse(&format!(
+            "function {} demo Echo int int",
+            contracts::function_id("demo", "Echo")
+        ))
+        .unwrap();
+        let host = contracts::function_id("demo", "Echo");
         for (entry, message) in [
             (
                 skip as NativeEntry,
@@ -11511,8 +11794,12 @@ mod resource_budget_tests {
     #[cfg(feature = "native-execution")]
     fn async_transition_test_vm() -> (Vm, Id, Id, Id) {
         let mut module = reference_test_vm().program.modules[0].clone();
-        let registry = contracts::parse("function 91001 demo Echo int int").unwrap();
-        let host = Id::new(91001).unwrap();
+        let registry = contracts::parse(&format!(
+            "function {} demo Echo int int",
+            contracts::function_id("demo", "Echo")
+        ))
+        .unwrap();
+        let host = contracts::function_id("demo", "Echo");
         module.hosts.push(registry.function(host).unwrap().clone());
         let later = Id::symbol("fn", "Later");
         let apply = Id::symbol("fn", "Apply");
@@ -13918,7 +14205,7 @@ mod resource_budget_tests {
                     "native struct record result mismatch",
                 ),
             ] {
-                let previous = vm.state[0][usize::from(state)].clone();
+                let previous = vm.state[0][crate::limits::position(state)].clone();
                 let result = run(&mut vm, name, &args);
                 if bad {
                     assert!(result.unwrap_err().contains(mismatch));
@@ -13926,7 +14213,7 @@ mod resource_budget_tests {
                     assert_eq!(result.unwrap(), Execution::Completed(expected));
                 }
                 assert_eq!(
-                    vm.state[0][usize::from(state)],
+                    vm.state[0][crate::limits::position(state)],
                     if !bad && (name == set || name == create) {
                         Value::Int(1)
                     } else {
@@ -14377,14 +14664,14 @@ mod resource_budget_tests {
                     run(&mut vm, name, destination, replacement).unwrap(),
                     Some(expected)
                 );
-                assert_eq!(vm.state[0][usize::from(state)], Value::Int(replacement));
+                assert_eq!(vm.state[0][crate::limits::position(state)], Value::Int(replacement));
             }
             for (destination, replacement) in [(-1, 0), (2, 0), (0, -1), (0, 2)] {
-                let previous = vm.state[0][usize::from(state)].clone();
+                let previous = vm.state[0][crate::limits::position(state)].clone();
                 assert!(run(&mut vm, name, destination, replacement)
                     .unwrap_err()
                     .contains("index out of range"));
-                assert_eq!(vm.state[0][usize::from(state)], previous);
+                assert_eq!(vm.state[0][crate::limits::position(state)], previous);
             }
         }
         for (name, mismatch) in [
@@ -14393,14 +14680,14 @@ mod resource_budget_tests {
             (sequence_names[4], true),
             (sequence_names[5], false),
         ] {
-            let previous = vm.state[0][usize::from(state)].clone();
+            let previous = vm.state[0][crate::limits::position(state)].clone();
             let error = run(&mut vm, name, 0, 1).unwrap_err();
             assert!(error.contains(if mismatch {
                 "native struct field replacement result mismatch"
             } else {
                 "native execution fault"
             }));
-            assert_eq!(vm.state[0][usize::from(state)], previous);
+            assert_eq!(vm.state[0][crate::limits::position(state)], previous);
         }
         assert_eq!(source, original);
         assert_eq!(vm.shared_memory_used().unwrap(), before);
@@ -22850,7 +23137,7 @@ mod resource_budget_tests {
                     assert_eq!(vm.shared_memory_used().unwrap(), before);
                 }
                 assert_eq!(
-                    vm.state[0][usize::from(state)],
+                    vm.state[0][crate::limits::position(state)],
                     Value::Int(if mode == 3 && error.is_none() { 1 } else { -9 })
                 );
                 assert_eq!(source.index(&Value::Int(0)).unwrap(), original);
@@ -23002,7 +23289,7 @@ mod resource_budget_tests {
                 assert_eq!(result.unwrap(), Execution::Completed(Some(Value::Int(42))));
             }
             assert_eq!(
-                vm.state[0][usize::from(state)],
+                vm.state[0][crate::limits::position(state)],
                 Value::Int(if bad || fault { 0 } else { 1 })
             );
             assert_eq!(

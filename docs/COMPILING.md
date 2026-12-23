@@ -198,6 +198,7 @@ nexac compile --out app.nxb Main.nxpp Model.nxpp Helpers.nxpp
 | `--net-mode restricted\|disabled` | The same for the network. |
 | `--target wasm32-unknown-unknown` | Compile for the WebAssembly VM. |
 | `--standalone --target NAME` | Build a self-contained executable. |
+| `--dynamic-data BYTES` | Give the program a [dynamic data section](LANGUAGE.md#dynamic-data) of at most BYTES (1 to 65536). Only for applications. |
 
 ### Compile-time definitions
 
@@ -366,6 +367,7 @@ nexac build ../app     # or in another one; prints the path of the output
 | `name` | A program's name (letters, digits, `_`), or a library's module path such as `"vendor/parser"`. Other projects import a library by this path. |
 | `version` | `"MAJOR.MINOR.PATCH"`, required for libraries. |
 | `sources` | Files and folders with the `.nxsh` or `.nxpp` sources, inside the project. Default `["src"]`; folders are searched with their subfolders. |
+| `dynamic-data` | Only for `"bin"`: size of the [dynamic data section](LANGUAGE.md#dynamic-data) in bytes, 1 to 65536, like `--dynamic-data`. |
 
 `[dependencies]`, one line per library, each a project with its own `nexa.toml`
 of type `"lib"` or `"static"`:
@@ -508,7 +510,7 @@ python3 tools/build_feature_profile.py -p nexa-vm --disable-feature network --di
 
 | Group | Names |
 |---|---|
-| Host access | `info`, `fs`, `network`, `fetch`, `websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `nsi`, `ndi`, `dynlibs` |
+| Host access | `info`, `fs`, `network`, `fetch`, `websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `process`, `nsi`, `ndi`, `dynlibs` |
 | Source forms | `assembly`, `resources`, `viewnml`, `viewnxdart`, `nxsharp`, `components` |
 | Loops | `loop.for`, `loop.conditional`, `loop.unlimited`, `loop.range` |
 | Types | `int`, `byte`, `bool`, `string`, `error`, `float8`, `float16`, `float32`, `float64`, `float128`, `float256`, `float512`, `array`, `slice`, `map`, `tuple`, `optional`, `struct`, `enum`, `reference` |

@@ -508,7 +508,7 @@ pub(super) fn prepare(
                     ));
                 }
                 _ if !active(&stack) && !hints.contains(&number) => {}
-                // Nexa 1.0.0 Beta 1 has no JIT or AOT backend: accept the hints
+                // Nexa 1.0.0 Beta 2 has no JIT or AOT backend: accept the hints
                 // and emit ordinary bytecode. A block only needs its `#end`
                 // consumed; its content compiles as if the hint were absent.
                 "jit" | "aot" => {

@@ -31,6 +31,10 @@ ssh2 = { version = "0.9.6", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"
 
+[build-dependencies]
+# Compiles the NSI providers named in NEXA_EMBED_NSI into nxvm.
+cc = "1.2"
+
 [lib]
 name = "nexa_vm"
 
@@ -72,7 +76,7 @@ backend-url = ["nexa/backend-url"]
 backend-uuid = ["nexa/backend-uuid"]
 backend-unicode = ["nexa/backend-unicode"]
 payload-cli = ["runtime-cli"]
-# Not part of Nexa 1.0.0 Beta 1; required in addition to a language feature.
+# Not part of Nexa 1.0.0 Beta 2; required in addition to a language feature.
 vmscript = ["nexa/vmscript"]
 native-execution = ["nexa/native-execution"]
 scriptrun-python = []

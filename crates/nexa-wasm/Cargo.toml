@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["stdlib-backends"]
 stdlib-backends = ["nexa/stdlib-backends"]
-# Not part of Beta 1; only for testing that WebAssembly rejects VMScript binaries.
+# Not part of Beta 2; only for testing that WebAssembly rejects VMScript binaries.
 vmscript = ["nexa/vmscript"]
 backend-bigint = ["nexa/backend-bigint"]
 backend-regex = ["nexa/backend-regex"]

@@ -483,7 +483,7 @@ pub(super) fn finalize(bindings: &mut [ForeignBinding], module: &Module) -> Resu
     Ok(())
 }
 
-// VMScript is not part of Beta 1; run with `--features vmscript`.
+// VMScript is not part of Beta 2; run with `--features vmscript`.
 #[cfg(all(test, feature = "vmscript"))]
 mod tests {
     use super::*;

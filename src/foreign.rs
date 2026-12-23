@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Shown by the compiler and the VM whenever VMScript is used without the
 /// post-Beta-1 `vmscript` feature.
 pub const VMSCRIPT_UNAVAILABLE: &str =
-    "VMScript (ScriptRun/VMRun) is not supported by Nexa 1.0.0 Beta 1";
+    "VMScript (ScriptRun/VMRun) is not supported by Nexa 1.0.0 Beta 2";
 
 pub(crate) use crate::limits::MAX_FOREIGN_CONTRACTS as MAX_CONTRACTS;
 

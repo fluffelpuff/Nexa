@@ -5,7 +5,7 @@
 #![deny(unsafe_code)]
 pub use nexa::*;
 
-// The foreign-language runtime (VMScript) is not part of Nexa 1.0.0 Beta 1.
+// The foreign-language runtime (VMScript) is not part of Nexa 1.0.0 Beta 2.
 // Only the two existing native IPC launchers contain platform FFI.
 #[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
 pub mod execution_host;

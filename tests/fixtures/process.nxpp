@@ -1,0 +1,43 @@
+@use(
+	process,
+	encoding,
+	text,
+)
+
+fn Main() {}
+
+export fn Code() int {
+	process::Process p = process::Start("/tools/tool.sh", string[]{"x"});
+	process::CloseInput(p);
+	return process::Wait(p);
+}
+
+export async fn Talk() {
+	process::Process p = await process::Start("/tools/tool.sh", string[]{"hi"});
+	byte[] line, error e = encoding::Utf8Encode("ping\n");
+	await process::Write(p, line);
+	await process::CloseInput(p);
+	int code = await process::Wait(p);
+	byte[] out = await process::Read(p, 1000);
+	string answer, error e2 = encoding::Utf8Decode(out);
+	await text::PrintLine(answer);
+}
+
+export fn Killed() int {
+	process::Process p = process::Start("/tools/sleep.sh", string[]{});
+	process::Kill(p);
+	return process::Wait(p);
+}
+
+export fn Many(int n) int {
+	if n == 0 {
+		return 0;
+	}
+	process::Process p = process::Start("/tools/sleep.sh", string[]{});
+	return 1 + Many(n - 1);
+}
+
+export fn Outside(string path) string {
+	process::Process p = process::Start(path, string[]{});
+	return "started";
+}

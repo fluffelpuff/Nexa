@@ -50,16 +50,24 @@ NEXA_FUZZ_CASES=10000 ./fuzz.sh 2>&1 | tee "$work/package/logs/fuzz.log"
 suffix=
 if [[ -f target/release/nexac.exe ]]; then suffix=.exe; fi
 
-# Compare the shipped artifacts with fresh outputs from the same source tree.
+# Compare the shipped artifacts with fresh outputs from the same source tree. The
+# rebuild starts from nothing but uses the same folders: the OpenSSL built into nxvm
+# keeps its install folder (under target/release/build) in the binary, and the
+# Apple linker's UUID depends on the object file paths, so another folder gives
+# other bytes. The tested first build is restored and packaged afterwards.
 {
   export NEXA_BUNDLE_RS="$PWD/target/embedded/bundle.rs"
-  cargo build --locked --offline --release -p nexa-compiler --bin nexac --target-dir "$work/rebuild"
-  cargo build --locked --offline --release -p nexa-vm --bin nxvm --bin nxldd --target-dir "$work/rebuild"
-  cargo build --locked --offline --release -p nexa-wasm --lib --target wasm32-unknown-unknown --target-dir "$work/rebuild"
-  cmp "target/release/nexac$suffix" "$work/rebuild/release/nexac$suffix"
-  cmp "target/release/nxvm$suffix" "$work/rebuild/release/nxvm$suffix"
-  cmp "target/release/nxldd$suffix" "$work/rebuild/release/nxldd$suffix"
-  cmp target/wasm32-unknown-unknown/release/nexavm.wasm "$work/rebuild/wasm32-unknown-unknown/release/nexavm.wasm"
+  mkdir -p "$work/first"
+  mv target/release target/wasm32-unknown-unknown "$work/first/"
+  cargo build --locked --offline --release -p nexa-compiler --bin nexac
+  cargo build --locked --offline --release -p nexa-vm --bin nxvm --bin nxldd
+  cargo build --locked --offline --release -p nexa-wasm --lib --target wasm32-unknown-unknown
+  cmp "$work/first/release/nexac$suffix" "target/release/nexac$suffix"
+  cmp "$work/first/release/nxvm$suffix" "target/release/nxvm$suffix"
+  cmp "$work/first/release/nxldd$suffix" "target/release/nxldd$suffix"
+  cmp "$work/first/wasm32-unknown-unknown/release/nexavm.wasm" target/wasm32-unknown-unknown/release/nexavm.wasm
+  rm -rf -- target/release target/wasm32-unknown-unknown
+  mv "$work/first/release" "$work/first/wasm32-unknown-unknown" target/
   (cd sdk/web && npm pack --pack-destination "$work")
   cmp "target/sdk/nexa-web-$version.tgz" "$work/nexa-web-$version.tgz"
   echo 'Native, WASM and SDK artifact byte comparisons passed.'

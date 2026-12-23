@@ -71,6 +71,24 @@ nxvm run --fs-mode restricted --share-dir ./data:/data:ro app.nxb
 A VM created through the Rust API or WebAssembly starts in `restricted` and sees
 only what is shared. A running VM's mode can only be tightened.
 
+nxvm opens a shared native folder once and then reaches every path inside it
+from there, one name at a time. It refuses:
+
+- `..`, `.` and empty names;
+- links of any kind (symbolic links, and on Windows junctions and other reparse
+  points), even if they point back into the share;
+- files with more than one hard link, because another name for the same file could
+  lie outside the share;
+- devices, pipes and other special files.
+
+On Windows, names are compared without regard to case, and names that contain `:`,
+`*`, `?`, `"`, `<`, `>`, `|` or that end in a dot or a space are refused.
+
+Shared native folders work on Linux, macOS, FreeBSD and Windows. **In this beta,
+they have been run and tested only on Linux and macOS**; the FreeBSD and Windows
+versions are built and checked by the compiler, but not yet run. The same holds
+for [starting programs](#starting-programs), which needs a share.
+
 A program that [loads a library while running](LANGUAGE.md#libraries-loaded-while-running)
 reads the library files through the same file system. A host that provides files
 itself gets one `ReadFile` request per file, as for any other read.
@@ -86,6 +104,36 @@ nxvm run --allow-connect https://example.com:443 app.nxb
 A permission is `scheme://host:port` or `scheme://host:first-last`. The scheme is
 one of `http`, `https`, `ws`, `wss`, `tcp`, `udp`, `tls`, `ssh`, `webrtc`, `dns`.
 The host is a name, `*.name` for subdomains, an IP address or a CIDR block.
+
+## Starting programs
+
+`std/process` can only start a program file that lies in a native folder or file
+the host has shared:
+
+```bash
+nxvm run --share-dir ./tools:/tools:ro app.nxb
+```
+
+Here the program calls `process::Start("/tools/convert", ...)`. In `full` mode the
+rest of the file system stays reachable for the file functions, but `Start` still
+needs such a share. A link in the shared folder that leads outside of it is
+refused.
+
+- The program runs in its own folder, with exactly the arguments given, without a
+  shell.
+- It gets the environment variables the Nexa program sees at that moment, see
+  [Arguments and environment variables](#arguments-and-environment-variables).
+- At most 16 started programs run at the same time.
+- When nxvm ends, or the Nexa program can no longer reach a process, nxvm ends it.
+- `--disable-feature process` switches the package off.
+
+**A started program is not sandboxed.** It runs with the rights of the user who
+started nxvm and can do whatever that user can. Share only folders whose programs
+you trust.
+
+A VM embedded through the C API, Go or WebAssembly has no process provider: `Start`
+fails. A Rust host can call `Vm::register_process_provider(true)` and answer the
+requests itself, as `nxvm` does.
 
 ## Native service functions
 
@@ -108,12 +156,66 @@ function and a grant, for example `--grant '@app=0x0001:0x0002:Connect@1.0'`.
 from the `nsi` directory next to the executable. A module is a shared library that
 exports `nexa_nsi_v1`, specified in [include/nexa/nsi.h](../include/nexa/nsi.h).
 
+### Modules built into nxvm
+
+The same module source can also be linked into `nxvm` itself. Name the modules in
+`NEXA_EMBED_NSI` when building it, as `name=file` separated by `;`:
+
+```bash
+NEXA_EMBED_NSI="camera=nsi/camera.c;sensor=nsi/libsensor.a" cargo build --release -p nexa-vm
+```
+
+- A `.c` file is compiled with `-DNEXA_NSI_EMBED=name`. With it, `nsi.h` renames
+  `nexa_nsi_v1` to `nexa_nsi_v1_name` and does not export it, so several modules fit
+  into one executable. The source of a module stays the same for both variants; only
+  its other global symbols must not collide.
+- A static archive (`.a`, `.lib`) must have been compiled that way.
+- A name consists of `a`–`z`, digits and `_` and starts with a letter. Relative
+  paths start at the source folder.
+- Built-in modules are registered first, then those of the `nsi` directory. A
+  function that two modules provide stops the start, as with two files.
+- Their contracts and grants are the same as for a loaded module. Without
+  `NEXA_EMBED_NSI` nothing changes. It is not available for WebAssembly.
+
 A display library for graphical applications is specified in
 [include/nexa/ndi.h](../include/nexa/ndi.h). `nxvm run` needs one to show an NX#
 view; without it use `ui-preview`.
 
 > Native service and display modules are ordinary native code with the rights of
 > the process. Load only modules you trust.
+
+## Dynamic data
+
+Programs compiled with a [dynamic data section](LANGUAGE.md#dynamic-data) read it
+themselves. Changing it is a native service of the host. `nxvm` provides it for
+the program file it runs; a program declares it like this:
+
+```nexa
+#registry
+	0x4E58:0x0001 WriteChunk@1.0 (int, byte[]) -> error = WriteChunk
+	0x4E58:0x0001 DeleteChunk@1.0 (int) -> error = DeleteChunk
+#end
+```
+
+| Function | |
+|---|---|
+| `WriteChunk(id, data)` | Creates the chunk, or replaces its whole content. |
+| `DeleteChunk(id)` | Removes the chunk; its ID is free again. An `error` if it does not exist. |
+
+- Like every native service it needs a grant, for example
+  `--grant '@app=0x4E58:0x0001:WriteChunk@1.0' --grant '@app=0x4E58:0x0001:DeleteChunk@1.0'`.
+- The section is changed in memory and then written back into the program file as
+  a whole; the rest of the file stays byte for byte the same. The file is replaced
+  only after it was written completely. It is not written through the file system
+  of the VM, so its shares do not apply.
+- If the new content does not fit into the size of the section, the result is an
+  `error` and the old chunk stays. A damaged section is started anew by the first
+  write.
+- A standalone executable cannot change its section: both functions give an `error`.
+- After a successful call, `HasChunk` and `ReadChunk` see the new content.
+- In the browser no such service exists; a web host that wants one provides its own
+  under this contract and decides where the data goes. There `ReadChunk` keeps
+  seeing the data the program was loaded with.
 
 ## Text input and output
 
@@ -163,7 +265,7 @@ nxvm run --disable-feature network --disable-feature fs app.nxb
 
 A disabled feature is checked when the program is loaded and when it runs. Names
 are capability names such as `fs`, `fs.full`, `network`, `network.full`, `fetch`,
-`websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `nsi`, `ndi`, `dynlibs`,
+`websocket`, `webrtc`, `tcp`, `udp`, `tls`, `ssh`, `dns`, `process`, `nsi`, `ndi`, `dynlibs`,
 `assembly`, `resources`, `async`, `await`, `events`, `generics`, `interfaces` and
 `methods`. `dynlibs` concerns libraries that come from outside the program file; those
 [inside it](COMPILING.md#static-libraries-nxa) keep working. With `dynlibs`

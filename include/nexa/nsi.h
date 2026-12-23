@@ -7,7 +7,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#if defined(_WIN32)
+/* Built with -DNEXA_NSI_EMBED=name the provider is linked into nxvm itself:
+ * nexa_nsi_v1 becomes nexa_nsi_v1_name and is not exported, so several
+ * embedded providers can coexist. The same source builds both variants. */
+#if defined(NEXA_NSI_EMBED)
+#define NEXA_NSI_JOIN_(a, b) a##b
+#define NEXA_NSI_JOIN(a, b) NEXA_NSI_JOIN_(a, b)
+#define nexa_nsi_v1 NEXA_NSI_JOIN(nexa_nsi_v1_, NEXA_NSI_EMBED)
+#define NEXA_NSI_EXPORT
+#elif defined(_WIN32)
 #define NEXA_NSI_EXPORT __declspec(dllexport)
 #elif defined(__GNUC__) || defined(__clang__)
 #define NEXA_NSI_EXPORT __attribute__((visibility("default")))

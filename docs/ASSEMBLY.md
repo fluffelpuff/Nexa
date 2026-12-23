@@ -78,6 +78,18 @@ A context member function takes the context as its first argument. A function
 belongs to at most one context or virtual stack, is listed there once and is not
 exported. `Name@1.0` gives a context, stack or native service a version.
 
+In a library, a `[version ...]` line directly above an exported function sets its
+public name and version, as in [NX++](LANGUAGE.md#versions-of-exports):
+
+```
+[version 1.0]
+export fn Add(int, int) -> int { LoadLocal 0; LoadLocal 1; Add int; Return; }
+[version Add@2.0 default]
+export fn AddV2(int, int) -> int { LoadLocal 0; LoadLocal 1; Add int; Return; }
+```
+
+Only functions take such a line here; `[variants ...]` does not exist in NexaAssembly.
+
 Arguments are the first locals. Every instruction ends with `;`. Jump targets are
 instruction numbers, counted from 0. A backward jump is only possible with
 `LoopBack` to a `LoopEnter`.
@@ -97,6 +109,7 @@ instruction numbers, counted from 0. A backward jump is only possible with
 | Contexts | `ContextCreate`, `ContextLoad`, `ContextStore`, `ContextFunctionRef`, `CallContext`, `AwaitContext` |
 | Virtual stacks | `VStackCreate`, `VStackSetBudget`, `VStackStart`, `VStackStatus`, `VStackCancel`, `VStackYield`, `VStackSuspend`, `VStackResume`, `VStackJoin`, `VStackFunctionRef` |
 | Features | `Feature id, hex`, `RestrictOpcode`, `Info QUERY` |
+| Dynamic data | `HasChunk`, `ReadChunk` (chunk ID on the stack) |
 
 Data contexts and virtual stacks have no syntax in NX# or NX++; they are declared
 here. The same instructions can be used inside `#opcode` blocks of NX sources,

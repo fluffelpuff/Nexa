@@ -17,6 +17,9 @@ mod network_host;
 #[cfg(feature = "runtime-cli")]
 #[path = "nsi_loader.rs"]
 mod nsi_loader;
+#[cfg(feature = "runtime-cli")]
+#[path = "process_host.rs"]
+mod process_host;
 #[cfg(all(feature = "runtime-cli", feature = "without-ndi"))]
 mod ndi_loader {
     use super::nsi_loader::Providers;
@@ -180,6 +183,8 @@ fn run() -> Result<()> {
     #[cfg(feature = "compiler-cli")]
     let mut static_library = false;
     #[cfg(feature = "compiler-cli")]
+    let mut dynamic_data: Option<u64> = None;
+    #[cfg(feature = "compiler-cli")]
     let mut standalone = false;
     #[cfg(feature = "compiler-cli")]
     let mut standalone_target: Option<String> = None;
@@ -264,6 +269,17 @@ fn run() -> Result<()> {
                 locked = true;
             }
             "--library" => library = true,
+            #[cfg(feature = "compiler-cli")]
+            "--dynamic-data" => {
+                if command != "compile" || dynamic_data.is_some() {
+                    return Err("--dynamic-data is only valid once for compile".into());
+                }
+                let size = args.next().ok_or("missing dynamic data size")?;
+                dynamic_data = Some(
+                    size.parse()
+                        .map_err(|_| format!("invalid dynamic data size: {size}"))?,
+                );
+            }
             #[cfg(feature = "compiler-cli")]
             "--static-library" => {
                 if command != "compile" || static_library {
@@ -540,6 +556,7 @@ fn run() -> Result<()> {
             _ => Some(Environment::of_process(|_| true)?),
         })?;
         network_host::register(vm)?;
+        vm.register_process_provider(true);
         if let Some(mode) = &net_mode {
             vm.set_network_mode(nexa::network::NetworkMode::parse(mode)?)?;
         }
@@ -843,6 +860,13 @@ fn run() -> Result<()> {
             } else {
                 nexa::static_link::link(&m, &libs, &static_libs)?
             };
+            let bytes = match dynamic_data {
+                Some(_) if library => {
+                    return Err("--dynamic-data is only valid for programs".into())
+                }
+                Some(size) => binary::dynamic_section::enable(&bytes, size)?,
+                None => bytes,
+            };
             let bytes = if let Some(target) = standalone_target.as_deref().filter(|_| standalone) {
                 libs.retain(|(path, _)| !static_libs.contains(path));
                 standalone_elf::compile(target, &bytes, &libs)?
@@ -977,6 +1001,9 @@ fn run() -> Result<()> {
                 "console" => {
                     let mut providers =
                         nsi_loader::Providers::load(nsi_dir.as_deref(), &mut registry)?;
+                    // A standalone program has no program file of its own to change.
+                    #[cfg(not(feature = "payload-cli"))]
+                    providers.set_program_file(Path::new(&positional[0]));
                     console::run(
                         &bytes,
                         &libs,
@@ -1052,6 +1079,9 @@ fn run() -> Result<()> {
                     };
                     let mut providers =
                         nsi_loader::Providers::load(nsi_dir.as_deref(), &mut registry)?;
+                    // A standalone program has no program file of its own to change.
+                    #[cfg(not(feature = "payload-cli"))]
+                    providers.set_program_file(Path::new(&positional[0]));
                     let program = execution_host::link_application(&bytes, &libs, &registry)?;
                     #[cfg(feature = "vmscript")]
                     let foreign = program.has_foreign_bindings();

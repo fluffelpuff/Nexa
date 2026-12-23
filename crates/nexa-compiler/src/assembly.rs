@@ -243,6 +243,8 @@ const OPCODE_NAMES: &[&str] = &[
     "Feature",
     "RestrictOpcode",
     "Info",
+    "HasChunk",
+    "ReadChunk",
 ];
 fn feature_id(p: &mut Parser) -> Result<u16> {
     u16::try_from(number(p)?).map_err(|_| "feature ID out of range".into())
@@ -551,6 +553,8 @@ impl Assembly<'_> {
             "RangeValue" => RangeValue,
             "ErrorNew" => ErrorNew,
             "ErrorMessage" => ErrorMessage,
+            "HasChunk" => HasChunk,
+            "ReadChunk" => ReadChunk,
             "RefEqual" => RefEqual,
             "CallIndirect" => CallIndirect,
             "AwaitIndirect" => AwaitIndirect,
@@ -771,7 +775,10 @@ impl Assembly<'_> {
             if network.is_some_and(|op| !op.build_enabled()) {
                 return Err("network operation disabled by build profile".into());
             }
-            let asynchronous = awaited && network.is_some();
+            if nexa::process_contract::ProcOp::from_id(target).is_some_and(|op| !op.build_enabled()) {
+                return Err("processes disabled by build profile".into());
+            }
+            let asynchronous = awaited && stdlib::external(target);
             Import {
                 id: Id::symbol(
                     &format!("stdlib-import:{path}:{name}"),
@@ -794,7 +801,10 @@ impl Assembly<'_> {
     /// Reads the declarations at the start of one source.
     fn prologue(&mut self, p: &mut Parser) -> Result<()> {
         loop {
-            if p.word("registry") {
+            if p.peek() == &Tok::Sym("[") {
+                // `[version ...]` above the next exported declaration, as in NX++.
+                p.export_attributes(&mut self.declarations)?;
+            } else if p.word("registry") {
                 p.nsi_registry(&mut self.declarations, true)?;
             } else if p.word("import") {
                 p.import_entry(&mut self.declarations)?;
@@ -837,7 +847,9 @@ impl Assembly<'_> {
         resolved_types: &BTreeMap<String, Type>,
     ) -> Result<()> {
         while p.peek() != &Tok::End {
-            if p.word("state") {
+            if p.peek() == &Tok::Sym("[") {
+                p.export_attributes(&mut self.declarations)?;
+            } else if p.word("state") {
                 let name = p.name()?;
                 let initial = if p.sym("=") {
                     literal(p, &self.declarations.types)?
@@ -1016,6 +1028,10 @@ pub fn compile_for_target(
         Type::Reference(ReferenceType::WebRtcDataChannel),
     )?;
     a.declare_type(
+        "process.Process".into(),
+        Type::Reference(ReferenceType::Process),
+    )?;
+    a.declare_type(
         "ssh.Connection".into(),
         Type::Reference(ReferenceType::SshConnection),
     )?;
@@ -1125,6 +1141,13 @@ pub fn compile_for_target(
             return Err("conflicting assembly NSI alias".into());
         }
     }
+    let contracts = super::export_contracts(&a.declarations, library)?;
+    if !contracts.types.is_empty()
+        || !contracts.components.is_empty()
+        || !contracts.interface_variants.is_empty()
+    {
+        return Err("in NexaAssembly, [version] belongs above exported functions".into());
+    }
     if library {
         a.module.function_exports = a
             .module
@@ -1133,6 +1156,7 @@ pub fn compile_for_target(
             .filter(|f| f.exported)
             .map(FunctionExport::initial)
             .collect();
+        crate::export_config::apply(&mut a.module, &contracts.functions)?;
     }
     a.module.execution.disabled_features = super::compiler_profile(&[])?;
     a.module.execution.source_features = Some(features::SOURCE_ASSEMBLY);

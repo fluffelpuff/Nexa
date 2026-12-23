@@ -48,7 +48,7 @@ backend-url = ["nexa/backend-url"]
 backend-uuid = ["nexa/backend-uuid"]
 backend-unicode = ["nexa/backend-unicode"]
 compiler-cli = ["dep:toml"]
-# Not part of Nexa 1.0.0 Beta 1; required in addition to a language feature.
+# Not part of Nexa 1.0.0 Beta 2; required in addition to a language feature.
 vmscript = ["nexa/vmscript"]
 scriptrun-python = []
 scriptrun-nodejs = []

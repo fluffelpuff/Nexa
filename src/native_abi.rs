@@ -1,7 +1,7 @@
 //! Target-independent layout contract for Nexa's future native execution engines.
 //! Guest layout is independent of Rust's in-memory enum representation.
 //! No native entry point or unchecked address is exposed by this module.
-// Parts of this module serve only the native backend, which Beta 1 does not compile.
+// Parts of this module serve only the native backend, which Beta 2 does not compile.
 #![cfg_attr(not(feature = "native-execution"), allow(dead_code))]
 use crate::{EnumBase, Result, Signature, Type};
 

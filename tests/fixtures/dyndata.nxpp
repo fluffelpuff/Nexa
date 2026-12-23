@@ -1,0 +1,46 @@
+#registry
+	0x4E58:0x0001 WriteChunk@1.0 (int, byte[]) -> error = WriteChunk
+	0x4E58:0x0001 DeleteChunk@1.0 (int) -> error = DeleteChunk
+#end
+
+fn Main() {}
+
+export fn Size(int id) int {
+	byte[] data, error err = ReadChunk(id);
+	if err != nil {
+		return -1;
+	}
+	return len(data);
+}
+
+export fn Has(int id) bool {
+	return HasChunk(id);
+}
+
+export fn Problem(int id) string {
+	byte[] data, error err = ReadChunk(id);
+	if err == nil {
+		return "none";
+	}
+	return errorMessage(err);
+}
+
+export fn Write(int id, int size) string {
+	byte[] data = byte[]{};
+	for int i = 0; i < size; i = i + 1 {
+		data = append(data, byte(i % 256));
+	}
+	error err = WriteChunk(id, data);
+	if err != nil {
+		return errorMessage(err);
+	}
+	return "ok";
+}
+
+export fn Delete(int id) string {
+	error err = DeleteChunk(id);
+	if err != nil {
+		return errorMessage(err);
+	}
+	return "ok";
+}

@@ -184,6 +184,21 @@ impl Launch {
         Ok(())
     }
 
+    /// The environment as the program sees it now, for a program it starts. Empty
+    /// when the environment is switched off.
+    pub(crate) fn environment_map(&self) -> Result<Value> {
+        let mut pairs = Vec::new();
+        if let Some(environment) = &self.environment {
+            let mut names: Vec<_> = environment.names().cloned().collect();
+            names.sort();
+            for name in names {
+                let value = environment.get(&name).cloned().unwrap_or_default();
+                pairs.push(Value::String(name));
+                pairs.push(Value::String(value));
+            }
+        }
+        Value::make(Type::Map(Arc::new(Type::String), Arc::new(Type::String)), pairs)
+    }
     pub(crate) fn set_environment(&mut self, environment: Option<Environment>) -> Result<()> {
         if self.environment_used {
             return Err("the program has already used its environment".into());

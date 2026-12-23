@@ -1,5 +1,5 @@
 //! VM-owned opaque reference allocations and iterative tracing.
-// Parts of this module serve only the native backend, which Beta 1 does not compile.
+// Parts of this module serve only the native backend, which Beta 2 does not compile.
 #![cfg_attr(not(feature = "native-execution"), allow(dead_code))]
 use super::{LiveReference, ReferenceType, Type, Value};
 use crate::native_abi::storage::Storage;
@@ -957,6 +957,8 @@ impl ReferenceArena {
             "TLS connection"
         } else if ty == ReferenceType::UdpSocket {
             "UDP socket"
+        } else if ty == ReferenceType::Process {
+            "process"
         } else {
             "TCP connection"
         };
@@ -967,6 +969,13 @@ impl ReferenceArena {
             [Value::Int(token)] if *token > 0 => Ok(*token),
             _ => Err(format!("invalid {label}")),
         }
+    }
+    /// Tokens of the processes that a live reference still names.
+    pub(crate) fn process_tokens(&self) -> impl Iterator<Item = i64> + '_ {
+        self.allocations.values().filter_map(|entry| match entry.values.as_slice() {
+            [Value::Int(token)] if entry.ty == ReferenceType::Process => Some(*token),
+            _ => None,
+        })
     }
     pub(crate) fn network_tokens(&self) -> impl Iterator<Item = i64> + '_ {
         self.allocations.values().filter_map(|entry| {

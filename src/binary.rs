@@ -2,6 +2,7 @@
 #[cfg(all(feature = "runtime", not(target_arch = "wasm32")))]
 pub(crate) mod bridge;
 mod code_section;
+pub mod dynamic_section;
 mod execution_section;
 mod file_section;
 mod foreign_section;
@@ -110,12 +111,14 @@ pub fn opcode_tag(op: &Op) -> u8 {
         Op::Feature(..) => 83,
         Op::RestrictOpcode(..) => 84,
         Op::Info(..) => info::OPCODE,
+        Op::HasChunk => 86,
+        Op::ReadChunk => 87,
     }
 }
 
 /// Validates a regular opcode tag; reserved holes are not instructions.
 pub fn is_opcode_tag(tag: u8) -> bool {
-    matches!(tag, 0..=44 | 46..=51 | 53..=85)
+    matches!(tag, 0..=44 | 46..=51 | 53..=87)
 }
 
 /// NXBC encoder accumulating bytes within the available address space.
@@ -281,6 +284,7 @@ impl Writer {
                         ReferenceType::SshChannel => self.byte(31),
                         ReferenceType::WebRtcPeerConnection => self.byte(32),
                         ReferenceType::WebRtcDataChannel => self.byte(33),
+                        ReferenceType::Process => self.byte(34),
                         ReferenceType::StructInstance(owner) => {
                             self.byte(18);
                             pending.push(Step::Type(owner));
@@ -647,6 +651,8 @@ impl Writer {
             }
             ErrorNew => (43, None),
             ErrorMessage => (44, None),
+            HasChunk => (86, None),
+            ReadChunk => (87, None),
             ScheduleTimer(i) => {
                 self.byte(53);
                 self.id(i);
@@ -1100,6 +1106,7 @@ impl<'a> Reader<'a> {
                     31 => completed = Some(Type::Reference(ReferenceType::SshChannel)),
                     32 => completed = Some(Type::Reference(ReferenceType::WebRtcPeerConnection)),
                     33 => completed = Some(Type::Reference(ReferenceType::WebRtcDataChannel)),
+                    34 => completed = Some(Type::Reference(ReferenceType::Process)),
                     18 => {
                         frames.push(Frame::StructInstance);
                         next_tag = Some(self.byte()?);
@@ -1713,6 +1720,8 @@ impl<'a> Reader<'a> {
                 RestrictOpcode(target, mode)
             }
             info::OPCODE => Info(info::InfoQuery::from_id(self.byte()?)?),
+            86 => HasChunk,
+            87 => ReadChunk,
             _ => return Err("unknown opcode".into()),
         })
     }
@@ -3211,6 +3220,8 @@ mod system_opcode_tests {
             ),
             (85, Op::Info(info::InfoQuery::VMVersion), vec![1]),
             (85, Op::Info(info::InfoQuery::OpcodeRestriction), vec![27]),
+            (86, Op::HasChunk, vec![]),
+            (87, Op::ReadChunk, vec![]),
         ];
         for (tag, op, immediate) in cases {
             assert_eq!(opcode_tag(&op), tag);
@@ -3227,7 +3238,7 @@ mod system_opcode_tests {
                 assert!(reader.op().is_err());
             }
         }
-        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 84);
+        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 86);
         for query in info::QUERIES {
             let mut writer = Writer::message(Vec::new());
             writer.op(Op::Info(*query)).unwrap();

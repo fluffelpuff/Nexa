@@ -5,8 +5,11 @@ use std::{
     sync::Arc,
 };
 use FsOp::*;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
 #[path = "filesystem_unix.rs"]
+mod restricted_native;
+#[cfg(windows)]
+#[path = "filesystem_windows.rs"]
 mod restricted_native;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -32,6 +35,11 @@ pub trait FileSystemProvider: Send + Sync {
         true
     }
     fn call(&mut self, op: FsOp, args: &[Value]) -> Result<Value>;
+    /// The real path of the program file at `path` (relative to the mount), which
+    /// `std/process` may start. Only native shares have one.
+    fn program(&self, _path: &str) -> Result<std::path::PathBuf> {
+        Err("only programs in a shared native folder can be started".into())
+    }
 }
 const ALL: u32 = (1 << 18) - 1;
 /// One byte more than the memory budget allows, so that a larger file is refused before
@@ -436,6 +444,23 @@ impl Vfs {
             }
         }
     }
+    /// The real path of a program file that lies in a shared native folder or is a
+    /// shared native file. Native access in full mode alone is not enough.
+    pub(crate) fn program(&self, path: &str) -> Result<std::path::PathBuf> {
+        if self.mode == FsMode::Disabled {
+            return Err("filesystem disabled".into());
+        }
+        let path = normalize(path)?;
+        let root = self
+            .locate(&path)
+            .ok_or("the program is not in a shared folder")?;
+        match &self.mounts[&root].provider {
+            Backend::Local(provider) => provider.program(relative(&root, &path).unwrap_or("")),
+            Backend::External { .. } => {
+                Err("only programs in a shared native folder can be started".into())
+            }
+        }
+    }
     pub(crate) fn merge_response(&self, token: u64, value: Value) -> Result<Value> {
         if let Some((t, names)) = &self.pending_listing {
             if *t == token {
@@ -672,25 +697,29 @@ impl FileSystemProvider for MemoryProvider {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub struct NativeProvider {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
     restricted: Option<restricted_native::RestrictedNative>,
+    /// The shared folder or file, as the host gave it, with links resolved.
+    shared: Option<std::path::PathBuf>,
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeProvider {
     fn full() -> Self {
         Self {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
             restricted: None,
+            shared: None,
         }
     }
     pub fn shared(path: &std::path::Path, file: bool) -> Result<Self> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
         {
             Ok(Self {
                 restricted: Some(restricted_native::RestrictedNative::new(path, file)?),
+                shared: Some(std::fs::canonicalize(path).map_err(|e| e.to_string())?),
             })
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows)))]
         {
             let _ = (path, file);
             Err("restricted native shares require a secure native provider on this platform".into())
@@ -699,13 +728,34 @@ impl NativeProvider {
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl FileSystemProvider for NativeProvider {
+    fn program(&self, path: &str) -> Result<std::path::PathBuf> {
+        let root = self
+            .shared
+            .as_ref()
+            .ok_or("only programs in a shared native folder can be started")?;
+        let real = if path.is_empty() {
+            root.clone()
+        } else {
+            root.join(path)
+        }
+        .canonicalize()
+        .map_err(|e| format!("program: {e}"))?;
+        // A link inside the share must not lead to a program outside of it.
+        if !real.starts_with(root) {
+            return Err("the program lies outside the shared folder".into());
+        }
+        if !real.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("the program is not a file".into());
+        }
+        Ok(real)
+    }
     fn call(&mut self, op: FsOp, a: &[Value]) -> Result<Value> {
         use std::{
             fs,
             io::{Read, Seek, SeekFrom, Write},
             time::UNIX_EPOCH,
         };
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", windows))]
         if let Some(provider) = &self.restricted {
             return provider.call(op, a);
         }

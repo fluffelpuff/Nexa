@@ -21,7 +21,7 @@ crate-type = ["rlib"]
 [features]
 default = ["runtime", "stdlib-backends"]
 runtime = []
-# Not part of Nexa 1.0.0 Beta 1. The sources stay in the tree but are only
+# Not part of Nexa 1.0.0 Beta 2. The sources stay in the tree but are only
 # compiled when one of these features is requested explicitly.
 vmscript = []
 native-execution = []
@@ -157,8 +157,11 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = "0.2.16"
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))'.dependencies]
 libc = "0.2.190"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
 nexa-compiler = { path = "crates/nexa-compiler", default-features = false }

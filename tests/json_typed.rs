@@ -75,7 +75,7 @@ fn typed_catalog_is_reserved_and_independent() {
         assert!(contracts::parse(&format!("function {id} demo Fake int int")).is_err());
         assert!(stdlib::typed_signature(id, &Type::Int).is_ok());
     }
-    assert_eq!(ids.len(), 575);
+    assert_eq!(ids.len(), 582);
     assert!(stdlib::typed_signature(Id::new(1).unwrap(), &Type::Int).is_err());
     assert!(stdlib::typed_signature(id("Encode"), &Type::Error).is_err());
     assert!(stdlib::typed_signature(id("Decode"), &optional(optional(Type::Int))).is_err());
