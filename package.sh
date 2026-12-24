@@ -122,7 +122,7 @@ archive() {
   if [[ "$triple" == *windows* ]]; then
     (cd "$work/archive" && zip -qrX "$work/out/$name.zip" "$name")
   else
-    tar -C "$work/archive" --uid 0 --gid 0 --uname root --gname root -czf "$work/out/$name.tar.gz" "$name"
+    tar -C "$work/archive" --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root -czf "$work/out/$name.tar.gz" "$name"
   fi
 }
 for triple in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu \
