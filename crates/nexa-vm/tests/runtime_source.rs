@@ -54,6 +54,7 @@ fn fixture_module(language: ForeignLanguage, entry: &str, files: &[(&str, &str)]
     Module {
         language: Language::PlusPlus,
         library: false,
+        jit: false,
         identity: None,
         library_version: None,
         dependency_versions: Default::default(),

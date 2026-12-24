@@ -280,6 +280,13 @@ pub(crate) fn verify_with_contained(m: &Module, contained: &BTreeSet<&str>) -> R
         total = total.checked_add(f.code.len()).ok_or("code overflow")?;
         verify_function(m, f, |_, _| {}).map_err(|e| format!("{}: {e}", f.name))?;
     }
+    // A function marked for the JIT must be one the JIT can translate.
+    for (index, f) in m.functions.iter().enumerate() {
+        if crate::jit_analysis::marked(m, index) {
+            crate::jit_analysis::check(m, index)
+                .map_err(|e| format!("{}: #jit code cannot be translated: {e}", f.name))?;
+        }
+    }
     if !m.library {
         match m.language {
             Language::Sharp => {
@@ -1238,6 +1245,12 @@ fn verify_function(
                 }
                 next.clear();
             }
+            JitMark => {
+                if !s.is_empty() {
+                    return Err("JitMark needs an empty operand stack".into());
+                }
+            }
+            JitEnd => {}
             op if crate::execution::uses_opcode(&op) => {
                 crate::execution::check(m, f, &op, &mut s)?;
             }

@@ -110,6 +110,7 @@ instruction numbers, counted from 0. A backward jump is only possible with
 | Virtual stacks | `VStackCreate`, `VStackSetBudget`, `VStackStart`, `VStackStatus`, `VStackCancel`, `VStackYield`, `VStackSuspend`, `VStackResume`, `VStackJoin`, `VStackFunctionRef` |
 | Features | `Feature id, hex`, `RestrictOpcode`, `Info QUERY` |
 | Dynamic data | `HasChunk`, `ReadChunk` (chunk ID on the stack) |
+| JIT | `JitMark` (start of code for the [JIT](TOOLS.md#jit); empty operand stack), `JitEnd` (its end; without it the code reaches to the end of the function). A module with `JitMark` gets the JIT flag. |
 
 Data contexts and virtual stacks have no syntax in NX# or NX++; they are declared
 here. The same instructions can be used inside `#opcode` blocks of NX sources,

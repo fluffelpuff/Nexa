@@ -71,6 +71,7 @@ mod tests {
             methods: vec![],
         };
         Module {
+            jit: false,
             language: Language::PlusPlus,
             library: true,
             identity: Some("demo/library".into()),
@@ -124,6 +125,7 @@ mod tests {
         let code = std::mem::take(&mut w.0);
         let payload = finish(metadata, w.1.take().unwrap()).unwrap();
         let header = nxbf::Header {
+            jit: false,
             library: true,
             has_ui: false,
         };

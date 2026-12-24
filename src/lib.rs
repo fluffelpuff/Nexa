@@ -6,6 +6,7 @@ pub mod execution;
 pub mod features;
 pub mod foreign;
 pub mod info;
+pub mod jit_analysis;
 pub mod native_abi;
 pub use features::{RestrictionMode, RestrictionTarget};
 pub mod contracts;
@@ -195,6 +196,13 @@ pub enum Op {
     HasChunk,
     /// Pops a chunk ID and pushes `(byte[], error)` with the chunk's bytes.
     ReadChunk,
+    /// Starts code marked for the JIT (`#jit`); the operand stack is empty. The
+    /// code up to the next `JitEnd`, or to the end of the function, is translated
+    /// to machine code when the module's JIT flag is set and the host has a JIT.
+    /// Changes no value.
+    JitMark,
+    /// Ends code marked for the JIT. Changes no value.
+    JitEnd,
 }
 /// Decoded function declaration and instruction body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -352,6 +360,9 @@ pub struct Module {
     pub language: Language,
     /// Whether this module is a linkable library.
     pub library: bool,
+    /// JIT flag of the module: the VM translates the functions marked with
+    /// `JitMark`. Without it they run in the interpreter.
+    pub jit: bool,
     /// Canonical module identity, required for libraries and absent for applications.
     pub identity: Option<String>,
     /// Release version of a library; absent for executables.

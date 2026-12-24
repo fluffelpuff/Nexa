@@ -1,5 +1,6 @@
 //! Host target and scoped native execution boundary. Only explicitly opted-in,
 //! verified straight-line CPU leaves have a raw entry; other code stays gated.
+use super::native_code_pages as pages;
 use super::security::{Restrictions, SecurityContext};
 use super::{
     memory, NativeCallContext, NativeEntry, NativeExecutionFault, NativeOutcome, StackBudget,
@@ -9,8 +10,6 @@ use crate::native_abi::storage::CallStorage;
 use crate::native_abi::{call_layout, machine_inline_type, Shape};
 use crate::Result;
 use crate::{Op, Signature};
-#[path = "native_code_pages.rs"]
-mod pages;
 
 /// CPU backend required for native execution on the current host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

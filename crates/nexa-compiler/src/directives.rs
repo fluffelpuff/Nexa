@@ -100,7 +100,8 @@ enum Warning {
 enum Kind {
     If,
     Switch(Option<Value>),
-    Hint,
+    /// `#jit` or `#aot`; an active `#jit` keeps the line of its directive.
+    Hint(Option<u32>),
 }
 struct Frame {
     kind: Kind,
@@ -263,6 +264,7 @@ pub(super) fn prepare(
     mut foreign: Option<&mut Vec<foreign::Block>>,
     wasm_target: bool,
     build: nexa::foreign::BuildFeatures,
+    jit_blocks: &mut Vec<(u32, u32)>,
 ) -> Result<String> {
     let expose = features::require_compiler_feature(disabled, "fs").is_ok();
     let mut stack = Vec::<Frame>::new();
@@ -417,7 +419,7 @@ pub(super) fn prepare(
                     no_arg(rest)?;
                     let frame = stack.last_mut().ok_or("unmatched directive alternative")?;
                     if frame.otherwise
-                        || matches!(&frame.kind, Kind::Hint)
+                        || matches!(&frame.kind, Kind::Hint(_))
                         || (name == "else") != matches!(&frame.kind, Kind::If)
                     {
                         return Err("misplaced directive alternative".into());
@@ -458,7 +460,10 @@ pub(super) fn prepare(
                 }
                 "end" => {
                     no_arg(rest)?;
-                    stack.pop().ok_or("unmatched #end")?;
+                    let frame = stack.pop().ok_or("unmatched #end")?;
+                    if let Kind::Hint(Some(start)) = frame.kind {
+                        jit_blocks.push((start, number as u32 + 1));
+                    }
                 }
                 "registry" | "dynlib" | "opcode" | "embed" => {
                     no_arg(rest)?;
@@ -508,14 +513,19 @@ pub(super) fn prepare(
                     ));
                 }
                 _ if !active(&stack) && !hints.contains(&number) => {}
-                // Nexa 1.0.0 Beta 2 has no JIT or AOT backend: accept the hints
-                // and emit ordinary bytecode. A block only needs its `#end`
-                // consumed; its content compiles as if the hint were absent.
+                // An active `#jit` block marks the functions declared in it; the
+                // compiler receives its lines. `#aot` has no backend yet: its
+                // content compiles as if the hint were absent.
                 "jit" | "aot" => {
+                    // Only what stands between `#jit` and `#end` is translated.
+                    if name == "jit" && active(&stack) && !hints.contains(&number) {
+                        return Err("#jit needs a matching #end".into());
+                    }
                     if hints.contains(&number) {
                         let parent = active(&stack);
+                        let start = (name == "jit" && parent).then_some(number as u32 + 1);
                         stack.push(Frame {
-                            kind: Kind::Hint,
+                            kind: Kind::Hint(start),
                             parent,
                             active: parent,
                             matched: true,

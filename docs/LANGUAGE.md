@@ -662,7 +662,8 @@ fn Main() {
 | `#error "text"`, `#warning "text"`, `#message "text"` | Diagnostics. |
 | `#diagnostic push`, `pop`, `warning`, `error`, `ignore` | How `#warning` is treated. |
 | `#dynlib ... #end`, `#dynlibl` | Functions of a library the program loads while it runs, see [below](#libraries-loaded-while-running). |
-| `#jit`, `#aot` | Accepted and ignored; ordinary bytecode is generated. |
+| `#jit ... #end` | Everything in the block becomes machine code, whole functions or statements in a body, see [JIT](TOOLS.md#jit). Code that cannot be translated is a compile error. |
+| `#aot` | Accepted and ignored; ordinary bytecode is generated. |
 
 ### Embedding files
 

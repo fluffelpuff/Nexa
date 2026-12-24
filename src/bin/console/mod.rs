@@ -963,6 +963,7 @@ mod tests {
             code,
         };
         let module = Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,
@@ -1162,6 +1163,7 @@ mod tests {
         }
         code.push(Op::Return);
         let module = Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,

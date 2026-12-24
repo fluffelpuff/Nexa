@@ -49,7 +49,7 @@ path = "src/nxldd.rs"
 required-features = ["runtime-cli"]
 
 [features]
-default = ["runtime-cli", "stdlib-backends"]
+default = ["runtime-cli", "stdlib-backends", "jit"]
 stdlib-backends = ["nexa/stdlib-backends"]
 backend-bigint = ["nexa/backend-bigint"]
 backend-regex = ["nexa/backend-regex"]
@@ -79,6 +79,7 @@ payload-cli = ["runtime-cli"]
 # Not part of Nexa 1.0.0 Beta 2; required in addition to a language feature.
 vmscript = ["nexa/vmscript"]
 native-execution = ["nexa/native-execution"]
+jit = ["nexa/jit"]
 scriptrun-python = []
 scriptrun-php = []
 scriptrun-nodejs = []

@@ -50,6 +50,7 @@ impl CodePages {
         Ok(mapping)
     }
 
+    #[cfg_attr(not(feature = "native-execution"), allow(dead_code))]
     pub(super) fn bytes(&self) -> &[u8] {
         let address = self.address.expect("released native code pages");
         // SAFETY: the owned mapping remains readable, immutable and alive
@@ -57,6 +58,7 @@ impl CodePages {
         unsafe { std::slice::from_raw_parts(address.as_ptr(), self.code_len) }
     }
 
+    #[cfg_attr(not(feature = "native-execution"), allow(dead_code))]
     pub(super) fn allocated_bytes(&self) -> usize {
         self.mapped_len
     }
@@ -79,6 +81,7 @@ impl CodePages {
 // leaves), and clear all other accessible guest GPRs.
 // A verified leaf cannot access the host stack or change the base registers.
 #[cfg(all(
+    feature = "native-execution",
     target_arch = "x86_64",
     target_os = "linux",
     target_pointer_width = "64"
@@ -131,6 +134,7 @@ nexa_cpu_leaf_enter:
 // x18 is cleared for the guest and restored. x26 receives the checked
 // byte offset (zero for ordinary leaves).
 #[cfg(all(
+    feature = "native-execution",
     target_arch = "aarch64",
     target_pointer_width = "64",
     any(target_os = "linux", target_os = "macos")
@@ -255,6 +259,7 @@ nexa_cpu_sync_icache:
 );
 
 #[cfg(all(
+    feature = "native-execution",
     target_pointer_width = "64",
     any(
         all(target_arch = "x86_64", target_os = "linux"),
@@ -288,6 +293,69 @@ impl CodePages {
         let address = self.address.ok_or("released native code pages")?;
         unsafe {
             nexa_cpu_leaf_enter(address.as_ptr(), input, output, offset);
+        }
+        Ok(())
+    }
+}
+
+// JIT entry boundary for macOS ARM64 (AAPCS64). Save the host's nonvolatile
+// registers and the frame record, bind x27 to the slot area and x28 to the
+// exit record, load the instruction allowance into x24 and clear the counter
+// x25. The generated code never touches SP, x18, x29 or x30 and returns with
+// RET after writing its exit record.
+#[cfg(all(feature = "jit", target_arch = "aarch64", target_os = "macos"))]
+std::arch::global_asm!(
+    r#"
+    .text
+    .p2align 2
+    .globl _nexa_jit_enter
+    .private_extern _nexa_jit_enter
+_nexa_jit_enter:
+    sub sp, sp, #112
+    stp x19, x20, [sp, #0]
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x27, x28, [sp, #64]
+    stp x29, x30, [sp, #80]
+    add x29, sp, #80
+    mov x27, x1
+    mov x28, x2
+    ldr x24, [x2, #8]
+    mov x25, xzr
+    blr x0
+    ldp x19, x20, [sp, #0]
+    ldp x21, x22, [sp, #16]
+    ldp x23, x24, [sp, #32]
+    ldp x25, x26, [sp, #48]
+    ldp x27, x28, [sp, #64]
+    ldp x29, x30, [sp, #80]
+    add sp, sp, #112
+    ret
+"#
+);
+
+#[cfg(all(feature = "jit", target_arch = "aarch64", target_os = "macos"))]
+impl CodePages {
+    /// Enter generated JIT code at `offset`. The caller must have verified the
+    /// code with the JIT profile, `offset` must be an entry the generator
+    /// recorded, `slots` must hold at least as many words as the code was
+    /// verified for, and `exit` must point at four writable words.
+    pub(super) unsafe fn invoke_jit(
+        &self,
+        offset: usize,
+        slots: *mut u64,
+        exit: *mut u64,
+    ) -> Result<()> {
+        extern "C" {
+            fn nexa_jit_enter(entry: *const u8, slots: *mut u64, exit: *mut u64);
+        }
+        let address = self.address.ok_or("released native code pages")?;
+        if offset >= self.code_len || offset % 4 != 0 {
+            return Err("invalid JIT entry offset".into());
+        }
+        unsafe {
+            nexa_jit_enter(address.as_ptr().add(offset), slots, exit);
         }
         Ok(())
     }

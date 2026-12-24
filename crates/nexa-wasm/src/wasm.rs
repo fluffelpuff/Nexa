@@ -1600,6 +1600,7 @@ export fn Unchecked() int {
                 code,
             };
         let module = Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,

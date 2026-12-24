@@ -20,9 +20,18 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
+#[cfg(feature = "jit")]
+mod jit;
 pub(crate) mod memory;
+#[cfg(any(
+    feature = "native-execution",
+    all(feature = "jit", target_arch = "aarch64", target_os = "macos")
+))]
+mod native_code_pages;
 #[cfg(feature = "native-execution")]
 mod native_execution;
+#[cfg(feature = "jit")]
+pub use jit::JitStatistics;
 pub(crate) mod security;
 #[cfg(feature = "native-execution")]
 pub use native_execution::{NativeMachineArchitecture, NativeMachineTarget};
@@ -149,6 +158,9 @@ struct Frame {
     bound_context: Option<Value>,
     deferred: Vec<Deferred>,
     loops: BTreeMap<u64, usize>,
+    // Where machine code may take over this frame.
+    #[cfg(feature = "jit")]
+    jit: jit::JitFrame,
     // Logical bytes of the frames and operands below this one, once measured.
     // Nothing below a frame changes while that frame exists.
     below: Option<usize>,
@@ -1309,6 +1321,8 @@ pub struct Vm {
     native_entries: BTreeMap<(usize, usize), NativeEntry>,
     #[cfg(feature = "native-execution")]
     native_code: Vec<native_execution::NativeCodeStorage>,
+    #[cfg(feature = "jit")]
+    jit: jit::JitState,
     #[cfg(not(feature = "without-fs"))]
     filesystem: crate::filesystem::Vfs,
     network: crate::network::Network,
@@ -1431,6 +1445,8 @@ impl Vm {
             native_entries: BTreeMap::new(),
             #[cfg(feature = "native-execution")]
             native_code: Vec::new(),
+            #[cfg(feature = "jit")]
+            jit: jit::JitState::default(),
             #[cfg(not(feature = "without-fs"))]
             filesystem: crate::filesystem::Vfs::new(),
             network: crate::network::Network::default(),
@@ -1490,6 +1506,8 @@ impl Vm {
         {
             vm.disable_features(&profile)?;
         }
+        #[cfg(feature = "jit")]
+        vm.jit_prepare();
         Ok(vm)
     }
 
@@ -1657,6 +1675,10 @@ impl Vm {
             if added.iter().any(|name| name == "network.full") {
                 self.network.restrict_connections();
             }
+        }
+        #[cfg(feature = "jit")]
+        if added.iter().any(|name| name == "jit") {
+            self.jit.disable();
         }
         self.disabled_features.extend(added);
         self.restricted_type_instructions.extend(restricted);
@@ -2057,6 +2079,10 @@ impl Vm {
         };
         if let CapabilityQuery::Named(name) = query {
             if !feature_allowed(name) {
+                return Ok(false);
+            }
+            #[cfg(feature = "jit")]
+            if name == "jit" && !self.jit.active() {
                 return Ok(false);
             }
         }
@@ -8277,6 +8303,8 @@ impl Vm {
             bound_context,
             deferred: vec![],
             loops: BTreeMap::new(),
+            #[cfg(feature = "jit")]
+            jit: jit::JitFrame::Interpreting,
             below: None,
         })
     }
@@ -8466,6 +8494,18 @@ impl Vm {
         }
         self.native_entries.insert(key, entry);
         Ok(())
+    }
+
+    /// Whether the program uses the JIT and this VM runs machine code for it.
+    pub(crate) fn jit_running(&self) -> bool {
+        #[cfg(feature = "jit")]
+        {
+            self.jit.active() && self.program.modules.iter().any(|m| m.jit)
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            false
+        }
     }
 
     #[cfg(feature = "native-execution")]
@@ -8782,6 +8822,17 @@ impl Vm {
                     NativeOutcome::Await => {}
                 }
                 continue;
+            }
+            #[cfg(feature = "jit")]
+            if t.frames.last().is_some_and(|frame| frame.jit.pending()) && self.jit.active() {
+                if let Some(outcome) = self.jit_step(t, roots)? {
+                    if let jit::JitOutcome::Returned(value) = outcome {
+                        if let Some(result) = Self::complete_frame(t, value, callback_depth)? {
+                            return Ok(result);
+                        }
+                    }
+                    continue;
+                }
             }
             // A restricted resumed frame uses its materialized interpreter state.
             // Do not discard the marker on a quantum pause before native re-entry.
@@ -9925,6 +9976,10 @@ impl Vm {
                     let count = frame.loops.get_mut(&i).ok_or("loop not entered")?;
                     *count = count.checked_add(1).ok_or("loop counter overflow")?;
                     frame.pc = crate::limits::position(i) + 1;
+                    #[cfg(feature = "jit")]
+                    if frame.jit != jit::JitFrame::Never && self.jit.active() {
+                        frame.jit = jit::JitFrame::BackEdge(frame.pc);
+                    }
                 }
                 Jump(i) => frame.pc = crate::limits::position(i),
                 JumpFalse(i) | JumpFalseBlock(i, _) => {
@@ -9932,6 +9987,16 @@ impl Vm {
                         frame.pc = crate::limits::position(i);
                     }
                 }
+                // Marks for the JIT; the interpreter has nothing to do. After
+                // `JitMark` machine code continues if the region was translated.
+                JitMark =>
+                {
+                    #[cfg(feature = "jit")]
+                    if frame.jit != jit::JitFrame::Never && self.jit.active() {
+                        frame.jit = jit::JitFrame::Resume(frame.pc);
+                    }
+                }
+                JitEnd => {}
                 Pop => {
                     pop(stack)?;
                 }
@@ -10843,6 +10908,7 @@ mod resource_budget_tests {
 
     fn reference_test_vm() -> Vm {
         let module = Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,
@@ -11051,6 +11117,7 @@ mod resource_budget_tests {
             }],
         };
         let module = Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,

@@ -246,6 +246,7 @@ mod tests {
     fn program() -> Vec<u8> {
         nxbf::encode(
             nxbf::Header {
+                jit: false,
                 library: false,
                 has_ui: false,
             },
@@ -322,6 +323,7 @@ mod tests {
         assert_eq!(read(&program()).unwrap(), None);
         let library = nxbf::encode(
             nxbf::Header {
+                jit: false,
                 library: true,
                 has_ui: false,
             },

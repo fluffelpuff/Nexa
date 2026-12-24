@@ -103,6 +103,7 @@ fn fixture_vm() -> (Vm, Configuration) {
     let module = Module {
         language: Language::PlusPlus,
         library: false,
+        jit: false,
         identity: None,
         library_version: None,
         dependency_versions: Default::default(),

@@ -33,7 +33,11 @@ impl Vm {
             VMVersion => Value::text(env!("CARGO_PKG_VERSION")),
             OperatingSystem => Value::text(std::env::consts::OS),
             Architecture => Value::text(std::env::consts::ARCH),
-            ExecutionMode => Value::text("interpreter"),
+            ExecutionMode => Value::text(if self.jit_running() {
+                "jit"
+            } else {
+                "interpreter"
+            }),
             ExecutionEnvironment => Value::text(if cfg!(target_arch = "wasm32") {
                 "wasm"
             } else {

@@ -245,6 +245,8 @@ const OPCODE_NAMES: &[&str] = &[
     "Info",
     "HasChunk",
     "ReadChunk",
+    "JitMark",
+    "JitEnd",
 ];
 fn feature_id(p: &mut Parser) -> Result<u16> {
     u16::try_from(number(p)?).map_err(|_| "feature ID out of range".into())
@@ -555,6 +557,8 @@ impl Assembly<'_> {
             "ErrorMessage" => ErrorMessage,
             "HasChunk" => HasChunk,
             "ReadChunk" => ReadChunk,
+            "JitMark" => JitMark,
+            "JitEnd" => JitEnd,
             "RefEqual" => RefEqual,
             "CallIndirect" => CallIndirect,
             "AwaitIndirect" => AwaitIndirect,
@@ -986,6 +990,7 @@ pub fn compile_for_target(
         libraries: libs,
         descriptor_names: BTreeSet::new(),
         module: Module {
+            jit: false,
             language: Language::PlusPlus,
             library,
             identity: identity.map(str::to_owned),
@@ -1161,6 +1166,12 @@ pub fn compile_for_target(
     }
     a.module.execution.disabled_features = super::compiler_profile(&[])?;
     a.module.execution.source_features = Some(features::SOURCE_ASSEMBLY);
+    // JIT is used as soon as a function is marked; the flag lets the VM translate them.
+    a.module.jit = a
+        .module
+        .functions
+        .iter()
+        .any(|f| f.code.iter().any(|op| matches!(op, Op::JitMark)));
     verifier::verify(&a.module)?;
     if wasm_target || cfg!(target_arch = "wasm32") {
         nexa::foreign::verify_wasm_graph(&a.module, &a.libraries)?;
@@ -1259,6 +1270,7 @@ pub(super) fn inline_instruction(g: &mut Generator<'_, '_>, source: &str) -> Res
         },
         descriptor_names: BTreeSet::new(),
         module: Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,

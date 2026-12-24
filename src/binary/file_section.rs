@@ -204,6 +204,7 @@ mod tests {
         for library in [false, true] {
             let bytes = nxbf::encode(
                 nxbf::Header {
+                    jit: false,
                     library,
                     has_ui: false,
                 },

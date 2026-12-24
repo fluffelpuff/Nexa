@@ -25,6 +25,9 @@ runtime = []
 # compiled when one of these features is requested explicitly.
 vmscript = []
 native-execution = []
+# Translates suitable functions to machine code at run time. Only macOS ARM64 has a
+# code generator; on every other target the interpreter runs unchanged.
+jit = ["runtime"]
 stdlib-backends = ["backend-bigint", "backend-regex", "backend-compression", "backend-hash", "backend-blake2", "backend-ripemd", "backend-blake3", "backend-subtle", "backend-bitcoin", "backend-wallet", "backend-ed25519", "backend-pqc", "backend-symmetric", "backend-kdf", "backend-ecc", "backend-rsa", "backend-jose", "backend-x25519", "backend-documents", "backend-xml", "backend-markdown", "backend-url", "backend-uuid", "backend-unicode"]
 backend-bigint = []
 backend-regex = ["dep:regex"]

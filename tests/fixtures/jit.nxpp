@@ -1,0 +1,36 @@
+@use(
+	convert,
+	info,
+	text,
+)
+
+/** Everything between #jit and #end becomes machine code: only int, byte, bool and float64 values. **/
+#jit
+	fn fib(int n) int {
+		if n < 2 {
+			return n;
+		}
+		return fib(n - 1) + fib(n - 2);
+	}
+
+	fn sum(int n) int {
+		int total = 0;
+		for int i = 0; i < n; i++ {
+			total = total + i % 7;
+		}
+		return total;
+	}
+#end
+
+fn Main() {
+	string mode = info::ExecutionMode();
+	int extra = 0;
+	/** Only this loop of Main is marked; the strings stay in the interpreter. **/
+	#jit
+		for int i = 0; i < 1000; i++ {
+			extra = extra + i;
+		}
+	#end
+	text::PrintLine(mode);
+	text::PrintLine(convert::IntToString(sum(200000) + fib(20) + extra));
+}

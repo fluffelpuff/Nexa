@@ -151,6 +151,13 @@ cargo run -p nexa-vm --example embed -- app.nxb
 A view needs `HostCapabilities { ui_enabled: true, .. }` and a renderer for the
 patches from `take_patches`.
 
+With the Cargo feature `jit` (a default feature; add it to `features` next to
+`default-features = false`), `Vm::new` translates the `#jit` code of every module
+with the JIT flag on macOS on ARM64. `vm.disable_features(&["jit".to_string()])`
+keeps that code in the interpreter. `jit_statistics()` counts translated functions
+and machine code runs. The [JIT section of TOOLS.md](TOOLS.md#jit) describes what
+can be translated.
+
 ## C
 
 The interface is [include/nexa/nexa.h](../include/nexa/nexa.h), which documents

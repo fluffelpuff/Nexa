@@ -8,6 +8,8 @@ pub const MAGIC: &[u8; 4] = b"NXBF";
 pub const HEADER_SIZE: usize = MAGIC.len() + 1;
 pub const IS_DYNLIB: u8 = 0x01;
 pub const HAS_UI: u8 = 0x02;
+/// The VM translates the functions marked with `JitMark`.
+pub const JIT: u8 = 0x04;
 pub const REQUIRED: u8 = 0x01;
 
 // Central registry of section names. Payload codecs will use these names.
@@ -36,11 +38,14 @@ pub const KNOWN_SECTIONS: &[&str] = &[
 pub struct Header {
     pub library: bool,
     pub has_ui: bool,
+    pub jit: bool,
 }
 
 impl Header {
     fn flags(self) -> u8 {
-        (if self.library { IS_DYNLIB } else { 0 }) | (if self.has_ui { HAS_UI } else { 0 })
+        (if self.library { IS_DYNLIB } else { 0 })
+            | (if self.has_ui { HAS_UI } else { 0 })
+            | (if self.jit { JIT } else { 0 })
     }
 
     fn profile(self) -> crate::Language {
@@ -56,12 +61,13 @@ impl Header {
             return Err("invalid NXBF magic".into());
         }
         let flags = r.byte()?;
-        if flags & !(IS_DYNLIB | HAS_UI) != 0 {
+        if flags & !(IS_DYNLIB | HAS_UI | JIT) != 0 {
             return Err("invalid NXBF header flags".into());
         }
         Ok(Self {
             library: flags & IS_DYNLIB != 0,
             has_ui: flags & HAS_UI != 0,
+            jit: flags & JIT != 0,
         })
     }
 }
@@ -208,6 +214,7 @@ pub fn encode_with_libraries(
         Header {
             library: module.library,
             has_ui: module.ui.is_some(),
+            jit: module.jit,
         },
         &sections,
     )?;
@@ -368,6 +375,7 @@ pub fn decode_with_libraries(
     let module = Module {
         language,
         library: container.header.library,
+        jit: container.header.jit,
         identity,
         library_version,
         dependency_versions,
@@ -402,15 +410,20 @@ mod tests {
     use super::*;
 
     const APP: Header = Header {
+        jit: false,
         library: false,
         has_ui: false,
     };
 
     #[test]
     fn five_byte_header_flags_and_named_section_wire_bytes() {
-        for library in [false, true] {
+        for (library, jit) in [(false, false), (true, false), (false, true), (true, true)] {
             for has_ui in [false, true] {
-                let header = Header { library, has_ui };
+                let header = Header {
+                    library,
+                    has_ui,
+                    jit,
+                };
                 let ui = [Section {
                     name: UI,
                     required: true,
@@ -424,7 +437,7 @@ mod tests {
                         0x58,
                         0x42,
                         0x46,
-                        library as u8 | ((has_ui as u8) << 1)
+                        library as u8 | ((has_ui as u8) << 1) | ((jit as u8) << 2)
                     ]
                 );
                 assert_eq!(decode(&encoded).unwrap().header, header);
@@ -582,6 +595,7 @@ mod verification_tests {
 
     fn app() -> Module {
         Module {
+            jit: false,
             language: Language::PlusPlus,
             library: false,
             identity: None,
@@ -630,6 +644,7 @@ mod verification_tests {
             .collect();
         encode(
             Header {
+                jit: false,
                 library: m.library,
                 has_ui: m.ui.is_some(),
             },
@@ -846,6 +861,7 @@ mod verification_tests {
             payload: b"opaque",
         });
         let header = Header {
+            jit: false,
             library: false,
             has_ui: false,
         };

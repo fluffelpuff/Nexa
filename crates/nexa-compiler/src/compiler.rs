@@ -3791,6 +3791,10 @@ struct Env<'a> {
     types: &'a BTreeMap<String, Type>,
     readonly: &'a BTreeSet<String>,
     owner: Option<Id>,
+    /// Lines of the `#jit` blocks: source number, first and last line.
+    jit_blocks: &'a [(u32, u32, u32)],
+    /// Indices of the `#jit` blocks that marked code.
+    jit_used: &'a std::cell::RefCell<BTreeSet<usize>>,
 }
 /// Pending branch locations for the current breakable or continuable construct.
 struct Control {
@@ -3820,6 +3824,10 @@ struct Generator<'a, 'b> {
     expanding: Vec<String>,
     replay: Option<std::vec::IntoIter<Option<Type>>>,
     control: Vec<Control>,
+    /// Inside code marked for the JIT; `JitEnd` is still to be written.
+    jit_open: bool,
+    /// The whole function is marked: its region reaches to the end.
+    jit_whole: bool,
 }
 /// Checks whether `actual` (`Option<Type>`, absent for a void expression) exactly equals
 /// `expected` (`Type`).
@@ -6200,6 +6208,17 @@ impl Generator<'_, '_> {
     /// slots and control-flow patch lists. Validates event signatures, assignments, return
     /// types, declaration uniqueness and control-flow placement. Rejects unreachable statements
     /// and propagates emission or type errors; does not roll back partial compiler state.
+    /// Whether `at` lies in a `#jit` block; the blocks around it count as used.
+    fn in_jit_block(&self, at: At) -> bool {
+        let mut inside = false;
+        for (index, &(source, start, end)) in self.env.jit_blocks.iter().enumerate() {
+            if source == at.source && (start..=end).contains(&at.line) {
+                self.env.jit_used.borrow_mut().insert(index);
+                inside = true;
+            }
+        }
+        inside
+    }
     fn block(&mut self, body: &[Statement]) -> Result<bool> {
         let mut at = At::default();
         self.statements(body, &mut at)
@@ -6247,6 +6266,8 @@ impl Generator<'_, '_> {
             SwitchNext(SwitchState<'s>),
             SwitchCase(SwitchState<'s>, usize),
             SwitchEnd(SwitchState<'s>),
+            /// End of the statement list that opened code marked for the JIT.
+            JitClose,
         }
         let mut work = vec![Work::Block(body)];
         let mut terminal = false;
@@ -6264,11 +6285,31 @@ impl Generator<'_, '_> {
                     if terminal {
                         return Err("unreachable statement".into());
                     }
+                    // Statements the compiler wrote itself have no line and stay
+                    // where they are.
+                    let marked = stmt.at.line != 0 && self.in_jit_block(stmt.at);
+                    if stmt.at.line != 0 && !self.jit_whole {
+                        if marked && !self.jit_open {
+                            self.emit(Op::JitMark)?;
+                            self.jit_open = true;
+                            work.push(Work::JitClose);
+                        } else if !marked && self.jit_open {
+                            self.emit(Op::JitEnd)?;
+                            self.jit_open = false;
+                        }
+                    }
                     if !rest.is_empty() {
                         work.push(Work::Next(rest));
                     }
                     *at = stmt.at;
                     &stmt.what
+                }
+                Work::JitClose => {
+                    if self.jit_open && !self.jit_whole {
+                        self.emit(Op::JitEnd)?;
+                        self.jit_open = false;
+                    }
+                    continue;
                 }
                 Work::Scoped(body) => {
                     work.push(Work::Restore(
@@ -7821,6 +7862,8 @@ fn binding(
         expanding: vec![],
         replay: None,
         control: vec![],
+        jit_open: false,
+        jit_whole: false,
     };
     let ty = g.expr(e)?.ok_or("void binding")?;
     if expected.as_ref().is_some_and(|t| t != &ty) {
@@ -7920,6 +7963,8 @@ fn setter(env: &mut Env<'_>, output: &mut Vec<Function>, target: &Expr, ty: Type
         expanding: vec![],
         replay: None,
         control: vec![],
+        jit_open: false,
+        jit_whole: false,
     };
     let value = Expr::Name("_nexa_value".into());
     let statement = match target {
@@ -8000,7 +8045,16 @@ fn compile_body(
         expanding: vec![],
         replay: None,
         control: vec![],
+        jit_open: false,
+        jit_whole: false,
     };
+    // A function declared in a `#jit` block starts with the JIT mark, and its
+    // region reaches to the end of the function.
+    if g.in_jit_block(d.at) {
+        g.emit(Op::JitMark)?;
+        g.jit_open = true;
+        g.jit_whole = true;
+    }
     for ((n, _), t) in d.params.iter().zip(&sig.args) {
         let source_type = match t {
             Type::Reference(ReferenceType::StructInstance(owner)) => owner.as_ref().clone(),
@@ -8540,10 +8594,13 @@ fn compile_with_contract_config(
     let mut embedded_resources = Vec::new();
     let definitions = directives::initial(definitions)?;
     let mut foreign_blocks = Vec::new();
+    let mut jit_blocks: Vec<(u32, u32, u32)> = Vec::new();
+    let jit_used = std::cell::RefCell::new(BTreeSet::new());
     for (i, src) in sources.iter().enumerate() {
         let source = if sources.len() > 1 { i as u32 + 1 } else { 0 };
         formatter::check(src).map_err(|error| in_source(source, error))?;
         let mut definitions = definitions.clone();
+        let mut blocks = Vec::new();
         let prepared = directives::prepare(
             src,
             &mut definitions,
@@ -8559,8 +8616,10 @@ fn compile_with_contract_config(
             },
             wasm_target,
             build,
+            &mut blocks,
         )
         .map_err(|error| in_source(source, error))?;
+        jit_blocks.extend(blocks.into_iter().map(|(start, end)| (source, start, end)));
         let (tokens, lines) =
             lex_lines(&prepared, false).map_err(|error| in_source(source, error))?;
         let mut parser = Parser {
@@ -9415,6 +9474,8 @@ fn compile_with_contract_config(
             types: &types,
             readonly: &readonly,
             owner: None,
+            jit_blocks: &jit_blocks,
+            jit_used: &jit_used,
         };
         for f in &ast.functions {
             compile_function(
@@ -9526,6 +9587,8 @@ fn compile_with_contract_config(
                 types: &types,
                 readonly: &read,
                 owner,
+                jit_blocks: &jit_blocks,
+                jit_used: &jit_used,
             };
             for (fi, f) in c.functions.iter().enumerate() {
                 compile_function(
@@ -9667,6 +9730,7 @@ fn compile_with_contract_config(
         vec![]
     };
     let mut m = Module {
+        jit: false,
         language,
         library,
         identity: identity.map(str::to_owned),
@@ -9692,6 +9756,12 @@ fn compile_with_contract_config(
         functions: output,
         ui: view,
     };
+    // JIT is used as soon as a function is marked; the flag lets the VM translate them.
+    m.jit = m
+        .functions
+        .iter()
+        .any(|f| f.code.iter().any(|op| matches!(op, Op::JitMark)));
+    check_jit(&m, &ast, &jit_blocks, &jit_used.borrow())?;
     crate::export_config::apply(&mut m, &config.functions)?;
     // Validate generated bytecode, dependency order and host UI contracts before returning the module.
     verifier::verify(&m)?;
@@ -9706,6 +9776,65 @@ fn compile_with_contract_config(
         *output = (foreign_bindings, effective);
     }
     Ok(m)
+}
+/// Report a `#jit` block that marked no code, and marked code the JIT cannot
+/// translate, at the line of its function.
+fn check_jit(
+    m: &Module,
+    ast: &Ast,
+    blocks: &[(u32, u32, u32)],
+    used: &BTreeSet<usize>,
+) -> Result<()> {
+    for (index, &(source, start, _)) in blocks.iter().enumerate() {
+        if !used.contains(&index) {
+            return Err(At {
+                source,
+                line: start,
+            }
+            .locate("the #jit block contains no function or statement to translate".into()));
+        }
+    }
+    for (index, f) in m.functions.iter().enumerate() {
+        if !nexa::jit_analysis::marked(m, index) {
+            continue;
+        }
+        if let Err(error) = nexa::jit_analysis::check(m, index) {
+            let declarations: Vec<At> = ast
+                .functions
+                .iter()
+                .chain(ast.components.iter().flat_map(|c| c.functions.iter()))
+                .map(|d| d.at)
+                .collect();
+            let declared = ast
+                .functions
+                .iter()
+                .chain(ast.components.iter().flat_map(|c| c.functions.iter()))
+                .find(|d| d.name == f.name)
+                .map_or(At { source: 0, line: 0 }, |d| d.at);
+            // A block in the body is reported at its own line: the first block
+            // after the declaration and before the next one.
+            let next = declarations
+                .iter()
+                .filter(|d| d.source == declared.source && d.line > declared.line)
+                .map(|d| d.line)
+                .min()
+                .unwrap_or(u32::MAX);
+            let at = blocks
+                .iter()
+                .find(|&&(source, start, end)| {
+                    source == declared.source
+                        && start > declared.line
+                        && end < next
+                        && declared.line != 0
+                })
+                .map_or(declared, |&(source, line, _)| At { source, line });
+            return Err(at.locate(format!(
+                "#jit code in {} cannot be translated: {error}",
+                f.name
+            )));
+        }
+    }
+    Ok(())
 }
 #[derive(Clone, Copy)]
 enum Dest {
@@ -10754,6 +10883,8 @@ impl Specializer<'_> {
             types: self.types,
             readonly: &readonly,
             owner: None,
+            jit_blocks: &[],
+            jit_used: &Default::default(),
         };
         let mut g = Generator {
             env: &mut env,
@@ -10779,6 +10910,8 @@ impl Specializer<'_> {
             expanding: vec![],
             replay: None,
             control: vec![],
+            jit_open: false,
+            jit_whole: false,
         };
         g.expr(e)
     }

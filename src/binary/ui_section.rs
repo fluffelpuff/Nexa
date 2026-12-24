@@ -159,6 +159,7 @@ mod tests {
     fn container<'a>(bytes: &'a [u8], library: bool) -> nxbf::Container<'a> {
         nxbf::Container {
             header: nxbf::Header {
+                jit: false,
                 library,
                 has_ui: true,
             },
@@ -179,6 +180,7 @@ mod tests {
     fn named_ui_roundtrip_with_shared_tables_and_budget() {
         let expected = fixture();
         let m = Module {
+            jit: false,
             language: Language::Sharp,
             library: false,
             identity: None,
@@ -201,6 +203,7 @@ mod tests {
         let link_payload = linking_section::finish(metadata, w.1.take().unwrap()).unwrap();
         let binary = nxbf::encode(
             nxbf::Header {
+                jit: false,
                 library: false,
                 has_ui: true,
             },
@@ -238,6 +241,7 @@ mod tests {
         assert_eq!(w.0, [42]);
         let mut absent = nxbf::Container {
             header: nxbf::Header {
+                jit: false,
                 library: false,
                 has_ui: false,
             },

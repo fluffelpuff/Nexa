@@ -1333,7 +1333,7 @@ Not allowed in reactive expressions of a view.
 | `VMVersion()` | `string` | Version of the VM. |
 | `OperatingSystem()` | `string` | Operating system. |
 | `Architecture()` | `string` | Processor architecture. |
-| `ExecutionMode()` | `string` | How code is executed. |
+| `ExecutionMode()` | `string` | `"jit"` when the program has `#jit` code and the host translates it ([JIT](TOOLS.md#jit)), otherwise `"interpreter"`. |
 | `StackId()` | `int` | Number of the current execution stack. |
 | `IsRootStack()` | `bool` | Whether this is the first stack. |
 | `MemoryUsed()` | `int` | Bytes in use. |

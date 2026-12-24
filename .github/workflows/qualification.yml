@@ -37,3 +37,35 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+  jit-macos-arm64:
+    # The only target with a JIT code generator so far.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup show
+          rustc --version
+          test "$(uname -m)" = arm64
+      - name: Verify the reviewed lockfile
+        run: cargo fetch --locked
+      - name: Verify source pairing
+        run: ./sync-abi.sh --check
+      - name: Compare the JIT with the interpreter
+        run: |
+          cargo test -p nexa-core --features jit --locked --offline --lib jit
+          cargo test -p nexa-core --features jit --locked --offline --test jit
+          cargo test -p nexa-core --no-default-features --features runtime,native-execution,jit --locked --offline --lib
+      - name: Run a program with and without the JIT
+        run: |
+          cargo build -p nexa-compiler --bin nexac --locked --offline
+          cargo build -p nexa-vm --bin nxvm --locked --offline
+          work=$(mktemp -d)
+          target/debug/nexac compile --out "$work/jit.nxb" tests/fixtures/jit.nxpp
+          printf 'interpreter\n1106259\n' | cmp - <(target/debug/nxvm run --disable-feature jit "$work/jit.nxb")
+          printf 'jit\n1106259\n' | cmp - <(target/debug/nxvm run "$work/jit.nxb")
+      - name: Lint the ARM64 code generator
+        run: |
+          cargo clippy -p nexa-core --features jit --all-targets --locked --offline -- -D warnings
+          cargo clippy -p nexa-vm --all-targets --locked --offline -- -D warnings

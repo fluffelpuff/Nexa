@@ -74,8 +74,10 @@ and `await`, timers, maps, slices and optionals. The standard library covers tex
 numbers, dates, JSON, XML, YAML, TOML, CSV, Markdown, compression, archives,
 cryptography, Bitcoin keys, files, networking and starting programs.
 
-Not included in this version: native code generation (JIT and AOT) and foreign
-language integration. Native applications get no ready-made renderer apart from a
+On macOS with Apple silicon, `nxvm` translates the code a developer puts between
+`#jit` and `#end` to machine code ([JIT](docs/TOOLS.md#jit)). Not included in this version:
+the JIT on other systems, ahead-of-time compilation (AOT) and foreign language
+integration. Native applications get no ready-made renderer apart from a
 one-button sample for Linux.
 
 ## Documentation

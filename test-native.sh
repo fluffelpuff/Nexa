@@ -10,7 +10,7 @@ python3 editors/vscode/build.py
 ./sync-abi.sh --write
 cargo test --workspace --locked --offline
 # The optional native execution path is off by default; keep it building and tested.
-cargo test -p nexa-core --no-default-features --features runtime,native-execution --lib --locked --offline
+cargo test -p nexa-core --no-default-features --features runtime,native-execution,jit --lib --locked --offline
 # An NSI provider linked into nxvm registers like one loaded from the nsi folder.
 NEXA_EMBED_NSI="fixture=tests/fixtures/nsi_provider.c" cargo test -p nexa-vm --bin nxvm --locked --offline nsi_loader
 ./build-native.sh
@@ -64,6 +64,18 @@ ASM
 "$vm" verify "$work/assembly.nxb" | grep -F "valid NXBF:" > /dev/null
 "$vm" run "$work/assembly.nxb"
 check_result 42 --entry Calculate "$work/assembly.nxb"
+
+# Code between #jit and #end gives the interpreter's output; only macOS on ARM64
+# has a code generator. Switching the feature off keeps the interpreter.
+"$cli" compile --out "$work/jit.nxb" tests/fixtures/jit.nxpp
+"$vm" run "$work/jit.nxb" > "$work/jit-on.txt"
+"$vm" run --disable-feature jit "$work/jit.nxb" > "$work/jit-off.txt"
+printf 'interpreter\n1106259\n' | cmp - "$work/jit-off.txt"
+if [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ]; then
+  printf 'jit\n1106259\n' | cmp - "$work/jit-on.txt"
+else
+  cmp "$work/jit-off.txt" "$work/jit-on.txt"
+fi
 if "$cli" compile --out "$work/mixed.nxb" "$work/assembly.nxasm" tests/fixtures/main.nxsh; then
   echo 'Mixed assembly and NX sources were accepted' >&2; exit 1
 fi

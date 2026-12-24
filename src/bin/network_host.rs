@@ -1213,6 +1213,7 @@ mod enabled {
             let sync_entry = Id::symbol("fn", "ResolveSync");
             let sync_import = Id::symbol("stdlib-import:std/dns:Resolve", "");
             let module = Module {
+                jit: false,
                 language: Language::PlusPlus,
                 library: false,
                 identity: None,

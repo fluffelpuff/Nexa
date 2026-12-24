@@ -171,6 +171,82 @@ native service module. Its interface is
 > Display libraries and service modules are native code with all the rights of the
 > process. Load only ones you trust.
 
+### JIT
+
+The developer decides what becomes machine code: everything between `#jit` and
+`#end` ([LANGUAGE.md](LANGUAGE.md#directives)). Neither the compiler nor the VM
+translates anything else, however often it runs.
+
+```text
+#jit
+	fn sum(int n) int {
+		int total = 0;
+		for int i = 0; i < n; i++ {
+			total = total + i % 7;
+		}
+		return total;
+	}
+#end
+
+fn Main() {
+	string mode = info::ExecutionMode();
+	int extra = 0;
+	#jit
+		for int i = 0; i < 1000; i++ {
+			extra = extra + i;
+		}
+	#end
+}
+```
+
+The compiler writes the instruction `JitMark` at the start of each function in a
+block, and `JitMark` before and `JitEnd` after statements in a block inside a body.
+A module with marks gets the JIT flag in its NXBF header. When `nxvm` loads such a
+module, it translates every marked function at once; the machine code runs when
+execution reaches a mark. Each library has its own flag.
+
+The compiler reports an error when the code in a block cannot be translated. Code
+can be translated when all of these hold:
+
+- The function is not `async` and calls no `async` function.
+- Every value the marked code uses, and the function's result, is `int`, `byte`,
+  `bool` or `float64`. Variables of other types may exist in the function as long
+  as the marked code does not touch them.
+- It uses only constants, local variables, arithmetic, comparisons, `!`, `&&`, `||`,
+  conversions between these types, `if`, loops, calls and `return`. Not `%` on
+  `float64`, and no negation of `byte` or conversion of `bool`.
+- A loop that starts before a block does not end inside it.
+- The function has at most 50,000 instructions, and fewer than 4,096 local
+  variables, loops and intermediate values together.
+
+`#jit` without a matching `#end`, and a block that contains no function or
+statement, are also errors. `#aot` is accepted and ignored.
+
+Machine code exists only on macOS with Apple silicon (ARM64). Everywhere else, and
+with `--disable-feature jit`, the interpreter runs the marked code. A call from
+machine code goes to the interpreter, which runs the called function, marked or
+not, and then continues in machine code. Leaving a block also continues in the
+interpreter.
+
+The interpreter also runs marked code while one of these applies:
+
+- `--disable-feature` names `jit`, `int`, `byte`, `bool`, `float64` or a loop
+  feature, or a module of the call stack was compiled without one of them.
+- The function's module restricts its instructions.
+- The program runs under a restricted security context.
+
+Machine code gives the same results as the interpreter. Overflow, division by zero,
+a non-finite `float64` and an out-of-range conversion are left to the interpreter,
+which reports its usual error at the same position. Each instruction costs the same
+fuel, so pauses and budget errors also happen at the same instructions.
+
+Generated code is checked before it runs. It may only use its own registers, read
+and write its value area, branch inside the function and return. It runs from pages
+that are never writable and executable at once.
+
+`info::ExecutionMode()` returns `"jit"` when the program has a module with the JIT
+flag and the host translates it, otherwise `"interpreter"`.
+
 ## nxldd
 
 ```bash

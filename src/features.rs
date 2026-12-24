@@ -295,7 +295,14 @@ pub const CAPABILITIES: &[(&str, bool)] = &[
     ("nsi", !cfg!(feature = "without-nsi")),
     ("process", !cfg!(feature = "without-reference")),
     ("ndi", true),
-    ("jit", false),
+    (
+        "jit",
+        cfg!(all(
+            feature = "jit",
+            target_arch = "aarch64",
+            target_os = "macos"
+        )),
+    ),
     ("native", false),
     ("scriptrun", false),
     ("vmrun", false),

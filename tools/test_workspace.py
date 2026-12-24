@@ -31,10 +31,10 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_shared_cli_recognizes_other_role_without_enabling_it(self) -> None:
         """The shared CLI's opposite cfg value is known, but never a Cargo feature."""
-        for name, role, other in [('nexa-vm', 'runtime-cli', 'compiler-cli'),
-                                  ('nexa-compiler', 'compiler-cli', 'runtime-cli')]:
+        for name, role, other, extra in [('nexa-vm', 'runtime-cli', 'compiler-cli', ['jit']),
+                                         ('nexa-compiler', 'compiler-cli', 'runtime-cli', [])]:
             manifest = tomllib.loads((ROOT / 'crates' / name / 'Cargo.toml').read_text())
-            self.assertEqual(manifest['features']['default'], [role, 'stdlib-backends'])
+            self.assertEqual(manifest['features']['default'], [role, 'stdlib-backends', *extra])
             self.assertNotIn(other, manifest['features'])
             lint = manifest['lints']['rust']['unexpected_cfgs']
             self.assertEqual(lint['level'], 'warn')

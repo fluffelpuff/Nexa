@@ -113,12 +113,14 @@ pub fn opcode_tag(op: &Op) -> u8 {
         Op::Info(..) => info::OPCODE,
         Op::HasChunk => 86,
         Op::ReadChunk => 87,
+        Op::JitMark => 88,
+        Op::JitEnd => 89,
     }
 }
 
 /// Validates a regular opcode tag; reserved holes are not instructions.
 pub fn is_opcode_tag(tag: u8) -> bool {
-    matches!(tag, 0..=44 | 46..=51 | 53..=87)
+    matches!(tag, 0..=44 | 46..=51 | 53..=89)
 }
 
 /// NXBC encoder accumulating bytes within the available address space.
@@ -653,6 +655,8 @@ impl Writer {
             ErrorMessage => (44, None),
             HasChunk => (86, None),
             ReadChunk => (87, None),
+            JitMark => (88, None),
+            JitEnd => (89, None),
             ScheduleTimer(i) => {
                 self.byte(53);
                 self.id(i);
@@ -1722,6 +1726,8 @@ impl<'a> Reader<'a> {
             info::OPCODE => Info(info::InfoQuery::from_id(self.byte()?)?),
             86 => HasChunk,
             87 => ReadChunk,
+            88 => JitMark,
+            89 => JitEnd,
             _ => return Err("unknown opcode".into()),
         })
     }
@@ -3222,6 +3228,8 @@ mod system_opcode_tests {
             (85, Op::Info(info::InfoQuery::OpcodeRestriction), vec![27]),
             (86, Op::HasChunk, vec![]),
             (87, Op::ReadChunk, vec![]),
+            (88, Op::JitMark, vec![]),
+            (89, Op::JitEnd, vec![]),
         ];
         for (tag, op, immediate) in cases {
             assert_eq!(opcode_tag(&op), tag);
@@ -3238,7 +3246,7 @@ mod system_opcode_tests {
                 assert!(reader.op().is_err());
             }
         }
-        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 86);
+        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 88);
         for query in info::QUERIES {
             let mut writer = Writer::message(Vec::new());
             writer.op(Op::Info(*query)).unwrap();

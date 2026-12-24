@@ -284,6 +284,7 @@ mod tests {
             signature: b.functions[0].signature.clone(),
         }];
         let m = Module {
+            jit: false,
             language: Language::PlusPlus,
             library,
             identity,
@@ -328,6 +329,7 @@ mod tests {
         let link = linking_section::finish(metadata, w.1.take().unwrap()).unwrap();
         let bytes = nxbf::encode(
             nxbf::Header {
+                jit: false,
                 library,
                 has_ui: false,
             },
@@ -391,6 +393,7 @@ mod tests {
         assert_eq!(files.len(), 1);
         let bytes = nxbf::encode(
             nxbf::Header {
+                jit: false,
                 library: false,
                 has_ui: false,
             },
