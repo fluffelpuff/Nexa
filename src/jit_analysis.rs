@@ -9,12 +9,12 @@
 //! compiler reports a region that does not pass, and the verifier rejects such a
 //! module, so the VM only ever meets regions it can translate.
 //!
-//! Machine code computes with `int`, `byte`, `bool` and `float64` itself. Every
-//! instruction that touches a `string`, and every call, is a step: machine code
-//! hands it to the interpreter, which runs it with its own checks, memory and
-//! instruction charges, and then continues in machine code. Strings stay on the
-//! interpreter's operand stack and in its variables; machine code never touches
-//! them.
+//! Machine code computes with `int`, `byte`, `bool`, `float64` and `string`
+//! itself. A string slot holds a number in the run's string table; comparing,
+//! joining and converting strings call fixed VM helpers without leaving machine
+//! code. Every call is a step: machine code hands it to the interpreter, which
+//! runs it with its own checks, memory and instruction charges, and then
+//! continues in machine code.
 use crate::{Module, Op, Result, Type, Value};
 use std::collections::BTreeMap;
 
@@ -68,7 +68,7 @@ pub(crate) enum Kind {
     Byte,
     Bool,
     Float,
-    /// A `string`: the value stays with the interpreter.
+    /// A `string`: the slot holds its number in the run's string table.
     Text,
 }
 
@@ -83,10 +83,34 @@ pub(crate) fn kind(ty: &Type) -> Option<Kind> {
     }
 }
 
-/// Kind of an operand in marked code: a scalar or a `string`.
-fn operand(ty: &Type) -> Option<Kind> {
+/// The number of a kind that `ToText` passes to its helper.
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+pub(crate) fn kind_code(kind: Kind) -> u32 {
+    match kind {
+        Kind::Int => 0,
+        Kind::Byte => 1,
+        Kind::Bool => 2,
+        Kind::Float => 3,
+        Kind::Text => 4,
+    }
+}
+
+/// The kind with number `code`, see `kind_code`.
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+pub(crate) fn kind_from_code(code: u64) -> Option<Kind> {
+    Some(match code {
+        0 => Kind::Int,
+        1 => Kind::Byte,
+        2 => Kind::Bool,
+        3 => Kind::Float,
+        _ => return None,
+    })
+}
+
+/// Kind of a value in marked code: a scalar or a `string`.
+pub(crate) fn operand(ty: &Type) -> Option<Kind> {
     match ty {
-        Type::String => Some(Kind::Text),
+        Type::String if !cfg!(feature = "without-string") => Some(Kind::Text),
         ty => kind(ty),
     }
 }
@@ -125,6 +149,10 @@ pub(crate) fn decode(word: u64, kind: Kind) -> Result<Value> {
 #[cfg_attr(not(feature = "jit"), allow(dead_code))]
 /// Result of analysing one function.
 pub(crate) struct Plan {
+    /// String constants of the function: string table numbers 0, 1, ...
+    pub(crate) texts: Vec<std::sync::Arc<str>>,
+    /// The string table number of each string `Const`.
+    pub(crate) constants: BTreeMap<usize, usize>,
     /// Kinds of all locals, arguments first; `None` for a local the JIT does
     /// not handle, which the marked code then never uses.
     pub(crate) locals: Vec<Option<Kind>>,
@@ -183,14 +211,7 @@ fn pop_kind(stack: &mut Vec<Kind>, expected: Kind) -> Result<()> {
 /// verifier gives.
 fn step(module: &Module, op: &Op, before: &[Kind], after: &[Kind]) -> Result<Option<Vec<Kind>>> {
     let always = match op {
-        Op::Concat
-        | Op::ToText
-        | Op::Len
-        | Op::Index
-        | Op::Slice
-        | Op::CallHost(_)
-        | Op::CallNSI(_)
-        | Op::CallImport(_) => true,
+        Op::CallHost(_) | Op::CallNSI(_) | Op::CallImport(_) => true,
         Op::Call(id) => {
             let callee = module
                 .functions
@@ -202,15 +223,8 @@ fn step(module: &Module, op: &Op, before: &[Kind], after: &[Kind]) -> Result<Opt
             }
             true
         }
-        Op::Const(_)
-        | Op::LoadLocal(_)
-        | Op::StoreLocal(_)
-        | Op::Pop
-        | Op::Eq(_)
-        | Op::Lt(_)
-        | Op::Le(_)
-        | Op::Convert(_)
-        | Op::Return => false,
+        // Conversions to and from strings stay with the interpreter.
+        Op::Convert(_) => false,
         _ => return Ok(None),
     };
     // What the instruction consumes and produces, beyond the unchanged part.
@@ -266,12 +280,14 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
             .collect()
     };
     let mut steps = std::collections::BTreeSet::new();
-    let locals: Vec<Option<Kind>> = f.locals.iter().map(kind).collect();
+    let mut texts: Vec<std::sync::Arc<str>> = Vec::new();
+    let mut constants = BTreeMap::new();
+    let locals: Vec<Option<Kind>> = f.locals.iter().map(operand).collect();
     let local = |index: u64| -> Result<Kind> {
         locals
             .get(crate::limits::position(index))
             .ok_or("local index")?
-            .ok_or_else(|| "uses a variable that is not int, byte, bool or float64".into())
+            .ok_or_else(|| "uses a variable that is not int, byte, bool, float64 or string".into())
     };
     let numeric = |ty: &Type| -> Result<Kind> {
         match kind(ty) {
@@ -305,10 +321,22 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
             }
         } else {
             match &code[pc] {
+                Op::Const(Value::String(text)) if operand(&Type::String).is_some() => {
+                    let index = match texts.iter().position(|known| known == text) {
+                        Some(index) => index,
+                        None => {
+                            texts.push(text.clone());
+                            texts.len() - 1
+                        }
+                    };
+                    constants.insert(pc, index);
+                    stack.push(Kind::Text);
+                }
                 Op::Const(value) => {
-                    let k =
-                        kind(&value.ty()).ok_or("constants must be int, byte, bool or float64")?;
-                    encode(value, k).ok_or("constants must be int, byte, bool or float64")?;
+                    let k = kind(&value.ty())
+                        .ok_or("constants must be int, byte, bool, float64 or string")?;
+                    encode(value, k)
+                        .ok_or("constants must be int, byte, bool, float64 or string")?;
                     stack.push(k);
                 }
                 Op::LoadLocal(i) => stack.push(local(*i)?),
@@ -340,7 +368,8 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
                     stack.push(k);
                 }
                 Op::Eq(ty) => {
-                    let k = kind(ty).ok_or("== works only on int, byte, bool and float64")?;
+                    let k = operand(ty)
+                        .ok_or("== works only on int, byte, bool, float64 and string")?;
                     pop_kind(&mut stack, k)?;
                     pop_kind(&mut stack, k)?;
                     stack.push(Kind::Bool);
@@ -348,6 +377,17 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
                 Op::Not => {
                     pop_kind(&mut stack, Kind::Bool)?;
                     stack.push(Kind::Bool);
+                }
+                Op::Concat => {
+                    pop_kind(&mut stack, Kind::Text)?;
+                    pop_kind(&mut stack, Kind::Text)?;
+                    stack.push(Kind::Text);
+                }
+                Op::ToText => {
+                    if pop(&mut stack)? == Kind::Text {
+                        return Err("ToText needs a scalar".into());
+                    }
+                    stack.push(Kind::Text);
                 }
                 Op::And | Op::Or => {
                     pop_kind(&mut stack, Kind::Bool)?;
@@ -383,8 +423,9 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
                 }
                 Op::Return => {
                     let result = match &f.signature.result {
-                        Some(ty) => vec![kind(ty)
-                            .ok_or("returns a value that is not int, byte, bool or float64")?],
+                        Some(ty) => vec![operand(ty).ok_or(
+                            "returns a value that is not int, byte, bool, float64 or string",
+                        )?],
                         None => vec![],
                     };
                     if stack != result {
@@ -485,6 +526,8 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         }
     }
     let plan = Plan {
+        texts,
+        constants,
         locals,
         stacks,
         steps,

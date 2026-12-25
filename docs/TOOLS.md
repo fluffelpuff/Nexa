@@ -226,12 +226,16 @@ statement, are also errors. `#aot` is accepted and ignored.
 Machine code exists only on macOS with Apple silicon (ARM64). Everywhere else, and
 with `--disable-feature jit`, the interpreter runs the marked code.
 
-Machine code computes with `int`, `byte`, `bool` and `float64` itself. Every
-instruction that touches a `string`, and every call, is handed to the interpreter,
-which runs it and then continues in machine code. A called function runs as
-marked or unmarked code of its own. Strings never enter machine code, so they
-gain no speed; a block gains where it computes. Leaving a block also continues in
-the interpreter.
+Machine code works with `int`, `byte`, `bool`, `float64` and `string` itself.
+Comparing strings with `==`, joining them and turning a number into text call
+fixed functions of the VM without leaving machine code. Every call of a
+function, the standard library or the host is handed to the interpreter, which
+runs it and then continues in machine code; a called function runs as marked or
+unmarked code of its own. Leaving a block also continues in the interpreter.
+
+A new string is made in machine code only while the memory limits leave room for
+it, judged when machine code starts. Otherwise the interpreter runs that
+instruction, so a memory error comes at the same instruction as without the JIT.
 
 The interpreter also runs marked code while one of these applies:
 
@@ -246,7 +250,8 @@ which reports its usual error at the same position. Each instruction costs the s
 fuel, so pauses and budget errors also happen at the same instructions.
 
 Generated code is checked before it runs. It may only use its own registers, read
-and write its value area, branch inside the function and return. It runs from pages
+and write its value area, branch inside the function, call the VM's string
+functions from a fixed list and return. It runs from pages
 that are never writable and executable at once.
 
 `info::ExecutionMode()` returns `"jit"` when the program has a module with the JIT

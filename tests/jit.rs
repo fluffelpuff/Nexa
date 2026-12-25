@@ -432,6 +432,27 @@ fn machine_code_runs_on_supported_hosts() {
 }
 
 #[test]
+fn string_comparisons_run_in_machine_code() {
+    let bytes = program();
+    let jit = same(
+        &bytes,
+        Limits::default(),
+        BIG,
+        "Words",
+        &[Value::text("ab").unwrap(), int(500)],
+    );
+    // Within one quantum the loop never leaves machine code.
+    if NATIVE {
+        assert_eq!(
+            jit.jit_statistics().entries,
+            1,
+            "{:?}",
+            jit.jit_statistics()
+        );
+    }
+}
+
+#[test]
 fn a_region_in_a_function_body_runs_as_machine_code() {
     let bytes = program();
     let args = [int(30_000), Value::text("done").unwrap()];
@@ -597,7 +618,8 @@ fn known_results() {
 }
 
 /// `ToText` and `Concat` come from text in views; NexaAssembly reaches them
-/// directly. Each is a step the interpreter runs, with its memory checks.
+/// directly. Machine code runs both through VM helpers; when the memory limits
+/// leave no room, the interpreter runs the instruction and fails there.
 const TEXT_ASSEMBLY: &str = "fn Main() -> void { Return; }
 
 export fn Label(int) -> string locals(string) {
@@ -626,7 +648,7 @@ export fn Label(int) -> string locals(string) {
 ";
 
 #[test]
-fn text_steps_match_the_interpreter() {
+fn strings_are_joined_in_machine_code() {
     let module = nexa_compiler::compiler::assembly::compile(
         &[TEXT_ASSEMBLY],
         false,
@@ -645,8 +667,10 @@ fn text_steps_match_the_interpreter() {
     );
     if NATIVE {
         let statistics = jit.jit_statistics();
-        assert!(
-            statistics.compiled == 1 && statistics.entries > 3,
+        // The strings stay in machine code: one entry for the whole loop.
+        assert_eq!(
+            (statistics.compiled, statistics.entries),
+            (1, 1),
             "{statistics:?}"
         );
     }
@@ -668,4 +692,33 @@ fn text_steps_match_the_interpreter() {
         limits.memory.task = task;
         same(&bytes, limits, BIG, "Label", &[int(40)]);
     }
+}
+
+#[test]
+fn a_memory_limit_reached_while_joining_fails_like_the_interpreter() {
+    let module = nexa_compiler::compiler::assembly::compile(
+        &[TEXT_ASSEMBLY],
+        false,
+        None,
+        &[],
+        &contracts::Registry::default(),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let bytes = binary::encode(&module).unwrap();
+    // Machine code that started and then had to leave a join to the
+    // interpreter, which reported the memory error.
+    let mut started_then_failed = false;
+    for task in (200..4_000).step_by(20) {
+        let mut limits = Limits::default();
+        limits.memory.task = task;
+        let jit = same(&bytes, limits, BIG, "Label", &[int(60)]);
+        let mut again = vm(&bytes, true, limits);
+        let outcome = run(&mut again, "Label", &[int(60)]).0;
+        if again.jit_statistics().entries > 0 && outcome.is_err() {
+            started_then_failed = true;
+        }
+        drop(jit);
+    }
+    assert!(started_then_failed || !NATIVE);
 }

@@ -6,8 +6,11 @@
 //! code never uses SP, x18, x29 or x30, never calls and leaves only by RET
 //! after writing the exit record:
 //! word 0 = instructions charged, word 2 = bytecode position, word 3 = exit kind.
-use super::{EXIT_BUDGET, EXIT_CALL, EXIT_HANDOFF, EXIT_RETURN};
-use crate::jit_analysis::{encode, kind, Kind, Plan, MAX_BLOCK};
+use super::{
+    EXIT_BUDGET, EXIT_CALL, EXIT_HANDOFF, EXIT_RETURN, EXIT_RUN, HELPER_CONCAT, HELPER_EQ,
+    HELPER_TO_TEXT,
+};
+use crate::jit_analysis::{encode, kind, kind_code, Kind, Plan, MAX_BLOCK};
 use crate::{Op, Result};
 use std::collections::BTreeMap;
 
@@ -27,6 +30,16 @@ const X2: u32 = 11;
 const X3: u32 = 12;
 const X4: u32 = 13;
 const ZR: u32 = 31;
+/// Argument and result registers of a helper call.
+const A0: u32 = 0;
+const A1: u32 = 1;
+const A2: u32 = 2;
+/// Holds the helper's address for `BLR`.
+const IP0: u32 = 16;
+/// Keeps the return address across a helper call; the entry saved it.
+const SAVE: u32 = 19;
+const LR: u32 = 30;
+const BLR_IP0: u32 = 0xD63F_0000 | (IP0 << 5);
 
 const EQ: u32 = 0;
 const NE: u32 = 1;
@@ -359,6 +372,44 @@ fn lower(
         return Ok(());
     }
     match &code[pc] {
+        Op::Const(_) if plan.constants.contains_key(&pc) => {
+            asm.mov_imm(X0, plan.constants[&pc] as u64);
+            asm.emit(str_x(X0, SLOTS, slot(depth)));
+        }
+        Op::Concat => {
+            let failed = handoff(asm);
+            call_helper(
+                asm,
+                HELPER_CONCAT,
+                ldr(A1, SLOTS, top(2)?),
+                ldr(A2, SLOTS, top(1)?),
+                failed,
+            );
+            asm.emit(str_x(X0, SLOTS, top(2)?));
+        }
+        Op::ToText => {
+            let failed = handoff(asm);
+            let k = stack[depth - 1];
+            call_helper(
+                asm,
+                HELPER_TO_TEXT,
+                ldr(A1, SLOTS, top(1)?),
+                movz(A2, kind_code(k), 0),
+                failed,
+            );
+            asm.emit(str_x(X0, SLOTS, top(1)?));
+        }
+        Op::Eq(_) if stack[depth - 1] == Kind::Text => {
+            let failed = handoff(asm);
+            call_helper(
+                asm,
+                HELPER_EQ,
+                ldr(A1, SLOTS, top(2)?),
+                ldr(A2, SLOTS, top(1)?),
+                failed,
+            );
+            asm.emit(str_x(X0, SLOTS, top(2)?));
+        }
         Op::Const(value) => {
             let k = kind(&value.ty()).ok_or("JIT constant")?;
             asm.mov_imm(X0, encode(value, k).ok_or("JIT constant")?);
@@ -598,6 +649,22 @@ fn lower(
     Ok(())
 }
 
+/// Call a VM helper with the run in x0 and `first`, `second` loading x1 and x2.
+/// The result lands in x9; the helper's "no" (all ones) leaves to the
+/// interpreter at the instruction, which then runs it itself.
+fn call_helper(asm: &mut Asm, helper: usize, first: u32, second: u32, failed: usize) {
+    asm.emit(ldr(A0, EXIT, EXIT_RUN));
+    asm.emit(first);
+    asm.emit(second);
+    asm.emit(mov(SAVE, LR));
+    asm.emit(ldr(IP0, EXIT, helper));
+    asm.emit(BLR_IP0);
+    asm.emit(mov(LR, SAVE));
+    asm.emit(mov(X0, A0));
+    asm.emit(cmn_imm(X0, 1));
+    asm.b_cond(EQ, failed);
+}
+
 /// A float result must be finite; zero is stored as positive zero.
 fn finish_float(asm: &mut Asm, trap: usize) {
     asm.emit(fabs(1, 0));
@@ -612,7 +679,9 @@ fn finish_float(asm: &mut Asm, trap: usize) {
 /// The JIT profile of the machine-code check: only the instruction forms the
 /// generator emits, only its registers, memory only in the slot area or as
 /// stores into the exit record, branches only inside the function, and RET as
-/// the only way out.
+/// the only way out. The one call is `BLR x16` to a VM helper: the word before
+/// it loads x16 from the helper words of the exit record, and the word after it
+/// restores the return address.
 pub(in crate::vm) fn verify(
     words: &[u32],
     slots: usize,
@@ -632,10 +701,47 @@ pub(in crate::vm) fn verify(
         _ => return Err("JIT code can run past its end".into()),
     }
     for (at, &word) in words.iter().enumerate() {
+        let before = at.checked_sub(1).and_then(|i| words.get(i)).copied();
+        let after = words.get(at + 1).copied();
+        if helper_call(word, before, after, slots)? {
+            continue;
+        }
         check(word, at, words.len(), slots)
             .map_err(|error| format!("JIT check at word {at}: {error}"))?;
     }
     Ok(())
+}
+
+/// Whether `word` is one of the fixed forms of a helper call. `before` and
+/// `after` are the neighbouring words.
+fn helper_call(word: u32, before: Option<u32>, after: Option<u32>, slots: usize) -> Result<bool> {
+    let helpers = [HELPER_EQ, HELPER_CONCAT, HELPER_TO_TEXT];
+    let loads_helper = |w: Option<u32>| helpers.iter().any(|&h| w == Some(ldr(IP0, EXIT, h)));
+    if word == BLR_IP0 {
+        if !loads_helper(before) || after != Some(mov(LR, SAVE)) {
+            return Err("a call must load a VM helper just before it".into());
+        }
+        return Ok(true);
+    }
+    if helpers.iter().any(|&h| word == ldr(IP0, EXIT, h)) {
+        if after != Some(BLR_IP0) {
+            return Err("a helper address must be called at once".into());
+        }
+        return Ok(true);
+    }
+    if word == ldr(A0, EXIT, EXIT_RUN)
+        || word == mov(SAVE, LR)
+        || word == mov(LR, SAVE)
+        || word == mov(X0, A0)
+        || (0..4).any(|code| word == movz(A2, code, 0))
+        || (word & 0xFFC0_0000 == 0xF940_0000
+            && matches!(word & 31, A1 | A2)
+            && (word >> 5) & 31 == SLOTS
+            && (((word >> 10) & 0xFFF) as usize) < slots)
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn check(word: u32, at: usize, len: usize, slots: usize) -> Result<()> {

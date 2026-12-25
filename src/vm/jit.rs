@@ -1,10 +1,17 @@
 //! Translation of the functions marked for the JIT to machine code.
 //!
-//! Nothing here decides what is translated. The developer marks functions with
-//! `#jit`; the compiler puts `JitMark` at their start and sets the module's JIT
-//! flag. When the VM is created it translates exactly the marked functions of
-//! the modules whose flag is set, unless the feature `jit` is disabled or the
+//! Nothing here decides what is translated. The developer marks code with
+//! `#jit ... #end`; the compiler puts `JitMark` before it and sets the module's
+//! JIT flag. When the VM is created it translates exactly the marked functions
+//! of the modules whose flag is set, unless the feature `jit` is disabled or the
 //! host has no code generator. Everything else runs in the interpreter.
+//!
+//! Strings live in a string table for the duration of one machine-code run; a
+//! string slot holds its number. Comparing, joining and converting strings call
+//! VM helpers whose addresses the exit record carries. A helper makes a new
+//! string only while the memory it may still use, computed when machine code is
+//! entered, leaves room for it; otherwise the interpreter runs the instruction
+//! and reports its own error at the same place.
 //!
 //! The interpreter stays the reference. Generated code never reports an error
 //! itself: wherever the interpreter could fail (overflow, zero divisor,
@@ -23,9 +30,10 @@
 //!
 //! Only macOS ARM64 has a code generator.
 use super::{memory, Task, Vm};
-use crate::jit_analysis::{analyze, decode, encode, Kind, Plan};
+use crate::jit_analysis::{analyze, decode, encode, kind_from_code, Kind, Plan};
 use crate::{Op, Result, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[cfg_attr(
     not(all(target_arch = "aarch64", target_os = "macos")),
@@ -58,6 +66,113 @@ pub(super) const EXIT_RETURN: u64 = 1;
 pub(super) const EXIT_BUDGET: u64 = 2;
 pub(super) const EXIT_HANDOFF: u64 = 3;
 pub(super) const EXIT_CALL: u64 = 4;
+
+/// Words of the exit record: instructions executed, instruction limit, exit
+/// position, exit kind, the string table of the run, then the helpers.
+pub(super) const EXIT_WORDS: usize = 8;
+pub(super) const EXIT_RUN: usize = 4;
+pub(super) const HELPER_EQ: usize = 5;
+pub(super) const HELPER_CONCAT: usize = 6;
+pub(super) const HELPER_TO_TEXT: usize = 7;
+
+/// What a helper returns when the interpreter has to run the instruction.
+const NO: u64 = u64::MAX;
+
+/// The strings of one machine-code run and the memory new strings may use.
+pub(super) struct TextRun {
+    /// The function's string constants first, then the strings that entered
+    /// the run or were made in it.
+    texts: Vec<Arc<str>>,
+    /// Slots that may hold a string at once: operands, string variables and
+    /// one more.
+    copies: usize,
+    /// The longest string of the run.
+    longest: usize,
+    /// Bytes for `copies` strings of `longest` bytes under the task limit.
+    task_room: usize,
+    /// Bytes for new strings under the stack and shared limits.
+    room: usize,
+}
+
+impl TextRun {
+    fn text(&self, index: u64) -> Option<&Arc<str>> {
+        self.texts.get(usize::try_from(index).ok()?)
+    }
+
+    /// Whether `copies` strings of the longest length fit under the task limit.
+    fn fits(&self, longest: usize) -> bool {
+        self.copies
+            .checked_mul(longest)
+            .is_some_and(|bytes| bytes <= self.task_room)
+    }
+
+    /// Add a string that entered the run from a variable or the stack.
+    fn enter(&mut self, text: &Arc<str>) -> Option<u64> {
+        self.texts.try_reserve(1).ok()?;
+        self.longest = self.longest.max(text.len());
+        self.texts.push(text.clone());
+        u64::try_from(self.texts.len() - 1).ok()
+    }
+
+    /// Add a string made in the run if the memory limits leave room for it.
+    fn make(&mut self, text: Arc<str>) -> u64 {
+        let longest = self.longest.max(text.len());
+        let bytes = 64usize.saturating_add(text.len());
+        if !self.fits(longest) || bytes > self.room || self.texts.try_reserve(1).is_err() {
+            return NO;
+        }
+        self.room -= bytes;
+        self.longest = longest;
+        self.texts.push(text);
+        u64::try_from(self.texts.len() - 1).unwrap_or(NO)
+    }
+}
+
+/// `==` on two strings: 1 or 0.
+#[allow(unsafe_code)]
+extern "C" fn text_eq(run: *mut TextRun, a: u64, b: u64) -> u64 {
+    // SAFETY: machine code passes the run that `jit_step` put into the exit
+    // record; it stays alive and is not otherwise used while the code runs.
+    let run = unsafe { &*run };
+    match (run.text(a), run.text(b)) {
+        (Some(a), Some(b)) => u64::from(a == b),
+        _ => NO,
+    }
+}
+
+/// `Concat`: the new string's number.
+#[allow(unsafe_code)]
+extern "C" fn text_concat(run: *mut TextRun, a: u64, b: u64) -> u64 {
+    // SAFETY: as in `text_eq`.
+    let run = unsafe { &mut *run };
+    let (Some(a), Some(b)) = (run.text(a).cloned(), run.text(b).cloned()) else {
+        return NO;
+    };
+    let Ok(size) = crate::limits::add_size(a.len(), b.len()) else {
+        return NO;
+    };
+    let mut joined = String::new();
+    if joined.try_reserve_exact(size).is_err() {
+        return NO;
+    }
+    joined.push_str(&a);
+    joined.push_str(&b);
+    run.make(joined.into())
+}
+
+/// `ToText` of a scalar of kind number `code`: the new string's number.
+#[allow(unsafe_code)]
+extern "C" fn text_from(run: *mut TextRun, word: u64, code: u64) -> u64 {
+    // SAFETY: as in `text_eq`.
+    let run = unsafe { &mut *run };
+    let Some(kind) = kind_from_code(code) else {
+        return NO;
+    };
+    match decode(word, kind).map(|value| value.to_text()) {
+        Ok(Value::String(text)) => run.make(text),
+        _ => NO,
+    }
+}
 
 /// JIT position of an interpreter frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,15 +244,21 @@ pub(super) enum JitOutcome {
 
 /// Enter machine code. Returns `false` where this host has no generator.
 #[allow(unsafe_code)]
-fn run(compiled: &Compiled, offset: usize, slots: &mut [u64], exit: &mut [u64; 4]) -> Result<bool> {
+fn run(
+    compiled: &Compiled,
+    offset: usize,
+    slots: &mut [u64],
+    exit: &mut [u64; EXIT_WORDS],
+) -> Result<bool> {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
     {
         if slots.len() != compiled.plan.slots() {
             return Err("JIT slot count".into());
         }
         // SAFETY: the code passed the JIT verifier for exactly plan.slots()
-        // slots and a four-word exit record, `offset` is a recorded block
-        // start, and both buffers stay alive and exclusively borrowed.
+        // slots and the exit record, `offset` is a recorded block start, both
+        // buffers stay alive and exclusively borrowed, and the exit record
+        // holds the run's string table and the helper addresses.
         unsafe {
             compiled
                 .pages
@@ -201,8 +322,10 @@ impl Vm {
     fn jit_allowed(&self, task: &Task, module: usize, function: usize) -> Result<bool> {
         let profile_limits = |names: &[String]| {
             names.iter().any(|name| {
-                matches!(name.as_str(), "jit" | "int" | "byte" | "bool" | "float64")
-                    || crate::features::loop_feature(name)
+                matches!(
+                    name.as_str(),
+                    "jit" | "int" | "byte" | "bool" | "float64" | "string"
+                ) || crate::features::loop_feature(name)
             })
         };
         if !self.references.turn_active()
@@ -277,40 +400,60 @@ impl Vm {
         self.jit.functions.insert(key, status);
     }
 
-    /// Whether the budgets leave room for the deepest operand stack and every
-    /// loop of the function. Without that room the interpreter runs, so a
-    /// memory error happens at the same instruction as without the JIT.
-    fn jit_headroom(
+    /// The string table and memory room of a run, or `None` when machine
+    /// code may not start. `depth` operands and `loops` new loop counters are
+    /// charged as scalars (64 bytes, a loop entry 32), and `copies` string slots
+    /// as strings of the longest length the run may see.
+    fn jit_text_run(
         &self,
         task: &Task,
         roots: &memory::Roots<'_>,
+        plan: &Plan,
         depth: usize,
         loops: usize,
-    ) -> bool {
+        copies: usize,
+    ) -> Option<TextRun> {
+        let mut texts = Vec::new();
+        texts.try_reserve_exact(plan.texts.len()).ok()?;
+        texts.extend(plan.texts.iter().cloned());
+        let mut run = TextRun {
+            longest: texts.iter().map(|text| text.len()).max().unwrap_or(0),
+            texts,
+            copies,
+            task_room: usize::MAX,
+            room: usize::MAX,
+        };
         if self.limits.memory.task == usize::MAX
             && self.shared_memory_limit.is_none()
             && task.budget.memory_limit.is_none()
         {
-            return true;
+            return Some(run);
         }
-        // A scalar is charged 64 bytes and a loop entry 32 bytes.
         let count = depth.saturating_add(loops.div_ceil(2));
         let mut extra = Vec::new();
-        if extra.try_reserve_exact(count).is_err() {
-            return false;
-        }
+        extra.try_reserve_exact(count).ok()?;
         extra.resize(count, Value::Int(0));
-        Self::task_size(task)
-            .checked_add(super::value_size(extra.iter()))
-            .is_some_and(|bytes| self.admit_task_bytes(bytes).is_ok())
-            && memory::admit_stack_memory(task, |account| account.values(&extra)).is_ok()
-            && self
-                .admit_shared_memory(|account| {
-                    roots(account)?;
-                    account.task(task)?;
-                    account.values(&extra)
-                })
-                .is_ok()
+        if self.limits.memory.task != usize::MAX {
+            run.task_room =
+                self.limits.memory.task.checked_sub(
+                    Self::task_size(task).checked_add(super::value_size(extra.iter()))?,
+                )?;
+        }
+        let stack = memory::remaining_stack_memory(task, |account| account.values(&extra)).ok()?;
+        let shared = self
+            .remaining_shared_memory(|account| {
+                roots(account)?;
+                account.task(task)?;
+                account.values(&extra)
+            })
+            .ok()?;
+        // A constant counts once when it is first used.
+        let constants = plan
+            .texts
+            .iter()
+            .try_fold(0usize, |n, text| n.checked_add(64)?.checked_add(text.len()))?;
+        run.room = stack.min(shared).checked_sub(constants)?;
+        Some(run)
     }
 
     /// Run machine code for the current frame if it is at a position where
@@ -370,9 +513,16 @@ impl Vm {
             .iter()
             .filter(|entry| !frame.loops.contains_key(&(**entry as u64)))
             .count();
-        if !self.jit_headroom(t, roots, plan.max_depth, new_loops) {
+        let text_locals = plan
+            .locals
+            .iter()
+            .filter(|k| **k == Some(Kind::Text))
+            .count();
+        let copies = plan.max_depth.saturating_add(text_locals).saturating_add(1);
+        let Some(mut texts) = self.jit_text_run(t, roots, plan, plan.max_depth, new_loops, copies)
+        else {
             return Ok(None);
-        }
+        };
         // Fill the slots: locals, operands, loop counters.
         let mut slots = Vec::new();
         slots
@@ -380,16 +530,18 @@ impl Vm {
             .map_err(|_| "JIT slot allocation failed")?;
         slots.resize(plan.slots(), 0);
         let filled = (|| -> Option<()> {
+            let mut enter = |value: &Value, k: Kind| match (value, k) {
+                (Value::String(text), Kind::Text) => texts.enter(text),
+                (_, Kind::Text) => None,
+                (value, k) => encode(value, k),
+            };
             for (index, (value, k)) in frame.locals.iter().zip(&plan.locals).enumerate() {
                 if let Some(k) = k {
-                    slots[index] = encode(value, *k)?;
+                    slots[index] = enter(value, *k)?;
                 }
             }
-            // A string keeps its place on the interpreter's stack.
             for (depth, (value, k)) in t.stack[base..].iter().zip(expected).enumerate() {
-                if *k != Kind::Text {
-                    slots[plan.operand_slot(depth)] = encode(value, *k)?;
-                }
+                slots[plan.operand_slot(depth)] = enter(value, *k)?;
             }
             for &entry in &plan.loops {
                 let slot = plan.loop_slot(entry)?;
@@ -400,14 +552,28 @@ impl Vm {
             }
             (frame.locals.len() == plan.locals.len()).then_some(())
         })();
-        if filled.is_none() {
+        if filled.is_none() || !texts.fits(texts.longest) {
             return Ok(None);
         }
-        let mut exit = [0u64, limit, 0, 0];
+        let mut exit = [0u64; EXIT_WORDS];
+        exit[1] = limit;
+        exit[EXIT_RUN] = std::ptr::addr_of_mut!(texts) as u64;
+        exit[HELPER_EQ] = text_eq as usize as u64;
+        exit[HELPER_CONCAT] = text_concat as usize as u64;
+        exit[HELPER_TO_TEXT] = text_from as usize as u64;
         if !run(compiled, offset, &mut slots, &mut exit)? {
             return Ok(None);
         }
-        let [executed, _, exit_pc, kind] = exit;
+        let [executed, _, exit_pc, kind, ..] = exit;
+        let value = |word: u64, k: Kind| -> Result<Value> {
+            if k == Kind::Text {
+                return texts
+                    .text(word)
+                    .map(|text| Value::String(text.clone()))
+                    .ok_or_else(|| "invalid JIT string".into());
+            }
+            decode(word, k)
+        };
         let exit_pc = usize::try_from(exit_pc).map_err(|_| "invalid JIT exit position")?;
         let result = (|| -> Result<JitOutcome> {
             if executed > limit {
@@ -426,7 +592,7 @@ impl Vm {
                     return Err("invalid JIT return position".into());
                 }
                 let value = match stack.last() {
-                    Some(&k) => Some(decode(slots[plan.operand_slot(stack.len() - 1)], k)?),
+                    Some(&k) => Some(value(slots[plan.operand_slot(stack.len() - 1)], k)?),
                     None => None,
                 };
                 t.stack.truncate(base);
@@ -441,23 +607,14 @@ impl Vm {
                 .try_reserve_exact(stack.len())
                 .map_err(|_| "JIT operand allocation failed")?;
             for (depth, k) in stack.iter().enumerate() {
-                operands.push(if *k == Kind::Text {
-                    // Machine code never moves a string: it is still where the
-                    // interpreter left it when machine code started.
-                    match t.stack.get_mut(base + depth) {
-                        Some(value @ Value::String(_)) => std::mem::replace(value, Value::Int(0)),
-                        _ => return Err("invalid JIT string position".into()),
-                    }
-                } else {
-                    decode(slots[plan.operand_slot(depth)], *k)?
-                });
+                operands.push(value(slots[plan.operand_slot(depth)], *k)?);
             }
             let mut locals = Vec::new();
             locals
                 .try_reserve_exact(plan.locals.len())
                 .map_err(|_| "JIT local allocation failed")?;
             for (index, k) in plan.locals.iter().enumerate() {
-                locals.push(k.map(|k| decode(slots[index], k)).transpose()?);
+                locals.push(k.map(|k| value(slots[index], k)).transpose()?);
             }
             t.stack.truncate(base);
             t.stack.extend(operands);
