@@ -5,9 +5,16 @@
 //! a block around whole functions puts `JitMark` first in each of them, and
 //! their region reaches to the end of the function. A region must pass
 //! `analyze`: every reachable instruction in it belongs to the supported set and
-//! works only on `int`, `byte`, `bool` and `float64` values. The compiler reports
-//! a region that does not pass, and the verifier rejects such a module, so the
-//! VM only ever meets regions it can translate.
+//! works only on `int`, `byte`, `bool`, `float64` and `string` values. The
+//! compiler reports a region that does not pass, and the verifier rejects such a
+//! module, so the VM only ever meets regions it can translate.
+//!
+//! Machine code computes with `int`, `byte`, `bool` and `float64` itself. Every
+//! instruction that touches a `string`, and every call, is a step: machine code
+//! hands it to the interpreter, which runs it with its own checks, memory and
+//! instruction charges, and then continues in machine code. Strings stay on the
+//! interpreter's operand stack and in its variables; machine code never touches
+//! them.
 use crate::{Module, Op, Result, Type, Value};
 use std::collections::BTreeMap;
 
@@ -61,8 +68,11 @@ pub(crate) enum Kind {
     Byte,
     Bool,
     Float,
+    /// A `string`: the value stays with the interpreter.
+    Text,
 }
 
+/// Kind of a value machine code computes with itself.
 pub(crate) fn kind(ty: &Type) -> Option<Kind> {
     match ty {
         Type::Int => Some(Kind::Int),
@@ -70,6 +80,14 @@ pub(crate) fn kind(ty: &Type) -> Option<Kind> {
         Type::Bool => Some(Kind::Bool),
         Type::Float64 => Some(Kind::Float),
         _ => None,
+    }
+}
+
+/// Kind of an operand in marked code: a scalar or a `string`.
+fn operand(ty: &Type) -> Option<Kind> {
+    match ty {
+        Type::String => Some(Kind::Text),
+        ty => kind(ty),
     }
 }
 
@@ -100,6 +118,7 @@ pub(crate) fn decode(word: u64, kind: Kind) -> Result<Value> {
             }
             Value::Float64(word)
         }
+        Kind::Text => return Err("a string has no JIT slot".into()),
     })
 }
 
@@ -114,6 +133,8 @@ pub(crate) struct Plan {
     pub(crate) stacks: Vec<Option<Vec<Kind>>>,
     /// Block starts with the position after their last instruction.
     pub(crate) blocks: BTreeMap<usize, usize>,
+    /// Positions of the steps the interpreter runs.
+    pub(crate) steps: std::collections::BTreeSet<usize>,
     /// Positions of `LoopEnter`, which are also the loop keys.
     pub(crate) loops: Vec<usize>,
     /// Deepest operand stack.
@@ -157,6 +178,47 @@ fn pop_kind(stack: &mut Vec<Kind>, expected: Kind) -> Result<()> {
     Ok(())
 }
 
+/// The operand kinds after `op` when the interpreter runs it as a step, or
+/// `None` when machine code computes it. `before` and `after` are the kinds the
+/// verifier gives.
+fn step(module: &Module, op: &Op, before: &[Kind], after: &[Kind]) -> Result<Option<Vec<Kind>>> {
+    let always = match op {
+        Op::Concat
+        | Op::ToText
+        | Op::Len
+        | Op::Index
+        | Op::Slice
+        | Op::CallHost(_)
+        | Op::CallNSI(_)
+        | Op::CallImport(_) => true,
+        Op::Call(id) => {
+            let callee = module
+                .functions
+                .iter()
+                .find(|f| f.id == *id)
+                .ok_or("call of an unknown function")?;
+            if callee.asynchronous {
+                return Err("calls an async function".into());
+            }
+            true
+        }
+        Op::Const(_)
+        | Op::LoadLocal(_)
+        | Op::StoreLocal(_)
+        | Op::Pop
+        | Op::Eq(_)
+        | Op::Lt(_)
+        | Op::Le(_)
+        | Op::Convert(_)
+        | Op::Return => false,
+        _ => return Ok(None),
+    };
+    // What the instruction consumes and produces, beyond the unchanged part.
+    let kept = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let text = before[kept..].contains(&Kind::Text) || after[kept..].contains(&Kind::Text);
+    Ok((always || text).then(|| after.to_vec()))
+}
+
 fn terminator(op: &Op) -> bool {
     matches!(op, Op::Jump(_) | Op::LoopBack(_) | Op::Return)
 }
@@ -180,6 +242,30 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
     for &(start, end) in &regions {
         region[start..end].fill(true);
     }
+    // Operand types before and after each instruction, from the verifier.
+    let mut before: Vec<Option<Vec<Type>>> = vec![None; code.len()];
+    let mut after: Vec<Option<Vec<Type>>> = vec![None; code.len()];
+    crate::verifier::function_types(module, f, |pc, stack| {
+        let side = if before[pc].is_none() {
+            &mut before
+        } else {
+            &mut after
+        };
+        side[pc] = Some(stack.to_vec());
+    })?;
+    let operands = |types: &Option<Vec<Type>>| -> Result<Vec<Kind>> {
+        types
+            .as_ref()
+            .ok_or("unreachable instruction")?
+            .iter()
+            .map(|ty| {
+                operand(ty).ok_or_else(|| {
+                    "uses a value that is not int, byte, bool, float64 or string".into()
+                })
+            })
+            .collect()
+    };
+    let mut steps = std::collections::BTreeSet::new();
     let locals: Vec<Option<Kind>> = f.locals.iter().map(kind).collect();
     let local = |index: u64| -> Result<Kind> {
         locals
@@ -208,121 +294,109 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
     while let Some(pc) = work.pop() {
         let mut stack = stacks[pc].clone().ok_or("missing stack")?;
         let mut next = vec![pc + 1];
-        match &code[pc] {
-            Op::Const(value) => {
-                let k = kind(&value.ty()).ok_or("constants must be int, byte, bool or float64")?;
-                encode(value, k).ok_or("constants must be int, byte, bool or float64")?;
-                stack.push(k);
+        if stack != operands(&before[pc])? {
+            return Err("operand kinds".into());
+        }
+        if let Some(result) = step(module, &code[pc], &stack, &operands(&after[pc])?)? {
+            steps.insert(pc);
+            stack = result;
+            if matches!(code[pc], Op::Return) {
+                next.clear();
             }
-            Op::LoadLocal(i) => stack.push(local(*i)?),
-            Op::StoreLocal(i) => pop_kind(&mut stack, local(*i)?)?,
-            Op::Pop => {
-                pop(&mut stack)?;
-            }
-            Op::Add(ty) | Op::Sub(ty) | Op::Mul(ty) | Op::Div(ty) | Op::Rem(ty) => {
-                let k = numeric(ty)?;
-                if k == Kind::Float && matches!(code[pc], Op::Rem(_)) {
-                    return Err("% on float64 cannot be translated".into());
+        } else {
+            match &code[pc] {
+                Op::Const(value) => {
+                    let k =
+                        kind(&value.ty()).ok_or("constants must be int, byte, bool or float64")?;
+                    encode(value, k).ok_or("constants must be int, byte, bool or float64")?;
+                    stack.push(k);
                 }
-                pop_kind(&mut stack, k)?;
-                pop_kind(&mut stack, k)?;
-                stack.push(k);
-            }
-            Op::Lt(ty) | Op::Le(ty) => {
-                let k = numeric(ty)?;
-                pop_kind(&mut stack, k)?;
-                pop_kind(&mut stack, k)?;
-                stack.push(Kind::Bool);
-            }
-            Op::Neg(ty) => {
-                let k = numeric(ty)?;
-                if k == Kind::Byte {
-                    return Err("negating a byte cannot be translated".into());
+                Op::LoadLocal(i) => stack.push(local(*i)?),
+                Op::StoreLocal(i) => pop_kind(&mut stack, local(*i)?)?,
+                Op::Pop => {
+                    pop(&mut stack)?;
                 }
-                pop_kind(&mut stack, k)?;
-                stack.push(k);
-            }
-            Op::Eq(ty) => {
-                let k = kind(ty).ok_or("== works only on int, byte, bool and float64")?;
-                pop_kind(&mut stack, k)?;
-                pop_kind(&mut stack, k)?;
-                stack.push(Kind::Bool);
-            }
-            Op::Not => {
-                pop_kind(&mut stack, Kind::Bool)?;
-                stack.push(Kind::Bool);
-            }
-            Op::And | Op::Or => {
-                pop_kind(&mut stack, Kind::Bool)?;
-                pop_kind(&mut stack, Kind::Bool)?;
-                stack.push(Kind::Bool);
-            }
-            Op::Convert(ty) => {
-                let to = numeric(ty)?;
-                if pop(&mut stack)? == Kind::Bool {
-                    return Err("a bool cannot be converted".into());
+                Op::Add(ty) | Op::Sub(ty) | Op::Mul(ty) | Op::Div(ty) | Op::Rem(ty) => {
+                    let k = numeric(ty)?;
+                    if k == Kind::Float && matches!(code[pc], Op::Rem(_)) {
+                        return Err("% on float64 cannot be translated".into());
+                    }
+                    pop_kind(&mut stack, k)?;
+                    pop_kind(&mut stack, k)?;
+                    stack.push(k);
                 }
-                stack.push(to);
-            }
-            Op::Jump(target) => next = vec![crate::limits::position(*target)],
-            Op::JumpFalse(target) | Op::JumpFalseBlock(target, _) => {
-                pop_kind(&mut stack, Kind::Bool)?;
-                next.push(crate::limits::position(*target));
-            }
-            Op::LoopEnter => {
-                if let Err(index) = loops.binary_search(&pc) {
-                    loops.insert(index, pc);
+                Op::Lt(ty) | Op::Le(ty) => {
+                    let k = numeric(ty)?;
+                    pop_kind(&mut stack, k)?;
+                    pop_kind(&mut stack, k)?;
+                    stack.push(Kind::Bool);
                 }
-            }
-            Op::LoopBack(entry) => {
-                let entry = crate::limits::position(*entry);
-                if !matches!(code.get(entry), Some(Op::LoopEnter)) {
-                    return Err("loop back edge".into());
+                Op::Neg(ty) => {
+                    let k = numeric(ty)?;
+                    if k == Kind::Byte {
+                        return Err("negating a byte cannot be translated".into());
+                    }
+                    pop_kind(&mut stack, k)?;
+                    stack.push(k);
                 }
-                if !region.get(entry).copied().unwrap_or(false) {
-                    return Err("a loop that starts outside the #jit block ends in it".into());
+                Op::Eq(ty) => {
+                    let k = kind(ty).ok_or("== works only on int, byte, bool and float64")?;
+                    pop_kind(&mut stack, k)?;
+                    pop_kind(&mut stack, k)?;
+                    stack.push(Kind::Bool);
                 }
-                next = vec![entry + 1];
-            }
-            Op::Return => {
-                let result =
-                    match &f.signature.result {
+                Op::Not => {
+                    pop_kind(&mut stack, Kind::Bool)?;
+                    stack.push(Kind::Bool);
+                }
+                Op::And | Op::Or => {
+                    pop_kind(&mut stack, Kind::Bool)?;
+                    pop_kind(&mut stack, Kind::Bool)?;
+                    stack.push(Kind::Bool);
+                }
+                Op::Convert(ty) => {
+                    let to = numeric(ty)?;
+                    if pop(&mut stack)? == Kind::Bool {
+                        return Err("a bool cannot be converted".into());
+                    }
+                    stack.push(to);
+                }
+                Op::Jump(target) => next = vec![crate::limits::position(*target)],
+                Op::JumpFalse(target) | Op::JumpFalseBlock(target, _) => {
+                    pop_kind(&mut stack, Kind::Bool)?;
+                    next.push(crate::limits::position(*target));
+                }
+                Op::LoopEnter => {
+                    if let Err(index) = loops.binary_search(&pc) {
+                        loops.insert(index, pc);
+                    }
+                }
+                Op::LoopBack(entry) => {
+                    let entry = crate::limits::position(*entry);
+                    if !matches!(code.get(entry), Some(Op::LoopEnter)) {
+                        return Err("loop back edge".into());
+                    }
+                    if !region.get(entry).copied().unwrap_or(false) {
+                        return Err("a loop that starts outside the #jit block ends in it".into());
+                    }
+                    next = vec![entry + 1];
+                }
+                Op::Return => {
+                    let result = match &f.signature.result {
                         Some(ty) => vec![kind(ty)
                             .ok_or("returns a value that is not int, byte, bool or float64")?],
                         None => vec![],
                     };
-                if stack != result {
-                    return Err("return operands".into());
+                    if stack != result {
+                        return Err("return operands".into());
+                    }
+                    next.clear();
                 }
-                next.clear();
-            }
-            Op::Call(id) => {
-                let callee = module
-                    .functions
-                    .iter()
-                    .find(|f| f.id == *id)
-                    .ok_or("call of an unknown function")?;
-                if callee.asynchronous {
-                    return Err("calls an async function".into());
+                op => {
+                    let name = format!("{op:?}");
+                    let name = name.split('(').next().unwrap_or("instruction");
+                    return Err(format!("uses {name}, which the JIT cannot translate"));
                 }
-                for ty in callee.signature.args.iter().rev() {
-                    pop_kind(
-                        &mut stack,
-                        kind(ty).ok_or(
-                            "calls a function whose parameters are not int, byte, bool or float64",
-                        )?,
-                    )?;
-                }
-                if let Some(ty) = &callee.signature.result {
-                    stack.push(kind(ty).ok_or(
-                        "calls a function whose result is not int, byte, bool or float64",
-                    )?);
-                }
-            }
-            op => {
-                let name = format!("{op:?}");
-                let name = name.split('(').next().unwrap_or("instruction");
-                return Err(format!("uses {name}, which the JIT cannot translate"));
             }
         }
         max_depth = max_depth.max(stack.len());
@@ -366,15 +440,11 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         if let Op::LoopBack(entry) = op {
             starts.insert(crate::limits::position(*entry) + 1);
         }
-        if matches!(
+        if (matches!(
             op,
-            Op::Jump(_)
-                | Op::JumpFalse(_)
-                | Op::JumpFalseBlock(..)
-                | Op::LoopBack(_)
-                | Op::Return
-                | Op::Call(_)
-        ) && pc + 1 < code.len()
+            Op::Jump(_) | Op::JumpFalse(_) | Op::JumpFalseBlock(..) | Op::LoopBack(_) | Op::Return
+        ) || steps.contains(&pc))
+            && pc + 1 < code.len()
             && reachable(pc + 1)
         {
             starts.insert(pc + 1);
@@ -390,10 +460,8 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         let mut pc = start;
         let end = loop {
             if terminator(&code[pc])
-                || matches!(
-                    code[pc],
-                    Op::Call(_) | Op::JumpFalse(_) | Op::JumpFalseBlock(..)
-                )
+                || steps.contains(&pc)
+                || matches!(code[pc], Op::JumpFalse(_) | Op::JumpFalseBlock(..))
                 || pc + 1 >= code.len()
                 || !reachable(pc + 1)
                 || blocks.contains_key(&(pc + 1))
@@ -419,6 +487,7 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
     let plan = Plan {
         locals,
         stacks,
+        steps,
         blocks,
         loops,
         max_depth,

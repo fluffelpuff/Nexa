@@ -320,10 +320,8 @@ pub(in crate::vm) fn generate(plan: &Plan, code: &[Op]) -> Result<Generated> {
             lower(&mut asm, plan, code, pc, end, depth, &block)?;
         }
         let last = &code[end - 1];
-        let falls_through = !matches!(
-            last,
-            Op::Jump(_) | Op::LoopBack(_) | Op::Return | Op::Call(_)
-        );
+        let falls_through = !plan.steps.contains(&(end - 1))
+            && !matches!(last, Op::Jump(_) | Op::LoopBack(_) | Op::Return);
         if falls_through && starts.get(index + 1).map(|(s, _)| *s) != Some(end) {
             let label = block(&mut asm, end);
             asm.b(label);
@@ -354,6 +352,12 @@ fn lower(
     };
     let handoff = |asm: &mut Asm| asm.stub(pc, EXIT_HANDOFF, end - pc);
     let position = |index: u64| crate::limits::position(index);
+    // The interpreter runs a step and then continues in machine code after it.
+    if plan.steps.contains(&pc) {
+        let exit = asm.stub(pc, EXIT_CALL, end - pc);
+        asm.b(exit);
+        return Ok(());
+    }
     match &code[pc] {
         Op::Const(value) => {
             let k = kind(&value.ty()).ok_or("JIT constant")?;
@@ -397,10 +401,6 @@ fn lower(
         }
         Op::Return => {
             let exit = asm.stub(pc, EXIT_RETURN, 0);
-            asm.b(exit);
-        }
-        Op::Call(_) => {
-            let exit = asm.stub(pc, EXIT_CALL, end - pc);
             asm.b(exit);
         }
         Op::Not => {

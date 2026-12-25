@@ -125,7 +125,31 @@ const SOURCE: &str = "fn Main() {}
 \texport fn Ordered(byte a, byte b, int c, int d) bool {
 \t\treturn a < b && c <= d;
 \t}
+\texport fn Words(string word, int n) int {
+\t\tint total = 0;
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tstring w = word;
+\t\t\tif w == \"ab\" {
+\t\t\t\ttotal = total + 1;
+\t\t\t}
+\t\t\tif !(w == \"c\") {
+\t\t\t\ttotal = total + 2;
+\t\t\t}
+\t\t}
+\t\treturn total;
+\t}
+
+\texport fn Pick(int n, string a, string b) string {
+\t\tif n % 2 == 0 {
+\t\t\treturn a;
+\t\t}
+\t\treturn b;
+\t}
 #end
+
+export fn Fmod(float64 a, float64 b) float64 {
+\treturn a % b;
+}
 
 export fn Region(int n, string s) string {
 \tstring label = s;
@@ -133,6 +157,9 @@ export fn Region(int n, string s) string {
 \t#jit
 \t\tfor int i = 0; i < n; i++ {
 \t\t\ttotal = total + i % 3;
+\t\t\tif i % 5 == 0 {
+\t\t\t\tlabel = s;
+\t\t\t}
 \t\t}
 \t#end
 \tif total > 5 {
@@ -291,6 +318,18 @@ fn cases() -> Vec<(&'static str, Vec<Value>)> {
         ("Ordered", vec![byte(2), byte(1), int(0), int(1)]),
         ("Text", vec![Value::text("x").unwrap()]),
         ("Region", vec![int(100), Value::text("r").unwrap()]),
+        ("Words", vec![Value::text("ab").unwrap(), int(50)]),
+        ("Words", vec![Value::text("a").unwrap(), int(50)]),
+        ("Words", vec![Value::text("c").unwrap(), int(50)]),
+        (
+            "Pick",
+            vec![int(4), Value::text("a").unwrap(), Value::text("b").unwrap()],
+        ),
+        (
+            "Pick",
+            vec![int(3), Value::text("a").unwrap(), Value::text("b").unwrap()],
+        ),
+        ("Fmod", vec![float(7.5), float(2.0)]),
     ]
 }
 
@@ -300,7 +339,7 @@ fn every_case_matches_the_interpreter() {
     for (name, args) in cases() {
         let jit = same(&bytes, Limits::default(), BIG, name, &args);
         let statistics = jit.jit_statistics();
-        if NATIVE && !matches!(name, "Text" | "Plain") {
+        if NATIVE && !matches!(name, "Text" | "Plain" | "Fmod") {
             assert!(
                 statistics.rejected == 0 && statistics.entries >= 1,
                 "{name}{args:?}: {statistics:?}"
@@ -316,7 +355,10 @@ fn only_marked_code_is_translated() {
     assert!(module.jit, "the compiler sets the JIT flag");
     for f in &module.functions {
         let marked = f.code.iter().any(|op| matches!(op, Op::JitMark));
-        let expected = !matches!(f.name.as_str(), "Main" | "Text" | "Plain" | "plain");
+        let expected = !matches!(
+            f.name.as_str(),
+            "Main" | "Text" | "Plain" | "plain" | "Fmod"
+        );
         assert_eq!(marked, expected, "{}", f.name);
     }
     let jit = vm(&bytes, true, Limits::default());
@@ -418,6 +460,7 @@ fn shared_budget_errors_happen_at_the_same_instruction() {
             ("Fib", vec![int(6)]),
             ("Collatz", vec![int(7)]),
             ("Region", vec![int(40), Value::text("r").unwrap()]),
+            ("Words", vec![Value::text("ab").unwrap(), int(12)]),
         ] {
             same(&bytes, Limits::default(), Some(budget), name, &args);
         }
@@ -438,6 +481,11 @@ fn small_quanta_pause_at_the_same_places() {
             ("Mix", vec![int(50)]),
             ("Div", vec![int(1), int(0)]),
             ("Region", vec![int(300), Value::text("r").unwrap()]),
+            ("Words", vec![Value::text("a").unwrap(), int(40)]),
+            (
+                "Pick",
+                vec![int(2), Value::text("x").unwrap(), Value::text("y").unwrap()],
+            ),
         ] {
             same(&bytes, limits, BIG, name, &args);
         }
@@ -454,6 +502,7 @@ fn memory_limits_give_the_same_outcome() {
             ("Sum", vec![int(30)]),
             ("Fib", vec![int(7)]),
             ("Region", vec![int(30), Value::text("r").unwrap()]),
+            ("Words", vec![Value::text("ab").unwrap(), int(20)]),
         ] {
             same(&bytes, limits, BIG, name, &args);
         }
@@ -472,12 +521,12 @@ fn disabling_the_feature_turns_the_jit_off() {
 fn code_the_jit_cannot_translate_is_a_compile_error() {
     for (source, line, message) in [
         (
-            "fn Main() {}\n#jit\n\tfn F(string s) string {\n\t\treturn s;\n\t}\n#end\n",
+            "fn Main() {}\n#jit\n\tfn F(float64 a) float64 {\n\t\treturn a % 2.0;\n\t}\n#end\n",
             3,
             "#jit code in F cannot be translated",
         ),
         (
-            "fn Main() {\n\tstring s = \"a\";\n\t#jit\n\t\ts = \"b\";\n\t#end\n}\n",
+            "fn Main() {\n\tfloat64 x = 1.5;\n\t#jit\n\t\tx = x % 2.0;\n\t#end\n}\n",
             3,
             "#jit code in Main cannot be translated",
         ),
@@ -510,17 +559,17 @@ fn code_the_jit_cannot_translate_is_a_compile_error() {
 fn the_verifier_rejects_marks_it_cannot_translate() {
     let bytes = program();
     let mut module = binary::decode(&bytes).unwrap();
-    let text = module
+    let fmod = module
         .functions
         .iter()
-        .position(|f| f.name == "Text")
+        .position(|f| f.name == "Fmod")
         .unwrap();
-    module.functions[text].code.insert(0, Op::JitMark);
+    module.functions[fmod].code.insert(0, Op::JitMark);
     let error = verifier::verify(&module).unwrap_err();
     assert!(error.contains("#jit code cannot be translated"), "{error}");
     // JitMark needs an empty operand stack.
     let mut module = binary::decode(&bytes).unwrap();
-    let f = &mut module.functions[text];
+    let f = &mut module.functions[fmod];
     f.code.insert(1, Op::JitMark);
     assert!(verifier::verify(&module).is_err());
 }
@@ -545,4 +594,78 @@ fn known_results() {
         Ok(Some(float(0.0)))
     );
     assert!(run(&mut jit, "Div", &[int(1), int(0)]).0.is_err());
+}
+
+/// `ToText` and `Concat` come from text in views; NexaAssembly reaches them
+/// directly. Each is a step the interpreter runs, with its memory checks.
+const TEXT_ASSEMBLY: &str = "fn Main() -> void { Return; }
+
+export fn Label(int) -> string locals(string) {
+\tJitMark;
+\tConst \"n=\";
+\tStoreLocal 1;
+\tLoopEnter;
+\tLoadLocal 0;
+\tConst 0;
+\tLe int;
+\tNot;
+\tJumpFalse 19;
+\tLoadLocal 1;
+\tLoadLocal 0;
+\tToText;
+\tConcat;
+\tStoreLocal 1;
+\tLoadLocal 0;
+\tConst 1;
+\tSub int;
+\tStoreLocal 0;
+\tLoopBack 3;
+\tLoadLocal 1;
+\tReturn;
+}
+";
+
+#[test]
+fn text_steps_match_the_interpreter() {
+    let module = nexa_compiler::compiler::assembly::compile(
+        &[TEXT_ASSEMBLY],
+        false,
+        None,
+        &[],
+        &contracts::Registry::default(),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(module.jit);
+    let bytes = binary::encode(&module).unwrap();
+    let mut jit = vm(&bytes, true, Limits::default());
+    assert_eq!(
+        run(&mut jit, "Label", &[int(3)]).0,
+        Ok(Some(Value::text("n=321").unwrap()))
+    );
+    if NATIVE {
+        let statistics = jit.jit_statistics();
+        assert!(
+            statistics.compiled == 1 && statistics.entries > 3,
+            "{statistics:?}"
+        );
+    }
+    for n in [0, 1, 7, 300] {
+        same(&bytes, Limits::default(), BIG, "Label", &[int(n)]);
+    }
+    for budget in 0..120 {
+        same(&bytes, Limits::default(), Some(budget), "Label", &[int(9)]);
+    }
+    for fuel in [1, 2, 3, 5, 64] {
+        let limits = Limits {
+            fuel,
+            ..Limits::default()
+        };
+        same(&bytes, limits, BIG, "Label", &[int(30)]);
+    }
+    for task in [0usize, 16, 64, 200, 1_000] {
+        let mut limits = Limits::default();
+        limits.memory.task = task;
+        same(&bytes, limits, BIG, "Label", &[int(40)]);
+    }
 }

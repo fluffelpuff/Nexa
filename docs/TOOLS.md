@@ -209,12 +209,13 @@ The compiler reports an error when the code in a block cannot be translated. Cod
 can be translated when all of these hold:
 
 - The function is not `async` and calls no `async` function.
-- Every value the marked code uses, and the function's result, is `int`, `byte`,
-  `bool` or `float64`. Variables of other types may exist in the function as long
-  as the marked code does not touch them.
+- Every value the marked code uses is `int`, `byte`, `bool`, `float64` or `string`.
+  Variables of other types, such as slices, maps and structs, may exist in the
+  function as long as the marked code does not touch them.
 - It uses only constants, local variables, arithmetic, comparisons, `!`, `&&`, `||`,
-  conversions between these types, `if`, loops, calls and `return`. Not `%` on
-  `float64`, and no negation of `byte` or conversion of `bool`.
+  conversions, `if`, loops, calls of functions, the standard library and the host,
+  and `return`. Not `%` on `float64`, and no negation of `byte` or conversion of
+  `bool`.
 - A loop that starts before a block does not end inside it.
 - The function has at most 50,000 instructions, and fewer than 4,096 local
   variables, loops and intermediate values together.
@@ -223,10 +224,14 @@ can be translated when all of these hold:
 statement, are also errors. `#aot` is accepted and ignored.
 
 Machine code exists only on macOS with Apple silicon (ARM64). Everywhere else, and
-with `--disable-feature jit`, the interpreter runs the marked code. A call from
-machine code goes to the interpreter, which runs the called function, marked or
-not, and then continues in machine code. Leaving a block also continues in the
-interpreter.
+with `--disable-feature jit`, the interpreter runs the marked code.
+
+Machine code computes with `int`, `byte`, `bool` and `float64` itself. Every
+instruction that touches a `string`, and every call, is handed to the interpreter,
+which runs it and then continues in machine code. A called function runs as
+marked or unmarked code of its own. Strings never enter machine code, so they
+gain no speed; a block gains where it computes. Leaving a block also continues in
+the interpreter.
 
 The interpreter also runs marked code while one of these applies:
 

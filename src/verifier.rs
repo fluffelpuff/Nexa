@@ -1299,6 +1299,16 @@ fn verify_function(
     Ok(())
 }
 
+/// The operand types before and then after each instruction of `f`, for the
+/// JIT analysis. Fails like `verify` on an invalid function.
+pub(crate) fn function_types(
+    m: &Module,
+    f: &Function,
+    observe: impl FnMut(usize, &[Type]),
+) -> Result<()> {
+    verify_function(m, f, observe)
+}
+
 // Reuse the verifier's operand types for trusted VM restrictions. Observe both
 // sides of each instruction, so a denied result cannot trigger a host call
 // before the restriction is enforced. No bytecode or opcode is changed.

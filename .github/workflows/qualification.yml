@@ -63,8 +63,8 @@ jobs:
           cargo build -p nexa-vm --bin nxvm --locked --offline
           work=$(mktemp -d)
           target/debug/nexac compile --out "$work/jit.nxb" tests/fixtures/jit.nxpp
-          printf 'interpreter\n1106259\n' | cmp - <(target/debug/nxvm run --disable-feature jit "$work/jit.nxb")
-          printf 'jit\n1106259\n' | cmp - <(target/debug/nxvm run "$work/jit.nxb")
+          printf 'loop done\ninterpreter\n1106259\n' | cmp - <(target/debug/nxvm run --disable-feature jit "$work/jit.nxb")
+          printf 'loop done\njit\n1106259\n' | cmp - <(target/debug/nxvm run "$work/jit.nxb")
       - name: Lint the ARM64 code generator
         run: |
           cargo clippy -p nexa-core --features jit --all-targets --locked --offline -- -D warnings

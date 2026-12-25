@@ -4,7 +4,7 @@
 	text,
 )
 
-/** Everything between #jit and #end becomes machine code: only int, byte, bool and float64 values. **/
+/** Everything between #jit and #end becomes machine code. Strings and calls run in the interpreter, the rest in machine code. **/
 #jit
 	fn fib(int n) int {
 		if n < 2 {
@@ -25,10 +25,15 @@
 fn Main() {
 	string mode = info::ExecutionMode();
 	int extra = 0;
-	/** Only this loop of Main is marked; the strings stay in the interpreter. **/
+	string done = "";
+	/** Only this loop of Main is marked. **/
 	#jit
 		for int i = 0; i < 1000; i++ {
 			extra = extra + i;
+			if i == 999 {
+				done = "loop done";
+				text::PrintLine(done);
+			}
 		}
 	#end
 	text::PrintLine(mode);

@@ -23,7 +23,7 @@
 //!
 //! Only macOS ARM64 has a code generator.
 use super::{memory, Task, Vm};
-use crate::jit_analysis::{analyze, decode, encode, Plan};
+use crate::jit_analysis::{analyze, decode, encode, Kind, Plan};
 use crate::{Op, Result, Value};
 use std::collections::BTreeMap;
 
@@ -385,8 +385,11 @@ impl Vm {
                     slots[index] = encode(value, *k)?;
                 }
             }
+            // A string keeps its place on the interpreter's stack.
             for (depth, (value, k)) in t.stack[base..].iter().zip(expected).enumerate() {
-                slots[plan.operand_slot(depth)] = encode(value, *k)?;
+                if *k != Kind::Text {
+                    slots[plan.operand_slot(depth)] = encode(value, *k)?;
+                }
             }
             for &entry in &plan.loops {
                 let slot = plan.loop_slot(entry)?;
@@ -438,7 +441,16 @@ impl Vm {
                 .try_reserve_exact(stack.len())
                 .map_err(|_| "JIT operand allocation failed")?;
             for (depth, k) in stack.iter().enumerate() {
-                operands.push(decode(slots[plan.operand_slot(depth)], *k)?);
+                operands.push(if *k == Kind::Text {
+                    // Machine code never moves a string: it is still where the
+                    // interpreter left it when machine code started.
+                    match t.stack.get_mut(base + depth) {
+                        Some(value @ Value::String(_)) => std::mem::replace(value, Value::Int(0)),
+                        _ => return Err("invalid JIT string position".into()),
+                    }
+                } else {
+                    decode(slots[plan.operand_slot(depth)], *k)?
+                });
             }
             let mut locals = Vec::new();
             locals
@@ -489,7 +501,6 @@ impl Vm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jit_analysis::Kind;
 
     #[test]
     fn slot_values_round_trip() {

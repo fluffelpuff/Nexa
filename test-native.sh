@@ -70,9 +70,9 @@ check_result 42 --entry Calculate "$work/assembly.nxb"
 "$cli" compile --out "$work/jit.nxb" tests/fixtures/jit.nxpp
 "$vm" run "$work/jit.nxb" > "$work/jit-on.txt"
 "$vm" run --disable-feature jit "$work/jit.nxb" > "$work/jit-off.txt"
-printf 'interpreter\n1106259\n' | cmp - "$work/jit-off.txt"
+printf 'loop done\ninterpreter\n1106259\n' | cmp - "$work/jit-off.txt"
 if [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ]; then
-  printf 'jit\n1106259\n' | cmp - "$work/jit-on.txt"
+  printf 'loop done\njit\n1106259\n' | cmp - "$work/jit-on.txt"
 else
   cmp "$work/jit-off.txt" "$work/jit-on.txt"
 fi

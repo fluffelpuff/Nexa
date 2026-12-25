@@ -80,6 +80,12 @@ fn everything_between_jit_and_end_is_marked() {
         marked("#if false\n\t#jit\n\t\tfn Gone() {\n\t\t}\n\t#end\n#end\nfn Main() {\n}\n");
     assert!(names.is_empty());
     assert!(!flag);
+    // Strings may be used: the interpreter runs those steps.
+    let (names, flag) = marked(
+        "fn Main() {\n\tstring s = \"a\";\n\t#jit\n\t\ts = \"b\";\n\t#end\n}\n#jit\n\texport fn F(string s) string {\n\t\treturn s;\n\t}\n#end\n",
+    );
+    assert_eq!(names, ["Main", "F"]);
+    assert!(flag);
     // Without `#jit` there is no mark and no flag.
     let (names, flag) = marked("fn Main() {\n}\nexport fn F() int {\n\treturn 1;\n}\n");
     assert!(names.is_empty());
@@ -89,13 +95,18 @@ fn everything_between_jit_and_end_is_marked() {
 #[test]
 fn jit_blocks_that_cannot_be_translated_fail_to_compile() {
     for (source, message) in [
-        // A string cannot be translated.
+        // % on float64 cannot be translated.
         (
-            "fn Main() {\n}\n#jit\n\texport fn F(string s) string {\n\t\treturn s;\n\t}\n#end\n",
+            "fn Main() {\n}\n#jit\n\texport fn F(float64 a) float64 {\n\t\treturn a % 2.0;\n\t}\n#end\n",
             "line 4: #jit code in F cannot be translated",
         ),
         (
-            "fn Main() {\n\tstring s = \"a\";\n\t#jit\n\t\ts = \"b\";\n\t#end\n}\n",
+            "fn Main() {\n\tfloat64 x = 1.5;\n\t#jit\n\t\tx = x % 2.0;\n\t#end\n}\n",
+            "line 3: #jit code in Main cannot be translated",
+        ),
+        // Slices come later.
+        (
+            "fn Main() {\n\tint[] v = int[]{1};\n\t#jit\n\t\tv = append(v, 2);\n\t#end\n}\n",
             "line 3: #jit code in Main cannot be translated",
         ),
         // Nothing to translate.
