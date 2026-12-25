@@ -93,6 +93,75 @@ impl MemoryLimits {
 /// Sums the logical memory sizes of `values` (`impl Iterator<Item = &Value>`). Returns a
 /// `usize` byte count, saturating on overflow so that oversized totals cannot wrap below a
 /// budget limit.
+/// An upper bound on the bytes one instruction can add to what the shared and
+/// the virtual stack memory passes count, or `None` when the next pass must
+/// count again. A copy of a value on the stack or in a local shares its
+/// payloads with the original, so it adds only its slot.
+fn memory_growth(op: &Op, stack: &[Value]) -> Option<u64> {
+    let below = |depth: usize| stack.len().checked_sub(depth).and_then(|i| stack.get(i));
+    let members = |value: Option<&Value>| match value? {
+        Value::Sequence(_, items) => u64::try_from(items.len()).ok(),
+        Value::Map(_, items) => u64::try_from(items.len()).ok(),
+        _ => None,
+    };
+    let text = |value: Option<&Value>| match value? {
+        Value::String(s) => u64::try_from(s.len()).ok(),
+        _ => None,
+    };
+    let numeric = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Int | Type::Byte | Type::Float64 | Type::Float(_) | Type::Bool
+        )
+    };
+    Some(match op {
+        Op::Jump(_)
+        | Op::JumpFalse(_)
+        | Op::JumpFalseBlock(..)
+        | Op::Pop
+        | Op::StoreLocal(_)
+        | Op::LoopBack(_)
+        | Op::JitMark
+        | Op::JitEnd => 0,
+        Op::LoopEnter => 32,
+        Op::Const(value) => match value {
+            Value::String(s) => 64u64.checked_add(u64::try_from(s.len()).ok()?)?,
+            Value::Int(_)
+            | Value::Byte(_)
+            | Value::Bool(_)
+            | Value::Float64(_)
+            | Value::Float(..)
+            | Value::Enum(..) => 64,
+            _ => return None,
+        },
+        Op::LoadLocal(_)
+        | Op::TakeLocal(_)
+        | Op::Not
+        | Op::And
+        | Op::Or
+        | Op::Len
+        | Op::IsSome
+        | Op::Unwrap
+        | Op::UnwrapOr => 64,
+        Op::Eq(_) | Op::Lt(_) | Op::Le(_) => 64,
+        Op::Add(ty) | Op::Sub(ty) | Op::Mul(ty) | Op::Div(ty) | Op::Rem(ty) | Op::Neg(ty)
+            if numeric(ty) =>
+        {
+            64
+        }
+        // A map lookup makes a new optional around a copy of the member.
+        Op::Index => 128,
+        // A shared collection is copied before it changes.
+        Op::Append => members(below(2))?.checked_add(4)?.checked_mul(128)?,
+        Op::SetIndex => members(below(3))?.checked_add(4)?.checked_mul(128)?,
+        Op::TakeIndex => members(below(2))?.checked_add(4)?.checked_mul(128)?,
+        Op::Concat => text(below(1))?
+            .checked_add(text(below(2))?)?
+            .checked_add(64)?,
+        _ => return None,
+    })
+}
+
 fn value_size<'a>(values: impl Iterator<Item = &'a Value>) -> usize {
     values.fold(0usize, |n, v| n.saturating_add(v.logical_size()))
 }
@@ -8805,14 +8874,43 @@ impl Vm {
                 .iter()
                 .any(|n| n == "fs.full" || n == "fs")
         });
+        // The virtual stack and the shared memory passes walk everything they
+        // count. After a pass, the room left is known: while the instructions
+        // since then cannot have added more than that, the next pass would
+        // pass too and is skipped.
+        let mut room = 0u64;
+        let mut growth = u64::MAX;
+        // The profile does not change while the task runs: a function's
+        // features are checked when execution enters it.
+        let mut checked: Option<(usize, usize)> = None;
         loop {
-            memory::admit_stack_memory(t, memory::empty)?;
-            self.admit_shared_memory(|account| {
-                roots(account)?;
-                account.task(t)
-            })?;
+            if growth > room {
+                let stack_room = memory::remaining_stack_memory(t, memory::empty)?;
+                let shared_room = self.remaining_shared_memory(|account| {
+                    roots(account)?;
+                    account.task(t)
+                })?;
+                room = u64::try_from(stack_room.min(shared_room)).unwrap_or(u64::MAX);
+                growth = 0;
+            } else if cfg!(debug_assertions) {
+                // The pass that is skipped would have left at least this room.
+                let stack_room = memory::remaining_stack_memory(t, memory::empty);
+                let shared_room = self.remaining_shared_memory(|account| {
+                    roots(account)?;
+                    account.task(t)
+                });
+                let left = match (stack_room, shared_room) {
+                    (Ok(a), Ok(b)) => u64::try_from(a.min(b)).unwrap_or(u64::MAX),
+                    (a, b) => panic!("a skipped memory pass would fail: {a:?} {b:?}"),
+                };
+                assert!(
+                    left.saturating_add(growth) >= room,
+                    "an instruction added more memory than its bound"
+                );
+            }
             #[cfg(feature = "native-execution")]
             if let Some(entry) = self.native_entry(t)? {
+                growth = u64::MAX;
                 match self.execute_native_frame(t, roots, entry)? {
                     NativeOutcome::Returned(value) => {
                         if let Some(result) = Self::complete_frame(t, value, callback_depth)? {
@@ -8825,6 +8923,7 @@ impl Vm {
             }
             #[cfg(feature = "jit")]
             if t.frames.last().is_some_and(|frame| frame.jit.pending()) && self.jit.active() {
+                growth = u64::MAX;
                 if let Some(outcome) = self.jit_step(t, roots)? {
                     if let jit::JitOutcome::Returned(value) = outcome {
                         if let Some(result) = Self::complete_frame(t, value, callback_depth)? {
@@ -8934,13 +9033,19 @@ impl Vm {
                 .charge_instruction(&mut self.shared_fuel_remaining)?;
             t.fuel -= 1;
             let op = op.clone();
-            if let Some(error) = self
-                .restricted_type_instructions
-                .get(&(module, function, frame.pc))
-            {
-                return Err(error.clone());
+            growth = growth.saturating_add(memory_growth(&op, stack).unwrap_or(u64::MAX));
+            if !self.restricted_type_instructions.is_empty() {
+                if let Some(error) = self
+                    .restricted_type_instructions
+                    .get(&(module, function, frame.pc))
+                {
+                    return Err(error.clone());
+                }
             }
-            self.require_function_features(module, f)?;
+            if checked != Some((module, function)) {
+                self.require_function_features(module, f)?;
+                checked = Some((module, function));
+            }
             if matches!(&op, Emit(_)) {
                 self.require_vm_feature("events")?;
             }
@@ -8966,6 +9071,7 @@ impl Vm {
                 self.require_vm_feature("nsi")?;
             }
             frame.pc += 1;
+            let restricted = t.security.is_some() || !self.opcode_restrictions.is_empty();
             let selector = RestrictionTarget::Opcode(binary::opcode_tag(&op));
             let local = t
                 .security
@@ -8973,7 +9079,11 @@ impl Vm {
                 .map(|security| security.mode(selector))
                 .transpose()?
                 .flatten();
-            let mut mode = self.opcode_restrictions.mode(selector).max(local);
+            let mut mode = if restricted {
+                self.opcode_restrictions.mode(selector).max(local)
+            } else {
+                None
+            };
             if let Feature(id, _) = &op {
                 let selector = RestrictionTarget::Feature(*id);
                 let local = t

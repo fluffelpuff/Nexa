@@ -10,7 +10,6 @@ use std::{
 #[derive(Default)]
 pub(super) struct Restrictions(BTreeMap<RestrictionTarget, RestrictionMode>);
 impl Restrictions {
-    #[cfg_attr(not(feature = "native-execution"), allow(dead_code))]
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

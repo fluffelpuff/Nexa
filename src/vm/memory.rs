@@ -9,6 +9,16 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+/// Whether every value of the type is counted by its slot alone: it holds no
+/// text, members, record storage or reference.
+fn no_payload(ty: &crate::Type) -> bool {
+    use crate::Type;
+    matches!(
+        ty,
+        Type::Int | Type::Byte | Type::Bool | Type::Float64 | Type::Float(_) | Type::Enum(..)
+    )
+}
+
 /// Borrowed additional roots owned by callers, valid for one accounting pass.
 pub(super) type Roots<'a> = dyn Fn(&mut MemoryAccount) -> Result<()> + 'a;
 
@@ -88,6 +98,15 @@ impl MemoryAccount {
                         pending.extend(items.iter());
                     }
                 }
+                // Members without payloads are counted by their slots alone.
+                Value::Sequence(
+                    crate::Type::Array(_, element) | crate::Type::Slice(element),
+                    items,
+                ) if no_payload(element) => {
+                    if self.first(1, items) {
+                        self.slots(items.len(), 64)?;
+                    }
+                }
                 Value::Sequence(_, items) => {
                     if self.first(1, items) {
                         pending.extend(items.iter());
@@ -97,6 +116,13 @@ impl MemoryAccount {
                     if self.first(6, storage) {
                         self.add(storage.allocated_bytes())?;
                         pending.extend(storage.handles());
+                    }
+                }
+                Value::Map(crate::Type::Map(key, member), items)
+                    if no_payload(key) && no_payload(member) =>
+                {
+                    if self.first(2, items) {
+                        self.slots(items.len(), 128)?;
                     }
                 }
                 Value::Map(_, items) => {

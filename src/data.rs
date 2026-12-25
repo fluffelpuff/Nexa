@@ -382,10 +382,21 @@ impl Value {
     /// Includes a fixed per-node charge plus recursively counted content,
     /// regardless of physical sharing. Saturates instead of wrapping on overflow.
     #[doc(hidden)]
+    #[inline]
     pub fn logical_size(&self) -> usize {
+        match self {
+            Self::Int(_) | Self::Byte(_) | Self::Float64(_) | Self::Bool(_) => 64,
+            _ => self.nested_logical_size(),
+        }
+    }
+
+    fn nested_logical_size(&self) -> usize {
         let mut total = 0usize;
-        let mut pending = vec![self];
-        while let Some(value) = pending.pop() {
+        // The VM measures before every instruction under a memory budget:
+        // a value without members is measured without allocating.
+        let mut next = Some(self);
+        let mut pending = Vec::new();
+        while let Some(value) = next.take().or_else(|| pending.pop()) {
             total = total.saturating_add(64);
             match value {
                 Self::String(s) | Self::Error(Some(s)) => total = total.saturating_add(s.len()),
