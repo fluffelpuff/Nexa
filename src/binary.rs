@@ -115,12 +115,14 @@ pub fn opcode_tag(op: &Op) -> u8 {
         Op::ReadChunk => 87,
         Op::JitMark => 88,
         Op::JitEnd => 89,
+        Op::TakeLocal(..) => 90,
+        Op::TakeIndex => 91,
     }
 }
 
 /// Validates a regular opcode tag; reserved holes are not instructions.
 pub fn is_opcode_tag(tag: u8) -> bool {
-    matches!(tag, 0..=44 | 46..=51 | 53..=89)
+    matches!(tag, 0..=44 | 46..=51 | 53..=91)
 }
 
 /// NXBC encoder accumulating bytes within the available address space.
@@ -471,7 +473,11 @@ impl Writer {
                         self.0.extend(s.as_bytes());
                     }
                 }
-                Value::Tuple(_, items) | Value::Sequence(_, items) => {
+                Value::Tuple(_, items) => {
+                    self.count(items.len())?;
+                    pending.extend(items.iter().rev().cloned());
+                }
+                Value::Sequence(_, items) => {
                     self.count(items.len())?;
                     pending.extend(items.iter().rev().cloned());
                 }
@@ -657,6 +663,8 @@ impl Writer {
             ReadChunk => (87, None),
             JitMark => (88, None),
             JitEnd => (89, None),
+            TakeLocal(i) => (90, Some(i)),
+            TakeIndex => (91, None),
             ScheduleTimer(i) => {
                 self.byte(53);
                 self.id(i);
@@ -1728,6 +1736,8 @@ impl<'a> Reader<'a> {
             87 => ReadChunk,
             88 => JitMark,
             89 => JitEnd,
+            90 => TakeLocal(self.operand_index()?),
+            91 => TakeIndex,
             _ => return Err("unknown opcode".into()),
         })
     }
@@ -3230,6 +3240,8 @@ mod system_opcode_tests {
             (87, Op::ReadChunk, vec![]),
             (88, Op::JitMark, vec![]),
             (89, Op::JitEnd, vec![]),
+            (90, Op::TakeLocal(0x1234), vec![0x22, 0x34, 0x12]),
+            (91, Op::TakeIndex, vec![]),
         ];
         for (tag, op, immediate) in cases {
             assert_eq!(opcode_tag(&op), tag);
@@ -3246,7 +3258,7 @@ mod system_opcode_tests {
                 assert!(reader.op().is_err());
             }
         }
-        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 88);
+        assert_eq!((0..=u8::MAX).filter(|tag| is_opcode_tag(*tag)).count(), 90);
         for query in info::QUERIES {
             let mut writer = Writer::message(Vec::new());
             writer.op(Op::Info(*query)).unwrap();

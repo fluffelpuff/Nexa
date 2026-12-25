@@ -163,6 +163,20 @@ pub fn check(op: &Op, s: &mut Vec<Type>) -> Result<bool> {
             }
             t
         }
+        TakeIndex => {
+            let k = pop(s)?;
+            let t = pop(s)?;
+            let (Type::Array(_, e) | Type::Slice(e)) = &t else {
+                return Err("expected array or slice".into());
+            };
+            if k != Type::Int {
+                return Err("invalid index".into());
+            }
+            let e = (**e).clone();
+            s.push(t);
+            s.push(k);
+            e
+        }
         SetIndex => {
             let v = pop(s)?;
             let k = pop(s)?;
@@ -337,18 +351,24 @@ pub(crate) fn execute_with_storage_budget(
         #[cfg(not(feature = "without-slice"))]
         Append => {
             let v = val(s)?;
-            let Value::Sequence(t, a) = val(s)? else {
-                return Err("expected slice".into());
-            };
-            let mut a = a.to_vec();
-            a.push(v);
-            Value::Sequence(t, a.into())
+            let result = val(s)?.push(v)?;
+            s.push(result);
+            return Ok(true);
         }
         SetIndex => {
             let v = val(s)?;
             let k = val(s)?;
-            let result = val(s)?.replace(k, v)?;
+            let result = val(s)?.set(k, v)?;
             s.push(result);
+            return Ok(true);
+        }
+        #[cfg(any(not(feature = "without-array"), not(feature = "without-slice")))]
+        TakeIndex => {
+            let k = val(s)?;
+            let (collection, member) = val(s)?.take(&k)?;
+            s.push(collection);
+            s.push(k);
+            s.push(member);
             return Ok(true);
         }
         #[cfg(not(feature = "without-map"))]

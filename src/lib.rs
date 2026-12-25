@@ -203,6 +203,18 @@ pub enum Op {
     JitMark,
     /// Ends code marked for the JIT. Changes no value.
     JitEnd,
+    /// Pushes the value of a local and leaves the local without a value, so a
+    /// collection that only the local held can be changed in place. Only an
+    /// update may follow until `StoreLocal` gives the local a value again:
+    /// `TakeLocal i; (key TakeIndex)*; (key value SetIndex | value Append);
+    /// SetIndex*; StoreLocal i` with one final `SetIndex` for each
+    /// `TakeIndex`, where each key and value is one `Const` or `LoadLocal` of
+    /// another local.
+    TakeLocal(u64),
+    /// Pops an index and an array or slice and pushes the collection, the
+    /// index and the member, which it takes out of the collection. A later
+    /// `SetIndex` with the index puts a member back (see `TakeLocal`).
+    TakeIndex,
 }
 /// Decoded function declaration and instruction body.
 #[derive(Clone, Debug, PartialEq, Eq)]

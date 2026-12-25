@@ -333,11 +333,11 @@ pub enum Value {
     /// Tuple descriptor and ordered member values.
     Tuple(Type, Arc<[Value]>),
     /// Array or slice descriptor and shared element values.
-    Sequence(Type, Arc<[Value]>),
+    Sequence(Type, Arc<Vec<Value>>),
     /// Struct descriptor and immutable aligned ABI storage.
     Record(Type, Arc<crate::native_abi::RecordStorage>),
     /// Map descriptor and canonically ordered key/value pairs.
-    Map(Type, Arc<[(Value, Value)]>),
+    Map(Type, Arc<Vec<(Value, Value)>>),
     /// Optional descriptor and shared payload when present.
     Optional(Type, Option<Arc<Value>>),
     /// Typed null reference.
@@ -398,9 +398,8 @@ impl Value {
                     let each = flat_size(element).unwrap_or_default();
                     total = total.saturating_add(each.saturating_mul(items.len()));
                 }
-                Self::Sequence(_, items) | Self::Tuple(_, items) => {
-                    pending.extend(items.iter());
-                }
+                Self::Sequence(_, items) => pending.extend(items.iter()),
+                Self::Tuple(_, items) => pending.extend(items.iter()),
                 Self::Record(_, storage) => {
                     // Preserve the per-node charge (including null/live reference
                     // parity), but never charge less than the inline allocation.
@@ -808,9 +807,7 @@ impl Value {
             #[cfg(not(feature = "without-map"))]
             Self::Map(Type::Map(_, t), a) => Ok(Self::Optional(
                 Type::Optional(t.clone()),
-                a.iter()
-                    .find(|(key, _)| key == k)
-                    .map(|(_, v)| Arc::new(v.clone())),
+                find_key(a, k).ok().map(|i| Arc::new(a[i].1.clone())),
             )),
             _ => Err("not indexable".into()),
         }
@@ -842,36 +839,135 @@ impl Value {
     /// Rejects invalid indices, incompatible map member types, non-indexable
     /// values, and any validation failure in the resulting collection.
     pub fn replace(&self, k: Value, v: Value) -> Result<Self> {
-        let result: Self = match self {
+        v.validate()?;
+        self.clone().set(k, v)
+    }
+
+    /// Sets the member at index or key `k` to `v`, or inserts the key into a
+    /// map. Returns the changed collection: it is changed in place when no
+    /// other value shares its members, and copied otherwise, so a value that
+    /// shares them never sees the change. `v` must be a valid value; only its
+    /// type is checked.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid indices, member types that do not match the collection
+    /// and values that are not indexable.
+    #[cfg_attr(
+        all(
+            feature = "without-array",
+            feature = "without-slice",
+            feature = "without-map"
+        ),
+        allow(unused_variables)
+    )]
+    pub fn set(self, k: Value, v: Value) -> Result<Self> {
+        match self {
             #[cfg(any(not(feature = "without-array"), not(feature = "without-slice")))]
-            Self::Sequence(t, a) => {
+            Self::Sequence(t, mut a) => {
+                let (Type::Array(_, element) | Type::Slice(element)) = &t else {
+                    return Err("invalid value representation".into());
+                };
+                if !v.has_type(element) {
+                    return Err("aggregate member type mismatch".into());
+                }
                 let Self::Int(i) = k else {
                     return Err("expected integer index".into());
                 };
-                let mut a = a.to_vec();
-                *a.get_mut(usize::try_from(i).map_err(|_| "index out of range")?)
-                    .ok_or("index out of range")? = v;
-                Self::Sequence(t.clone(), a.into())
+                let i = usize::try_from(i).map_err(|_| "index out of range")?;
+                if i >= a.len() {
+                    return Err("index out of range".into());
+                }
+                Arc::make_mut(&mut a)[i] = v;
+                Ok(Self::Sequence(t, a))
             }
             #[cfg(not(feature = "without-map"))]
-            Self::Map(t @ Type::Map(key, val), a) => {
-                if &k.ty() != key.as_ref() || &v.ty() != val.as_ref() {
+            Self::Map(t, mut a) => {
+                let Type::Map(key, val) = &t else {
+                    return Err("invalid value representation".into());
+                };
+                if !k.has_type(key) || !v.has_type(val) {
                     return Err("map member type mismatch".into());
                 }
-                let mut a = a.to_vec();
-                if let Some(i) = a.iter().position(|(key, _)| key == &k) {
-                    a[i].1 = v;
-                } else {
-                    a.push((k, v));
-                    a.sort_by(|(a, _), (b, _)| key_cmp(a, b).unwrap_or(Ordering::Equal));
+                match find_key(&a, &k) {
+                    Ok(i) => Arc::make_mut(&mut a)[i].1 = v,
+                    Err(i) => {
+                        let members = Arc::make_mut(&mut a);
+                        members
+                            .try_reserve(1)
+                            .map_err(|_| "map allocation failed")?;
+                        members.insert(i, (k, v));
+                    }
                 }
-                Self::Map(t.clone(), a.into())
+                Ok(Self::Map(t, a))
             }
-            _ => return Err("not indexable".into()),
-        };
-        result.validate()?;
-        Ok(result)
+            _ => Err("not indexable".into()),
+        }
     }
+
+    /// Takes the member at index `k` out of an array or slice and returns the
+    /// collection and the member. The collection is copied first when another
+    /// value shares its members. A stand-in value holds the member's place
+    /// until `set` puts a member back.
+    ///
+    /// # Errors
+    ///
+    /// Rejects values that are not arrays or slices and invalid indices.
+    #[cfg(any(not(feature = "without-array"), not(feature = "without-slice")))]
+    pub(crate) fn take(self, k: &Value) -> Result<(Self, Self)> {
+        let Self::Sequence(t, mut a) = self else {
+            return Err("expected array or slice".into());
+        };
+        let Self::Int(i) = k else {
+            return Err("expected integer index".into());
+        };
+        let i = usize::try_from(*i).map_err(|_| "index out of range")?;
+        if i >= a.len() {
+            return Err("index out of range".into());
+        }
+        let member = std::mem::replace(&mut Arc::make_mut(&mut a)[i], Self::Bool(false));
+        Ok((Self::Sequence(t, a), member))
+    }
+
+    /// Adds `v` to the end of a slice and returns it. The slice grows in
+    /// place when no other value shares its members, with room for later
+    /// members, and is copied otherwise. `v` must be a valid value; only its
+    /// type is checked.
+    ///
+    /// # Errors
+    ///
+    /// Rejects values that are not slices, a member of another type and a
+    /// failed allocation.
+    pub fn push(self, v: Value) -> Result<Self> {
+        let Self::Sequence(t @ Type::Slice(_), mut a) = self else {
+            return Err("expected slice".into());
+        };
+        let Type::Slice(element) = &t else {
+            return Err("expected slice".into());
+        };
+        if !v.has_type(element) {
+            return Err("aggregate member type mismatch".into());
+        }
+        let members = Arc::make_mut(&mut a);
+        members
+            .try_reserve(1)
+            .map_err(|_| "slice allocation failed")?;
+        members.push(v);
+        Ok(Self::Sequence(t, a))
+    }
+}
+
+/// Finds key `k` in the ordered members `a` of a map. Returns `Ok` with its
+/// position, or `Err` with the position where it belongs. A key of another
+/// type is never found.
+#[cfg(not(feature = "without-map"))]
+fn find_key(a: &[(Value, Value)], k: &Value) -> std::result::Result<usize, usize> {
+    if a.first()
+        .is_some_and(|(first, _)| key_cmp(first, k).is_none())
+    {
+        return Err(a.len());
+    }
+    a.binary_search_by(|(key, _)| key_cmp(key, k).unwrap_or(Ordering::Less))
 }
 
 /// Compares `a` and `b` (`&Value`) as canonical map keys.

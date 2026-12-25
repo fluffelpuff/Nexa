@@ -6054,6 +6054,158 @@ impl Generator<'_, '_> {
         self.locals.push(t);
         Ok(i)
     }
+    /// Writes the value of `e` for an update of local `root` and returns the
+    /// instruction that pushes it: the expression's own `Const` or `LoadLocal`
+    /// of another local when it is just that, else a load of a new temporary
+    /// that holds the value. Records each temporary in `temporaries`.
+    fn update_operand(
+        &mut self,
+        e: &Expr,
+        ty: &Type,
+        root: u64,
+        temporaries: &mut Vec<(u64, Type)>,
+    ) -> Result<Op> {
+        if let Some(value) = direct_float_literal(e, ty) {
+            return Ok(Op::Const(value?));
+        }
+        let start = self.code.len();
+        require(self.expr(e)?, ty.clone())?;
+        if self.code.len() == start + 1 {
+            match &self.code[start] {
+                Op::Const(_) => return Ok(self.code.pop().ok_or("update operand")?),
+                Op::LoadLocal(i) if *i != root => {
+                    return Ok(self.code.pop().ok_or("update operand")?)
+                }
+                _ => {}
+            }
+        }
+        let slot = self.temp(ty.clone())?;
+        self.emit(Op::StoreLocal(slot))?;
+        temporaries.push((slot, ty.clone()));
+        Ok(Op::LoadLocal(slot))
+    }
+    /// The local that `n` names, if it can be updated in place: not a struct
+    /// instance and not the root of nested instances.
+    fn in_place_local(&self, n: &str) -> Option<(u64, Type)> {
+        let (slot, ty) = self.names.get(n).cloned()?;
+        if self.instance_slot_group(slot).is_some()
+            || self.nested_instances.keys().any(|(root, _)| *root == slot)
+        {
+            return None;
+        }
+        Some((slot, ty))
+    }
+    /// The argument `x` of `append(p, x)` when `value` is that call and `p` is
+    /// `name` indexed by `keys`. Keys must be literals or locals, so reading
+    /// `p` once for the update gives what reading it again would.
+    fn appended_to<'e>(&self, value: &'e Expr, name: &str, keys: &[&Expr]) -> Option<&'e Expr> {
+        let Expr::Call(None, call, args) = value else {
+            return None;
+        };
+        let [path, member] = args.as_slice() else {
+            return None;
+        };
+        if call != "append" {
+            return None;
+        }
+        let mut path = path;
+        for key in keys.iter().rev() {
+            let Expr::Index(receiver, own) = path else {
+                return None;
+            };
+            let same = match (own.as_ref(), key) {
+                (Expr::Val(a), Expr::Val(b)) => a == b,
+                (Expr::Name(a), Expr::Name(b)) => a == b && self.names.contains_key(a),
+                _ => false,
+            };
+            if !same {
+                return None;
+            }
+            path = receiver;
+        }
+        matches!(path, Expr::Name(n) if n == name).then_some(member)
+    }
+    /// Compiles `v[k1]...[kn] = x` and `v[k1]...[kn] = append(v[k1]...[kn], x)`
+    /// (also with no keys) for local `v` so that each collection on the path
+    /// is changed in place when nothing else shares it. Like in Go, the keys
+    /// and `x` are evaluated first, in order. Then `TakeLocal v`; one
+    /// `TakeIndex` for each collection that is not changed itself; `SetIndex`
+    /// or `Append` for the change; one `SetIndex` to put each taken collection
+    /// back; `StoreLocal v`. Returns `false`, writing nothing, for paths with
+    /// fields, maps inside the path, state roots and struct instances.
+    fn assign_in_place(&mut self, left: &Expr, right: &Expr) -> Result<bool> {
+        let mut keys = vec![];
+        let mut target = left;
+        while let Expr::Index(receiver, key) = target {
+            keys.push(key.as_ref());
+            target = receiver;
+        }
+        keys.reverse();
+        let Expr::Name(name) = target else {
+            return Ok(false);
+        };
+        let appended = self.appended_to(right, name, &keys);
+        if keys.is_empty() && appended.is_none() {
+            return Ok(false);
+        }
+        let Some((root, mut ty)) = self.in_place_local(name) else {
+            return Ok(false);
+        };
+        let mut key_types = vec![];
+        for i in 0..keys.len() {
+            let last = i + 1 == keys.len() && appended.is_none();
+            let (key, member) = match &ty {
+                Type::Array(_, e) | Type::Slice(e) => (Type::Int, (**e).clone()),
+                Type::Map(k, v) if last => ((**k).clone(), (**v).clone()),
+                _ => return Ok(false),
+            };
+            key_types.push(key);
+            ty = member;
+        }
+        let value_type = match (&ty, appended) {
+            (Type::Slice(element), Some(_)) => (**element).clone(),
+            (_, Some(_)) => return Ok(false),
+            (_, None) => ty.clone(),
+        };
+        let mut temporaries = vec![];
+        let mut operands = vec![];
+        for (key, key_type) in keys.iter().zip(&key_types) {
+            operands.push(self.update_operand(key, key_type, root, &mut temporaries)?);
+        }
+        let value = self.update_operand(
+            appended.unwrap_or(right),
+            &value_type,
+            root,
+            &mut temporaries,
+        )?;
+        self.emit(Op::TakeLocal(root))?;
+        let set = if appended.is_some() {
+            None
+        } else {
+            Some(operands.pop().ok_or("update key")?)
+        };
+        let depth = operands.len();
+        for key in operands {
+            self.emit(key)?;
+            self.emit(Op::TakeIndex)?;
+        }
+        if let Some(key) = set {
+            self.emit(key)?;
+            self.emit(value)?;
+            self.emit(Op::SetIndex)?;
+        } else {
+            self.emit(value)?;
+            self.emit(Op::Append)?;
+        }
+        for _ in 0..depth {
+            self.emit(Op::SetIndex)?;
+        }
+        self.emit(Op::StoreLocal(root))?;
+        for (slot, ty) in temporaries {
+            self.release_temp(slot, &ty)?;
+        }
+        Ok(true)
+    }
     // Evaluate the receiver and every index exactly once, then rebuild the immutable
     // path from the leaf to its root. Only the final store changes visible state.
     /// Compiles an assignment from `right` (`&Expr`) into field or index path `left` (`&Expr`).
@@ -6063,6 +6215,9 @@ impl Generator<'_, '_> {
     /// unknown or read-only roots, unsupported nested map updates, invalid paths or types and
     /// resource limits. May allocate temporaries and partially emit code before an error.
     fn assign(&mut self, left: &Expr, right: &Expr) -> Result<()> {
+        if self.assign_in_place(left, right)? {
+            return Ok(());
+        }
         /// One field or index traversal in a nested assignment target.
         enum Step<'a> {
             Field(&'a str),
@@ -6927,6 +7082,7 @@ impl Generator<'_, '_> {
                     self.store_local_value(i)?;
                     false
                 }
+                Stmt::Set(n, e) if self.assign_in_place(&Expr::Name(n.clone()), e)? => false,
                 Stmt::Set(n, e) => {
                     let (op, t) = if let Some((i, t)) = self.names.get(n).cloned() {
                         (Op::StoreLocal(i), t)

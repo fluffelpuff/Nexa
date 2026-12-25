@@ -249,7 +249,8 @@ impl ReferenceArena {
                         self.instance_entry(value, stack)?;
                     }
                 }
-                Value::Tuple(_, items) | Value::Sequence(_, items) => pending.extend(items.iter()),
+                Value::Tuple(_, items) => pending.extend(items.iter()),
+                Value::Sequence(_, items) => pending.extend(items.iter()),
                 Value::Record(_, storage) => pending.extend(storage.handles()),
                 Value::Map(_, items) => {
                     for (key, value) in items.iter() {
@@ -1151,7 +1152,12 @@ impl ReferenceArena {
                         pending.extend(entry.roots());
                     }
                 }
-                Value::Tuple(_, items) | Value::Sequence(_, items) => {
+                Value::Tuple(_, items) => {
+                    if seen_payloads.insert((0u8, Arc::as_ptr(items) as *const () as usize)) {
+                        pending.extend(items.iter());
+                    }
+                }
+                Value::Sequence(_, items) => {
                     if seen_payloads.insert((0u8, Arc::as_ptr(items) as *const () as usize)) {
                         pending.extend(items.iter());
                     }

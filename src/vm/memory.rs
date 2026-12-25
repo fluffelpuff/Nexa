@@ -83,7 +83,12 @@ impl MemoryAccount {
                     }
                 }
                 Value::String(s) | Value::Error(Some(s)) => self.text(s)?,
-                Value::Tuple(_, items) | Value::Sequence(_, items) => {
+                Value::Tuple(_, items) => {
+                    if self.first(1, items) {
+                        pending.extend(items.iter());
+                    }
+                }
+                Value::Sequence(_, items) => {
                     if self.first(1, items) {
                         pending.extend(items.iter());
                     }
@@ -147,7 +152,7 @@ impl MemoryAccount {
 
     // Range work borrows the very same immutable sequence allocation as a
     // Value::Sequence. Count its slots only if that allocation is new to this pass.
-    pub(super) fn range_items(&mut self, items: &Arc<[Value]>) -> Result<()> {
+    pub(super) fn range_items(&mut self, items: &Arc<Vec<Value>>) -> Result<()> {
         self.add(64)?;
         if self.first(1, items) {
             self.values(items.iter())?;
@@ -511,7 +516,7 @@ mod tests {
 
     #[test]
     fn range_work_and_value_share_sequence_payload() {
-        let items: Arc<[Value]> = vec![Value::text("payload").unwrap()].into();
+        let items: Arc<Vec<Value>> = vec![Value::text("payload").unwrap()].into();
         let value = Value::Sequence(Type::Slice(Arc::new(Type::String)), items.clone());
         let mut account = MemoryAccount::default();
         account.values([&value]).unwrap();

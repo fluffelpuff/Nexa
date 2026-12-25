@@ -60,7 +60,7 @@ test('assembly completion covers exactly the instruction dispatcher, not unsuppo
   const dispatcher = compiler.split('fn instruction(')[1].split('unsupported assembly instruction')[0];
   const expected = [...new Set([...dispatcher.matchAll(/"([A-Z][A-Za-z]+)"(?=\s*(?:\||=>))/g)].map(m=>m[1]))].sort();
   const suggestions = at('|','nxasm').filter(s=>s.detail==='NexaAssembly instruction').map(s=>s.name).sort();
-  assert.equal(expected.length,85);
+  assert.equal(expected.length,87);
   assert.deepEqual(suggestions,expected);
   assert.ok(names('fn Main() -> void { VStackJ|','nxasm').includes('VStackJoin'));
   assert.ok(names('locals(NsiSub|)','nxasm').includes('NsiSubscription'));

@@ -247,6 +247,8 @@ const OPCODE_NAMES: &[&str] = &[
     "ReadChunk",
     "JitMark",
     "JitEnd",
+    "TakeLocal",
+    "TakeIndex",
 ];
 fn feature_id(p: &mut Parser) -> Result<u16> {
     u16::try_from(number(p)?).map_err(|_| "feature ID out of range".into())
@@ -559,6 +561,8 @@ impl Assembly<'_> {
             "ReadChunk" => ReadChunk,
             "JitMark" => JitMark,
             "JitEnd" => JitEnd,
+            "TakeLocal" => TakeLocal(operand(p)?),
+            "TakeIndex" => TakeIndex,
             "RefEqual" => RefEqual,
             "CallIndirect" => CallIndirect,
             "AwaitIndirect" => AwaitIndirect,

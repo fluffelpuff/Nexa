@@ -429,6 +429,14 @@ fn Main() {
 
 An index outside the range stops with an error.
 
+In `x[i] = v`, `x[i][j] = v`, `x = append(x, v)` and `x[i] = append(x[i], v)`
+the indices and `v` are evaluated first, from left to right, and then the
+variable `x` is changed. The VM changes the collection in place, without
+copying it, as long as no other value holds it; after `y = x` the first change
+copies it, so `y` keeps its values. `append` grows a slice with room to spare,
+so adding to the end in a loop takes time in proportion to the number of
+values. A map finds its keys by binary search.
+
 ## Enums
 
 ```nexa

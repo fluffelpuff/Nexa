@@ -658,6 +658,57 @@ fn verify_system_handler(m: &Module, caller: &Function, handler: Id, args: &[Typ
     Ok(())
 }
 
+/// Checks that `TakeLocal` and `TakeIndex` appear only in the updates they
+/// are made for: `TakeLocal i; (key TakeIndex)*; (key value SetIndex | value
+/// Append); SetIndex*; StoreLocal i` with one final `SetIndex` for each
+/// `TakeIndex`. Each key and value is one
+/// `Const` or a `LoadLocal` of another local. The local therefore gets a value
+/// again before anything can read it, and every member taken out of a
+/// collection is put back. These instructions never branch, so code can only
+/// leave such an update by an error, which ends the task.
+fn verify_takes(code: &[Op]) -> Result<()> {
+    use Op::*;
+    let operand = |at: usize, root: u64| {
+        matches!(code.get(at), Some(Const(_)))
+            || matches!(code.get(at), Some(LoadLocal(i)) if *i != root)
+    };
+    let is = |at: usize, op: &Op| code.get(at) == Some(op);
+    let update = |start: usize, root: u64| -> Option<usize> {
+        let mut at = start;
+        let mut depth = 0usize;
+        while operand(at, root) && is(at + 1, &TakeIndex) {
+            depth += 1;
+            at += 2;
+        }
+        if operand(at, root) && is(at + 1, &Append) {
+            at += 2;
+        } else if operand(at, root) && operand(at + 1, root) && is(at + 2, &SetIndex) {
+            at += 3;
+        } else {
+            return None;
+        }
+        for _ in 0..depth {
+            if !is(at, &SetIndex) {
+                return None;
+            }
+            at += 1;
+        }
+        is(at, &StoreLocal(root)).then_some(at + 1)
+    };
+    let mut pc = 0;
+    while pc < code.len() {
+        match &code[pc] {
+            TakeIndex => return Err("TakeIndex outside an update after TakeLocal".into()),
+            TakeLocal(root) => {
+                pc = update(pc + 1, *root)
+                    .ok_or("TakeLocal must start an update that stores the local again")?;
+            }
+            _ => pc += 1,
+        }
+    }
+    Ok(())
+}
+
 /// Verifies `f` (`&Function`) in the context of `m` (`&Module`).
 /// Tracks abstract operand types across control flow and checks every
 /// instruction, branch, structured loop, and return. Returns `Ok(())`
@@ -673,6 +724,7 @@ fn verify_function(
     mut observe_types: impl FnMut(usize, &[Type]),
 ) -> Result<()> {
     use Op::*;
+    verify_takes(&f.code)?;
     for t in &f.locals {
         // Instance identities are internal locals only, never public function,
         // state, host, or aggregate types. Require a local owner contract.
@@ -914,7 +966,7 @@ fn verify_function(
                 }
                 s.push(ty);
             }
-            LoadLocal(i) => s.push(
+            LoadLocal(i) | TakeLocal(i) => s.push(
                 f.locals
                     .get(crate::limits::position(i))
                     .ok_or("local index")?

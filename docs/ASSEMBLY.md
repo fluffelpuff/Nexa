@@ -104,7 +104,7 @@ instruction numbers, counted from 0. A backward jump is only possible with
 | Calls | `Call`, `AwaitCall`, `DeferCall`, `FunctionRef` (function), `CallIndirect`, `AwaitIndirect` |
 | Libraries and host | `CallImport`, `AwaitImport`, `DeferImport`, `FunctionRefImport`, `CallHost`, `AwaitHost` (`"path", name`), `CallNSI`, `AwaitNSI` (alias) |
 | Text and errors | `ToText`, `Concat`, `Convert type`, `ErrorNew`, `ErrorMessage` |
-| Data | `Make type, n`, `Field n`, `SetField n`, `Index`, `Len`, `Append`, `SetIndex`, `RemoveKey`, `Slice`, `IsSome`, `Unwrap`, `UnwrapOr`, `RangeKey`, `RangeValue`, `RefEqual` |
+| Data | `Make type, n`, `Field n`, `SetField n`, `Index`, `Len`, `Append`, `SetIndex`, `TakeLocal n`, `TakeIndex`, `RemoveKey`, `Slice`, `IsSome`, `Unwrap`, `UnwrapOr`, `RangeKey`, `RangeValue`, `RefEqual` |
 | Events and tasks | `Emit`, `ScheduleTimer`, `CancelTimer`, `CancelTask`, `SubscribeNSI`, `UnsubscribeNSI`, `SubscribeHost`, `UnsubscribeHost` |
 | Contexts | `ContextCreate`, `ContextLoad`, `ContextStore`, `ContextFunctionRef`, `CallContext`, `AwaitContext` |
 | Virtual stacks | `VStackCreate`, `VStackSetBudget`, `VStackStart`, `VStackStatus`, `VStackCancel`, `VStackYield`, `VStackSuspend`, `VStackResume`, `VStackJoin`, `VStackFunctionRef` |

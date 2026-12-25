@@ -5784,7 +5784,7 @@ impl Vm {
             Node(Pending),
             Range {
                 ctx: Context,
-                items: Arc<[Value]>,
+                items: Arc<Vec<Value>>,
                 index: usize,
                 key: Id,
                 keys: BTreeSet<KeyPart>,
@@ -9400,6 +9400,12 @@ impl Vm {
                 }
                 Const(v) => stack.push(v),
                 LoadLocal(i) => stack.push(frame.locals[crate::limits::position(i)].clone()),
+                // The verifier lets only an update follow that stores the
+                // local again, so its stand-in value is never read.
+                TakeLocal(i) => stack.push(std::mem::replace(
+                    &mut frame.locals[crate::limits::position(i)],
+                    Value::Bool(false),
+                )),
                 StoreLocal(i) => frame.locals[crate::limits::position(i)] = pop(stack)?,
                 LoadState(i) => {
                     let value = self.read_state(module, frame.scope.as_ref(), i)?;
