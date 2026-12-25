@@ -1,14 +1,16 @@
 //! ARM64 code generator and the JIT profile of the machine-code check.
 //!
 //! Register use: x27 points at the slots (locals, operands, loop counters),
-//! x28 at the four-word exit record, x24 holds the instruction allowance and
-//! x25 the instructions charged so far. x9-x13 and d0-d3 are scratch. The
-//! code never uses SP, x18, x29 or x30, never calls and leaves only by RET
-//! after writing the exit record:
-//! word 0 = instructions charged, word 2 = bytecode position, word 3 = exit kind.
+//! x28 at the exit record, x24 holds the instruction allowance and x25 the
+//! instructions charged so far. x9-x13 and d0-d3 are scratch. The code never
+//! uses SP, x18 or x29; it calls only the VM helpers named in the exit record
+//! and leaves only by RET after writing the exit record:
+//! word 0 = instructions charged, word 1 = the allowance, word 2 = bytecode
+//! position, word 3 = exit kind, word 4 = the run (string and value tables),
+//! words 5-8 = the helper addresses.
 use super::{
     EXIT_BUDGET, EXIT_CALL, EXIT_HANDOFF, EXIT_RETURN, EXIT_RUN, HELPER_CONCAT, HELPER_EQ,
-    HELPER_TO_TEXT,
+    HELPER_OBJECT, HELPER_TO_TEXT,
 };
 use crate::jit_analysis::{encode, kind, kind_code, Kind, Plan, MAX_BLOCK};
 use crate::{Op, Result};
@@ -371,6 +373,16 @@ fn lower(
         asm.b(exit);
         return Ok(());
     }
+    // The collection helper runs the instruction on the slots itself.
+    if plan.helpers.contains(&pc) {
+        let failed = handoff(asm);
+        let at = u32::try_from(pc)
+            .ok()
+            .filter(|at| *at <= 0xFFFF)
+            .ok_or("JIT position")?;
+        call_helper(asm, HELPER_OBJECT, movz(A1, at, 0), mov(A2, ZR), failed);
+        return Ok(());
+    }
     match &code[pc] {
         Op::Const(_) if plan.constants.contains_key(&pc) => {
             asm.mov_imm(X0, plan.constants[&pc] as u64);
@@ -681,7 +693,8 @@ fn finish_float(asm: &mut Asm, trap: usize) {
 /// stores into the exit record, branches only inside the function, and RET as
 /// the only way out. The one call is `BLR x16` to a VM helper: the word before
 /// it loads x16 from the helper words of the exit record, and the word after it
-/// restores the return address.
+/// restores the return address. Helper arguments are slots, kind numbers and,
+/// for the collection helper, the bytecode position.
 pub(in crate::vm) fn verify(
     words: &[u32],
     slots: usize,
@@ -715,7 +728,7 @@ pub(in crate::vm) fn verify(
 /// Whether `word` is one of the fixed forms of a helper call. `before` and
 /// `after` are the neighbouring words.
 fn helper_call(word: u32, before: Option<u32>, after: Option<u32>, slots: usize) -> Result<bool> {
-    let helpers = [HELPER_EQ, HELPER_CONCAT, HELPER_TO_TEXT];
+    let helpers = [HELPER_EQ, HELPER_CONCAT, HELPER_TO_TEXT, HELPER_OBJECT];
     let loads_helper = |w: Option<u32>| helpers.iter().any(|&h| w == Some(ldr(IP0, EXIT, h)));
     if word == BLR_IP0 {
         if !loads_helper(before) || after != Some(mov(LR, SAVE)) {
@@ -734,6 +747,8 @@ fn helper_call(word: u32, before: Option<u32>, after: Option<u32>, slots: usize)
         || word == mov(LR, SAVE)
         || word == mov(X0, A0)
         || (0..4).any(|code| word == movz(A2, code, 0))
+        || word == mov(A2, ZR)
+        || word & 0xFFE0_001F == movz(A1, 0, 0)
         || (word & 0xFFC0_0000 == 0xF940_0000
             && matches!(word & 31, A1 | A2)
             && (word >> 5) & 31 == SLOTS

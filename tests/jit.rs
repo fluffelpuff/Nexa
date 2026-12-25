@@ -145,6 +145,81 @@ const SOURCE: &str = "fn Main() {}
 \t\t}
 \t\treturn b;
 \t}
+
+\texport fn Grow(int n) int {
+\t\tint[] v = int[]{};
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tv = append(v, i);
+\t\t}
+\t\tint[] w = v;
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tv[i] = v[i] * 2;
+\t\t}
+\t\tint total = 0;
+\t\tfor int x = range v {
+\t\t\ttotal = total + x;
+\t\t}
+\t\tif n > 0 {
+\t\t\ttotal = total + w[n - 1] * 1000;
+\t\t}
+\t\treturn total + len(w);
+\t}
+
+\texport fn Grid(int n) int {
+\t\tint[][] g = int[][]{int[]{0, 0}, int[]{1}};
+\t\tint[][] h = g;
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tg[i % 2][0] = g[i % 2][0] + i;
+\t\t\tg[1] = append(g[1], i);
+\t\t}
+\t\treturn g[0][0] * 1000 + len(g[1]) * 10 + h[0][0] + len(h[1]);
+\t}
+
+\texport fn Count(int n) int {
+\t\tmap[int, int] m = map[int, int]{};
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tm[i % 7] = unwrapOr(m[i % 7], 0) + i;
+\t\t}
+\t\t?int missing = m[100];
+\t\tint total = len(m) * 1000;
+\t\tif !isSome(missing) {
+\t\t\ttotal = total + unwrapOr(m[3], -1);
+\t\t}
+\t\treturn total;
+\t}
+
+\texport fn At(int i, int j) int {
+\t\tint[][] g = int[][]{int[]{1, 2}, int[]{3}};
+\t\tg[i][j] = 9;
+\t\tint[] v = g[i];
+\t\treturn v[j] + v[0];
+\t}
+
+\texport fn Names(int n) string {
+\t\tstring[] s = string[]{\"a\", \"b\"};
+\t\tfor int i = 0; i < n; i++ {
+\t\t\ts = append(s, s[i % 2]);
+\t\t}
+\t\ts[0] = \"z\";
+\t\tint[] tail = int[]{len(s), len(s[2:])};
+\t\treturn s[(n + tail[1]) % len(s)];
+\t}
+
+\texport fn Rows(int n) int[] {
+\t\tint[] v = int[]{};
+\t\tfor int i = 0; i < n; i++ {
+\t\t\tv = append(v, i * i);
+\t\t}
+\t\treturn v;
+\t}
+
+\texport fn Total(int[] v, map[string, int] m) int {
+\t\tint total = 0;
+\t\tfor int x = range v {
+\t\t\ttotal = total + x;
+\t\t}
+\t\treturn total + unwrapOr(m[\"k\"], 0);
+\t}
 #end
 
 export fn Fmod(float64 a, float64 b) float64 {
@@ -330,7 +405,49 @@ fn cases() -> Vec<(&'static str, Vec<Value>)> {
             vec![int(3), Value::text("a").unwrap(), Value::text("b").unwrap()],
         ),
         ("Fmod", vec![float(7.5), float(2.0)]),
+        ("Grow", vec![int(0)]),
+        ("Grow", vec![int(1)]),
+        ("Grow", vec![int(3000)]),
+        ("Grid", vec![int(200)]),
+        ("Count", vec![int(500)]),
+        ("At", vec![int(0), int(1)]),
+        ("At", vec![int(1), int(0)]),
+        ("At", vec![int(1), int(1)]),
+        ("At", vec![int(2), int(0)]),
+        ("At", vec![int(-1), int(0)]),
+        ("Names", vec![int(0)]),
+        ("Names", vec![int(41)]),
+        ("Rows", vec![int(50)]),
+        (
+            "Total",
+            vec![ints(&[1, 2, 3]), words(&[("k", 10), ("x", 1)])],
+        ),
+        ("Total", vec![ints(&[]), words(&[])]),
     ]
+}
+
+fn ints(values: &[i64]) -> Value {
+    Value::make(
+        Type::Slice(std::sync::Arc::new(Type::Int)),
+        values.iter().map(|n| int(*n)).collect(),
+    )
+    .unwrap()
+}
+
+fn words(entries: &[(&str, i64)]) -> Value {
+    let mut values = Vec::new();
+    for (key, value) in entries {
+        values.push(Value::text(key).unwrap());
+        values.push(int(*value));
+    }
+    Value::make(
+        Type::Map(
+            std::sync::Arc::new(Type::String),
+            std::sync::Arc::new(Type::Int),
+        ),
+        values,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -355,10 +472,12 @@ fn only_marked_code_is_translated() {
     assert!(module.jit, "the compiler sets the JIT flag");
     for f in &module.functions {
         let marked = f.code.iter().any(|op| matches!(op, Op::JitMark));
+        // Helpers the compiler adds, such as the one for `s[2:]`, are not
+        // code of the block.
         let expected = !matches!(
             f.name.as_str(),
             "Main" | "Text" | "Plain" | "plain" | "Fmod"
-        );
+        ) && !f.name.starts_with("_nexa_");
         assert_eq!(marked, expected, "{}", f.name);
     }
     let jit = vm(&bytes, true, Limits::default());
@@ -482,6 +601,10 @@ fn shared_budget_errors_happen_at_the_same_instruction() {
             ("Collatz", vec![int(7)]),
             ("Region", vec![int(40), Value::text("r").unwrap()]),
             ("Words", vec![Value::text("ab").unwrap(), int(12)]),
+            ("Grow", vec![int(20)]),
+            ("Grid", vec![int(6)]),
+            ("Count", vec![int(12)]),
+            ("Names", vec![int(5)]),
         ] {
             same(&bytes, Limits::default(), Some(budget), name, &args);
         }
@@ -507,6 +630,12 @@ fn small_quanta_pause_at_the_same_places() {
                 "Pick",
                 vec![int(2), Value::text("x").unwrap(), Value::text("y").unwrap()],
             ),
+            ("Grow", vec![int(100)]),
+            ("Grid", vec![int(30)]),
+            ("Count", vec![int(40)]),
+            ("At", vec![int(2), int(0)]),
+            ("Names", vec![int(20)]),
+            ("Rows", vec![int(20)]),
         ] {
             same(&bytes, limits, BIG, name, &args);
         }
@@ -721,4 +850,62 @@ fn a_memory_limit_reached_while_joining_fails_like_the_interpreter() {
         drop(jit);
     }
     assert!(started_then_failed || !NATIVE);
+}
+
+/// Collections that grow in machine code meet the task and shared memory
+/// limits at the same instruction as in the interpreter, and machine code
+/// really runs for some of these limits before it leaves to the interpreter.
+#[test]
+fn collections_meet_memory_limits_like_the_interpreter() {
+    let bytes = program();
+    let cases = [
+        ("Grow", vec![int(80)]),
+        ("Grid", vec![int(40)]),
+        ("Count", vec![int(60)]),
+        ("Names", vec![int(30)]),
+        ("Rows", vec![int(40)]),
+    ];
+    let mut started_then_failed = false;
+    for task in (500..20_000).step_by(250) {
+        let mut limits = Limits::default();
+        limits.memory.task = task;
+        for (name, args) in &cases {
+            same(&bytes, limits, BIG, name, args);
+            let mut again = vm(&bytes, true, limits);
+            let outcome = run(&mut again, name, args).0;
+            if again.jit_statistics().instructions > 20 && outcome.is_err() {
+                started_then_failed = true;
+            }
+        }
+    }
+    for shared in (2_000..30_000).step_by(500) {
+        for (name, args) in &cases {
+            // The list of disabled features counts as shared memory: switch
+            // off a feature of the same name length that the program does not
+            // use, so both VMs start with the same memory.
+            let mut reference = vm(&bytes, false, Limits::default());
+            let mut jit = vm(&bytes, true, Limits::default());
+            jit.disable_features(&["tls".to_string()]).unwrap();
+            reference.set_shared_memory_budget(Some(shared)).unwrap();
+            jit.set_shared_memory_budget(Some(shared)).unwrap();
+            let expected = run(&mut reference, name, args);
+            let actual = run(&mut jit, name, args);
+            assert_eq!(
+                actual, expected,
+                "{name}{args:?} with shared memory {shared}"
+            );
+        }
+    }
+    assert!(started_then_failed || !NATIVE);
+}
+
+/// A slice grows in place in machine code: appending many members stays fast.
+#[test]
+fn collections_change_in_place_in_machine_code() {
+    let bytes = program();
+    let jit = same(&bytes, Limits::default(), BIG, "Grow", &[int(20_000)]);
+    if NATIVE {
+        let statistics = jit.jit_statistics();
+        assert!(statistics.instructions > 200_000, "{statistics:?}");
+    }
 }

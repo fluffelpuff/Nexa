@@ -341,7 +341,7 @@ impl CodePages {
     /// code with the JIT profile, `offset` must be an entry the generator
     /// recorded, `slots` must hold at least as many words as the code was
     /// verified for, and `exit` must point at the writable exit record
-    /// with the run's string table and the helper addresses.
+    /// with the run's string and value tables and the helper addresses.
     pub(super) unsafe fn invoke_jit(
         &self,
         offset: usize,

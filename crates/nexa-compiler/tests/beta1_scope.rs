@@ -104,10 +104,10 @@ fn jit_blocks_that_cannot_be_translated_fail_to_compile() {
             "fn Main() {\n\tfloat64 x = 1.5;\n\t#jit\n\t\tx = x % 2.0;\n\t#end\n}\n",
             "line 3: #jit code in Main cannot be translated",
         ),
-        // Slices come later.
+        // Structs come later.
         (
-            "fn Main() {\n\tint[] v = int[]{1};\n\t#jit\n\t\tv = append(v, 2);\n\t#end\n}\n",
-            "line 3: #jit code in Main cannot be translated",
+            "struct P {\n\tint x;\n}\n\nfn Main() {\n\tP p = P{x: 1};\n\t#jit\n\t\tp.x = 2;\n\t#end\n}\n",
+            "line 7: #jit code in Main cannot be translated",
         ),
         // Nothing to translate.
         (

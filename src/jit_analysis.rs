@@ -5,18 +5,27 @@
 //! a block around whole functions puts `JitMark` first in each of them, and
 //! their region reaches to the end of the function. A region must pass
 //! `analyze`: every reachable instruction in it belongs to the supported set and
-//! works only on `int`, `byte`, `bool`, `float64` and `string` values. The
+//! works only on `int`, `byte`, `bool`, `float64` and `string` values and on
+//! arrays, slices, maps and optionals of them. The
 //! compiler reports a region that does not pass, and the verifier rejects such a
 //! module, so the VM only ever meets regions it can translate.
 //!
 //! Machine code computes with `int`, `byte`, `bool`, `float64` and `string`
 //! itself. A string slot holds a number in the run's string table; comparing,
 //! joining and converting strings call fixed VM helpers without leaving machine
-//! code. Every call is a step: machine code hands it to the interpreter, which
-//! runs it with its own checks, memory and instruction charges, and then
-//! continues in machine code.
+//! code. An array, slice, map or optional slot holds a number in the run's
+//! value table, one entry for each slot that holds such a value, as each
+//! variable holds its own value in the interpreter. Their instructions call one
+//! fixed VM helper that runs the interpreter's own code for the instruction on
+//! the slots. Every call is a step: machine code hands it to the interpreter,
+//! which runs it with its own checks, memory and instruction charges, and then
+//! continues in machine code; so is every other instruction on such values.
 use crate::{Module, Op, Result, Type, Value};
 use std::collections::BTreeMap;
+
+const VALUES: &str = "uses a value that is not int, byte, bool, float64, string or an array, slice, map or optional of them";
+const VARIABLES: &str = "uses a variable that is not int, byte, bool, float64, string or an array, slice, map or optional of them";
+const RESULT: &str = "returns a value that is not int, byte, bool, float64, string or an array, slice, map or optional of them";
 
 /// Longest function that is translated, in bytecode instructions.
 pub const MAX_FUNCTION: usize = 50_000;
@@ -70,6 +79,9 @@ pub(crate) enum Kind {
     Float,
     /// A `string`: the slot holds its number in the run's string table.
     Text,
+    /// An array, slice, map or optional: the slot holds its number in the
+    /// run's value table.
+    Object,
 }
 
 /// Kind of a value machine code computes with itself.
@@ -92,6 +104,7 @@ pub(crate) fn kind_code(kind: Kind) -> u32 {
         Kind::Bool => 2,
         Kind::Float => 3,
         Kind::Text => 4,
+        Kind::Object => 5,
     }
 }
 
@@ -107,11 +120,26 @@ pub(crate) fn kind_from_code(code: u64) -> Option<Kind> {
     })
 }
 
-/// Kind of a value in marked code: a scalar or a `string`.
+/// Kind of a value in marked code: a scalar, a `string`, or an array, slice,
+/// map or optional of such values.
 pub(crate) fn operand(ty: &Type) -> Option<Kind> {
     match ty {
         Type::String if !cfg!(feature = "without-string") => Some(Kind::Text),
+        Type::Array(..) | Type::Slice(_) | Type::Map(..) | Type::Optional(_) if object(ty) => {
+            Some(Kind::Object)
+        }
         ty => kind(ty),
+    }
+}
+
+/// Whether `ty` is an array, slice, map or optional whose members are
+/// scalars, strings or such collections themselves.
+fn object(ty: &Type) -> bool {
+    let member = |ty: &Type| operand(ty).is_some();
+    match ty {
+        Type::Array(_, e) | Type::Slice(e) | Type::Optional(e) => member(e),
+        Type::Map(k, v) => member(k) && member(v),
+        _ => false,
     }
 }
 
@@ -143,6 +171,7 @@ pub(crate) fn decode(word: u64, kind: Kind) -> Result<Value> {
             Value::Float64(word)
         }
         Kind::Text => return Err("a string has no JIT slot".into()),
+        Kind::Object => return Err("a collection has no JIT slot".into()),
     })
 }
 
@@ -163,6 +192,8 @@ pub(crate) struct Plan {
     pub(crate) blocks: BTreeMap<usize, usize>,
     /// Positions of the steps the interpreter runs.
     pub(crate) steps: std::collections::BTreeSet<usize>,
+    /// Positions of the instructions the VM helper for collections runs.
+    pub(crate) helpers: std::collections::BTreeSet<usize>,
     /// Positions of `LoopEnter`, which are also the loop keys.
     pub(crate) loops: Vec<usize>,
     /// Deepest operand stack.
@@ -210,7 +241,10 @@ fn pop_kind(stack: &mut Vec<Kind>, expected: Kind) -> Result<()> {
 /// `None` when machine code computes it. `before` and `after` are the kinds the
 /// verifier gives.
 fn step(module: &Module, op: &Op, before: &[Kind], after: &[Kind]) -> Result<Option<Vec<Kind>>> {
-    let always = match op {
+    // What the instruction consumes and produces, beyond the unchanged part.
+    let kept = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let touches = |k: Kind| before[kept..].contains(&k) || after[kept..].contains(&k);
+    let step = match op {
         Op::CallHost(_) | Op::CallNSI(_) | Op::CallImport(_) => true,
         Op::Call(id) => {
             let callee = module
@@ -224,13 +258,39 @@ fn step(module: &Module, op: &Op, before: &[Kind], after: &[Kind]) -> Result<Opt
             true
         }
         // Conversions to and from strings stay with the interpreter.
-        Op::Convert(_) => false,
-        _ => return Ok(None),
+        Op::Convert(_) => touches(Kind::Text),
+        // Instructions on collections that the helper does not run, such as
+        // `==`. Machine code returns them through the interpreter too.
+        _ => touches(Kind::Object),
     };
-    // What the instruction consumes and produces, beyond the unchanged part.
-    let kept = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-    let text = before[kept..].contains(&Kind::Text) || after[kept..].contains(&Kind::Text);
-    Ok((always || text).then(|| after.to_vec()))
+    Ok(step.then(|| after.to_vec()))
+}
+
+/// Whether the VM helper for collections runs `op`, with `stack` the operand
+/// kinds before it.
+fn helper(op: &Op, stack: &[Kind], locals: &[Option<Kind>]) -> bool {
+    let top = stack.last() == Some(&Kind::Object);
+    match op {
+        Op::Index
+        | Op::Len
+        | Op::Append
+        | Op::SetIndex
+        | Op::TakeIndex
+        | Op::Slice
+        | Op::IsSome
+        | Op::Unwrap
+        | Op::UnwrapOr
+        | Op::RangeKey
+        | Op::RangeValue
+        | Op::RemoveKey => true,
+        Op::Make(ty, _) => object(ty),
+        Op::Const(value) => object(&value.ty()),
+        Op::LoadLocal(i) | Op::TakeLocal(i) => {
+            locals.get(crate::limits::position(*i)) == Some(&Some(Kind::Object))
+        }
+        Op::StoreLocal(_) | Op::Pop => top,
+        _ => false,
+    }
 }
 
 fn terminator(op: &Op) -> bool {
@@ -272,14 +332,11 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
             .as_ref()
             .ok_or("unreachable instruction")?
             .iter()
-            .map(|ty| {
-                operand(ty).ok_or_else(|| {
-                    "uses a value that is not int, byte, bool, float64 or string".into()
-                })
-            })
+            .map(|ty| operand(ty).ok_or_else(|| VALUES.into()))
             .collect()
     };
     let mut steps = std::collections::BTreeSet::new();
+    let mut helpers = std::collections::BTreeSet::new();
     let mut texts: Vec<std::sync::Arc<str>> = Vec::new();
     let mut constants = BTreeMap::new();
     let locals: Vec<Option<Kind>> = f.locals.iter().map(operand).collect();
@@ -287,7 +344,7 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         locals
             .get(crate::limits::position(index))
             .ok_or("local index")?
-            .ok_or_else(|| "uses a variable that is not int, byte, bool, float64 or string".into())
+            .ok_or_else(|| VARIABLES.into())
     };
     let numeric = |ty: &Type| -> Result<Kind> {
         match kind(ty) {
@@ -313,7 +370,10 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         if stack != operands(&before[pc])? {
             return Err("operand kinds".into());
         }
-        if let Some(result) = step(module, &code[pc], &stack, &operands(&after[pc])?)? {
+        if helper(&code[pc], &stack, &locals) {
+            helpers.insert(pc);
+            stack = operands(&after[pc])?;
+        } else if let Some(result) = step(module, &code[pc], &stack, &operands(&after[pc])?)? {
             steps.insert(pc);
             stack = result;
             if matches!(code[pc], Op::Return) {
@@ -423,9 +483,7 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
                 }
                 Op::Return => {
                     let result = match &f.signature.result {
-                        Some(ty) => vec![operand(ty).ok_or(
-                            "returns a value that is not int, byte, bool, float64 or string",
-                        )?],
+                        Some(ty) => vec![operand(ty).ok_or(RESULT)?],
                         None => vec![],
                     };
                     if stack != result {
@@ -531,6 +589,7 @@ pub(crate) fn analyze(module: &Module, function: usize) -> Result<Plan> {
         locals,
         stacks,
         steps,
+        helpers,
         blocks,
         loops,
         max_depth,
